@@ -70,6 +70,8 @@ routes are proxied, not a catch-all. Two checks enforce this:
 
 - `python3 -I deploy/proxy/validate_templates.py` fails if a proxy location or `ProxyPass` matches any private path,
   or if a deny is missing for one (offline, structural only).
+- `deploy/tests/test_private_route_inventory.py` checks that the application still serves each private route and that
+  both templates deny it. If the app adds a private prefix, add it there and to the templates.
 - `deploy/proxy/live_check.py` (read-only, run from OUTSIDE the host after the templates are applied) confirms the
   live responses, see section 4a. It sends unauthenticated GETs only and prints no response bodies.
 
