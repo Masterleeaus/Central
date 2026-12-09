@@ -101,9 +101,12 @@ function provisioningFailure(e){
  * Provision functions repeat their own checks. This handler is never installed by default in the server.
  */
 /** flagChange, when given, enables POST /v1/admin/flags/change: async (command, operatorSubject) => revision. Omitted means the route is not served. */
-export function createAdminHandler({verifyToken,authoriseOperator,provision,provisionTenant,readOrganisation,origins,productRegistry,logger=()=>{},flagChange}={}) {
+/** auditRead records an organisation read before its data is returned: async (principal, organisationId) => 'recorded' | 'not_found'.
+ * It is required whenever readOrganisation is given, so no operator read happens without an audit record (issue #34). */
+export function createAdminHandler({verifyToken,authoriseOperator,provision,provisionTenant,readOrganisation,auditRead,origins,productRegistry,logger=()=>{},flagChange}={}) {
  if(typeof verifyToken!=='function'||typeof authoriseOperator!=='function'||!origins)throw new Error('operator verification and fixed app origins required');
  if(flagChange!==undefined&&typeof flagChange!=='function')throw new Error('flagChange must be a function');
+ if(readOrganisation!==undefined&&typeof auditRead!=='function')throw new Error('organisation reads require an audit recorder');
  // Eager check, not user-controlled request origins.
  const plans=createTitanOidcRegistrationPlans(origins);
  // Canonical product id shown beside the legacy id. Origins still come from the validated plans, which the
@@ -169,8 +172,14 @@ export function createAdminHandler({verifyToken,authoriseOperator,provision,prov
   }
   if(access){
    if(typeof readOrganisation!=='function'){send(res,503,{error:'read_disabled'});return true;}
+   // Audit first: the read is refused, and no data returned, unless the access record is written (fails closed).
+   let recorded;
+   const organisationId=access[1].toLowerCase();
+   try{recorded=await auditRead(principal,organisationId);}
+   catch(e){logger('admin_read_audit_failed',{error_class:e?.name});send(res,503,{error:'audit_unavailable'});return true;}
+   if(recorded!=='recorded'){send(res,404,{error:'not_found'});return true;}
    try{
-    const found=await readOrganisation(access[1]);
+    const found=await readOrganisation(organisationId);
     if(found===undefined){send(res,404,{error:'not_found'});return true;}
     send(res,200,found);
    }catch(e){logger('admin_read_failed',e);send(res,503,{error:'read_unavailable'});}

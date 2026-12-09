@@ -8,6 +8,7 @@ import {CentralProvisioner} from '../../../packages/control-plane/dist/provision
 import {TrustedProvisioningService} from '../../../packages/control-plane/dist/trusted-provisioning.js';
 import {createTenantAdministrationAuthorizer,createPostgresTenantAdministrationStore} from '../../../packages/control-plane/dist/administration.js';
 import {LogtoAuthorityError} from '../../../packages/control-plane/dist/logto-management.js';
+import {createOrganisationReadAudit} from '../src/operator-config.mjs';
 
 const ORIGINS={field:'https://field.titanzero.io',desk:'https://desk.titanzero.io',academy:'https://academy.titanzero.io'};
 const AUDIENCES={field:'aud-field',desk:'aud-desk',academy:'aud-academy'};
@@ -20,7 +21,8 @@ const seq=(()=>{let n=500;return()=>ID(++n);})();
 
 /** In-memory fake of the only statements the provisioner and tenant policy issue. Unknown SQL fails loudly. */
 function fakeDb(){
- const db={identities:[{id:I.admin,logto_subject:'usr_admin',state:'active'},{id:I.owner,logto_subject:'usr_owner',state:'active'},{id:I.member,logto_subject:'usr_member',state:'active'},{id:I.manager,logto_subject:'usr_manager',state:'active'},{id:I.other,logto_subject:'usr_other',state:'active'},{id:I.newbie,logto_subject:'usr_newbie',state:'active'}],
+ const db={organisations:[{id:ORG_A,logto_organisation_id:LOGTO_A,state:'active',created_at:'2026-01-01T00:00:00Z'},{id:ORG_B,logto_organisation_id:LOGTO_B,state:'active',created_at:'2026-01-01T00:00:00Z'}],
+  identities:[{id:I.admin,logto_subject:'usr_admin',state:'active'},{id:I.owner,logto_subject:'usr_owner',state:'active'},{id:I.member,logto_subject:'usr_member',state:'active'},{id:I.manager,logto_subject:'usr_manager',state:'active'},{id:I.other,logto_subject:'usr_other',state:'active'},{id:I.newbie,logto_subject:'usr_newbie',state:'active'}],
   memberships:[
    {id:M.adminA,identity_id:I.admin,organisation_id:ORG_A,role:'admin',state:'active',expires_at:null,revision:1},
    {id:M.ownerA,identity_id:I.owner,organisation_id:ORG_A,role:'owner',state:'active',expires_at:null,revision:1},
@@ -31,6 +33,8 @@ function fakeDb(){
  const run=(sql,p)=>{
   const s=sql.replace(/\s+/g,' ').trim();
   if(/^(BEGIN|COMMIT|ROLLBACK|SET |SELECT set_config|SELECT pg_advisory)/.test(s)) return {rows:[],rowCount:0};
+  if(s.startsWith('SELECT id, logto_organisation_id, state, created_at FROM titan.organisations WHERE id = $1')){
+   const rows=db.organisations.filter(o=>o.id===p[0]);return {rows,rowCount:rows.length};}
   if(s.startsWith('SELECT command_kind')) return {rows:db.audit.filter(a=>a.request_id===p[0]).map(a=>({command_kind:a.command_kind,command_digest:a.digest})),rowCount:0};
   if(s.startsWith('SELECT m.id, m.identity_id, m.role FROM titan.memberships m JOIN titan.identities i')){
    const rows=db.memberships.filter(m=>m.organisation_id===p[1]&&m.state==='active'&&db.identities.find(i=>i.id===m.identity_id&&i.logto_subject===p[0]&&i.state==='active'))
@@ -86,7 +90,7 @@ async function start({verifyTokenFails=false,withTenant=true,withRead=true,logto
  const authoriseOperator=async(p)=>p.logtoSubject==='usr_operator';
  const readOrganisation=async(id)=>(id===ORG_A?{organisation:{id:ORG_A,logtoOrganisationId:LOGTO_A,state:'active'},memberships:[{id:M.adminA}],entitlements:[],links:[]}:id===ORG_B?{organisation:{id:ORG_B},memberships:[{id:M.memberB}],entitlements:[],links:[]}:undefined);
  const provisionTenant=withTenant?(actor,ctx,cmd)=>tenantService.apply(actor,ctx,cmd):undefined;
- const handler=createAdminHandler({verifyToken,authoriseOperator,origins:ORIGINS,provisionTenant,readOrganisation:withRead?readOrganisation:undefined,logger:()=>{}});
+ const handler=createAdminHandler({verifyToken,authoriseOperator,origins:ORIGINS,provisionTenant,readOrganisation:withRead?readOrganisation:undefined,auditRead:withRead?createOrganisationReadAudit(pool):undefined,logger:()=>{}});
  const s=createServer(createCentralHandler({pool:{connect:async()=>({query:async()=>({rows:[]}),release(){}})},verifyToken,issuer:'https://issuer.test',audiences:AUDIENCES,adminHandler:handler}));
  s.listen(0,'127.0.0.1');await once(s,'listening');
  return {
@@ -142,7 +146,7 @@ test('read is disabled unless the reader is wired',async()=>{
 test('read failure does not leak detail',async()=>{
  const {db,pool}=fakeDb();const logto=fakeLogto();
  const verifyToken=async()=>({logtoSubject:'usr_operator'});
- const handler=createAdminHandler({verifyToken,authoriseOperator:async()=>true,origins:ORIGINS,readOrganisation:async()=>{throw Error('connection string postgres://secret')}});
+ const handler=createAdminHandler({verifyToken,authoriseOperator:async()=>true,origins:ORIGINS,auditRead:async()=>'recorded',readOrganisation:async()=>{throw Error('connection string postgres://secret')}});
  const s=createServer(createCentralHandler({pool,verifyToken,issuer:'https://issuer.test',audiences:AUDIENCES,adminHandler:handler}));s.listen(0,'127.0.0.1');await once(s,'listening');
  try{const res=await fetch(`http://127.0.0.1:${s.address().port}/v1/admin/organisations/${ORG_A}/access`,{headers:{authorization:'Bearer x.y'}});const txt=await res.text();assert.equal(res.status,503);assert.ok(!txt.includes('secret'));}
  finally{s.close();await once(s,'close');}
@@ -244,3 +248,36 @@ test('a replayed request ID returns the original result without a second write',
  assert.equal((await send(srv,r)).status,200);
  assert.equal(db.writes.filter(([k])=>k==='insert_membership').length,1);
 }));
+
+// ---------- operator read audit (issue #34): every organisation read is recorded before its data is returned ----------
+const ACCESS=(id)=>`/v1/admin/organisations/${id}/access`;
+test('an operator read writes one access record for that organisation',async()=>withTenant(async({db,srv})=>{
+ assert.equal((await srv.call(ACCESS(ORG_A),{token:'tok_operator'})).status,200);
+ const reads=db.activity.filter(a=>a.action==='organisation.access.read');
+ assert.equal(reads.length,1);
+}));
+test('an unknown organisation is 404 and writes no access record',async()=>withTenant(async({db,srv})=>{
+ assert.equal((await srv.call(ACCESS(ID(999)),{token:'tok_operator'})).status,404);
+ assert.equal(db.activity.length,0);
+}));
+test('when the access record cannot be written, the read is refused with 503 and no data is read',async()=>{
+ let reads=0;
+ const verifyToken=async()=>({logtoSubject:'usr_operator'});
+ const handler=createAdminHandler({verifyToken,authoriseOperator:async()=>true,origins:ORIGINS,
+  auditRead:async()=>{throw Error('activity table unavailable postgres://secret')},
+  readOrganisation:async()=>{reads+=1;return {organisation:{id:ORG_A}};}});
+ const s=createServer(handler);s.listen(0,'127.0.0.1');await once(s,'listening');
+ try{
+  const res=await fetch(`http://127.0.0.1:${s.address().port}${ACCESS(ORG_A)}`,{headers:{authorization:'Bearer x.y'}});
+  const txt=await res.text();
+  assert.equal(res.status,503);assert.match(txt,/audit_unavailable/);assert.ok(!txt.includes('secret'));assert.equal(reads,0);
+ }finally{s.close();await once(s,'close');}
+});
+test('the operator read path cannot be built without an audit recorder',()=>{
+ assert.throws(()=>createAdminHandler({verifyToken:async()=>({}),authoriseOperator:async()=>true,origins:ORIGINS,readOrganisation:async()=>undefined}),/audit recorder/);
+});
+test('a refused operator read writes no access record',async()=>withTenant(async({db,srv})=>{
+ assert.equal((await srv.call(ACCESS(ORG_A),{token:'tok_admin'})).status,403);
+ assert.equal(db.activity.length,0);
+}));
+
