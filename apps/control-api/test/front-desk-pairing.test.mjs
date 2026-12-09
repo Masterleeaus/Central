@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
-import { createFrontDeskHandler, createMemoryFrontDeskStore, mintPairingCode, PAIR_PATH, ENTITLEMENTS_PATH } from '../src/front-desk-pairing.mjs';
+import { createHash } from 'node:crypto';
+import { createFrontDeskHandler, createMemoryFrontDeskStore, mintPairingCode, provisionSiteSecret, PAIR_PATH, ENTITLEMENTS_PATH } from '../src/front-desk-pairing.mjs';
 
 const COMPANY_A = '0b9e4c1a-2d3f-4a5b-8c6d-7e8f9a0b1c2d';
 const COMPANY_B = '5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f';
@@ -10,6 +11,7 @@ const NOW = Date.parse('2026-06-01T10:00:00.000Z');
 const TS = String(Math.floor(NOW / 1000));
 const NONCE = 'c'.repeat(32);
 const FEATURE = 'https://superchargedat.work/api/ai';
+const sha = (v) => createHash('sha256').update(v).digest('hex');
 
 function harness({ ipLimit, siteLimit, now = () => NOW, logs = [] } = {}) {
   const store = createMemoryFrontDeskStore();
@@ -26,8 +28,7 @@ function harness({ ipLimit, siteLimit, now = () => NOW, logs = [] } = {}) {
       socket: { remoteAddress: ip },
     };
     // Pairing bodies carry the same nonce as the header unless a test sends a mismatch on purpose.
-    const sentHeaders = req.headers;
-    const sentBody = body && typeof body === 'object' && 'code' in body && !('nonce' in body) ? { ...body, nonce: sentHeaders['x-tzfd-nonce'] } : body;
+    const sentBody = body && typeof body === 'object' && 'code' in body && !('nonce' in body) ? { ...body, nonce: req.headers['x-tzfd-nonce'] } : body;
     const payload = sentBody === null ? [] : [Buffer.from(typeof sentBody === 'string' ? sentBody : JSON.stringify(sentBody))];
     req[Symbol.asyncIterator] = () => Readable.from(payload)[Symbol.asyncIterator]();
     const out = { status: null, headers: {}, text: '' };
@@ -46,36 +47,40 @@ function harness({ ipLimit, siteLimit, now = () => NOW, logs = [] } = {}) {
 
 const pairBody = (code, site = SITE) => ({ contract: 'central-pairing/1', site, code });
 
+/** Operator step: provisions a site for a company and returns the secret the operator would enter in the site's secret store. */
+const provision = (store, organisationId = COMPANY_A, siteId = SITE) => provisionSiteSecret({ store, siteId, organisationId });
+
 async function mint(store, organisationId = COMPANY_A) {
   return mintPairingCode({ store, organisationId, nowMs: NOW, createCode: () => `code-${organisationId.slice(0, 8)}-${Math.random().toString(36).slice(2, 12)}-xyz` });
 }
 
-test('a valid single-use code pairs a site and returns the secret once, with the echoed nonce', async () => {
+test('a provisioned site pairs with a valid single-use code and the response carries no secret', async () => {
   const { store, call, logs } = harness();
+  const secret = await provision(store);
   const code = await mint(store);
   const res = await call({ body: pairBody(code) });
   assert.equal(res.status, 200);
-  assert.deepEqual(Object.keys(res.json).sort(), ['contract', 'feature_endpoint', 'secret', 'site', 'status']);
+  assert.deepEqual(Object.keys(res.json).sort(), ['contract', 'feature_endpoint', 'site', 'status']);
   assert.equal(res.json.contract, 'central-pairing/1');
   assert.equal(res.json.site, SITE);
   assert.equal(res.json.status, 'paired');
-  assert.match(res.json.secret, /^[0-9a-f]{64}$/);
   assert.equal(res.json.feature_endpoint, FEATURE);
+  assert.ok(!JSON.stringify(res.json).includes(secret));
   assert.equal(res.headers['x-tzfd-nonce'], NONCE);
   assert.equal(res.headers['x-tzfd-timestamp'], TS);
   // Logs never carry the code or the secret.
   const logged = JSON.stringify(logs);
   assert.ok(!logged.includes(code));
-  assert.ok(!logged.includes(res.json.secret));
-  // Only a hash of the secret is stored.
+  assert.ok(!logged.includes(secret));
+  // The stored row keeps the operator's secret hash, and the site is now active.
   const stored = await store.findSite(SITE);
-  assert.ok(stored);
-  assert.notEqual(stored.secretSha256, res.json.secret);
-  assert.ok(!JSON.stringify(stored).includes(res.json.secret));
+  assert.equal(stored.status, 'active');
+  assert.equal(stored.secretSha256, sha(secret));
 });
 
 test('a used, expired, unknown or malformed code is refused', async () => {
   const { store, call } = harness();
+  await provision(store);
   const code = await mint(store);
   assert.equal((await call({ body: pairBody(code) })).status, 200);
   assert.equal((await call({ body: pairBody(code), headers: { 'x-tzfd-nonce': 'd'.repeat(32) } })).status, 403, 'reuse');
@@ -85,41 +90,61 @@ test('a used, expired, unknown or malformed code is refused', async () => {
   assert.equal((await call({ body: pairBody('short') })).status, 400, 'malformed');
 });
 
+test('a site the operator has not provisioned is refused and nothing is created', async () => {
+  const { store, call } = harness();
+  const code = await mint(store);
+  const res = await call({ body: pairBody(code) });
+  assert.equal(res.status, 403);
+  assert.equal(await store.findSite(SITE), null);
+});
+
 test('a code presented for a different site than the one in the body is refused', async () => {
   const { store, call } = harness();
+  await provision(store);
   const code = await mint(store);
   const res = await call({ body: pairBody(code, 'site-two'), headers: { 'x-tzfd-site': SITE } });
   assert.equal(res.status, 400);
   assert.equal(res.json.reason, 'fields');
-  assert.equal(await store.findSite(SITE), null);
+  assert.equal((await store.findSite(SITE)).status, 'provisioned');
 });
 
-test('a site already paired to another company is refused and keeps its binding', async () => {
+test('a site provisioned for one company refuses a code for another and keeps its binding', async () => {
   const { store, call } = harness();
-  const first = await mint(store, COMPANY_A);
-  assert.equal((await call({ body: pairBody(first) })).status, 200);
-  const before = await store.findSite(SITE);
+  await provision(store, COMPANY_A);
   const other = await mint(store, COMPANY_B);
-  const res = await call({ body: pairBody(other), headers: { 'x-tzfd-nonce': 'a'.repeat(32) } });
+  const before = await store.findSite(SITE);
+  const res = await call({ body: pairBody(other) });
   assert.equal(res.status, 409);
   assert.equal(res.json.error, 'company_change_required');
   assert.deepEqual(await store.findSite(SITE), before);
 });
 
-test('re-pairing the same company rotates the secret and the old secret stops working', async () => {
+test('re-pairing the same company keeps the provisioned secret, so the entitlement endpoint still accepts it', async () => {
   const { store, call } = harness();
-  const first = await call({ body: pairBody(await mint(store)) });
+  const secret = await provision(store);
+  assert.equal((await call({ body: pairBody(await mint(store)) })).status, 200);
   const second = await call({ body: pairBody(await mint(store)), headers: { 'x-tzfd-nonce': 'b'.repeat(32) } });
   assert.equal(second.status, 200);
-  assert.notEqual(first.json.secret, second.json.secret);
-  const oldAuth = await call({ method: 'GET', url: ENTITLEMENTS_PATH, body: null, headers: { authorization: `Bearer ${first.json.secret}`, 'x-tzfd-site': SITE, 'x-tzfd-contract': 'tzfd-entitlements/1', 'x-tzfd-nonce': '9'.repeat(32) } });
-  assert.equal(oldAuth.status, 401);
+  assert.equal((await store.findSite(SITE)).secretSha256, sha(secret));
+  const ent = await call({ method: 'GET', url: ENTITLEMENTS_PATH, body: null, headers: { authorization: `Bearer ${secret}`, 'x-tzfd-contract': 'tzfd-entitlements/1', 'x-tzfd-nonce': '7'.repeat(32) } });
+  assert.equal(ent.status, 200);
+});
+
+test('provisioning returns a secret once and refuses to provision the same site again', async () => {
+  const { store } = harness();
+  const secret = await provision(store);
+  assert.match(secret, /^[0-9a-f]{64}$/);
+  assert.ok(!JSON.stringify(await store.findSite(SITE)).includes(secret), 'only the hash is stored');
+  await assert.rejects(() => provision(store), /already provisioned/);
+  await assert.rejects(() => provisionSiteSecret({ store, siteId: 'bad site id', organisationId: COMPANY_A }), /invalid site id/);
+  await assert.rejects(() => provisionSiteSecret({ store, siteId: 'site-x', organisationId: 'not-a-uuid' }), /company id/);
 });
 
 test('replayed nonces, stale timestamps, wrong contracts and bad nonces are refused', async () => {
   const { store, call } = harness();
+  await provision(store);
   const code = await mint(store);
-  assert.equal((await call({ body: pairBody(code), headers: { 'x-tzfd-contract': 'tzfd-pair/2' } })).status, 400, 'contract');
+  assert.equal((await call({ body: pairBody(code), headers: { 'x-tzfd-contract': 'central-pairing/2' } })).status, 400, 'contract');
   assert.equal((await call({ body: pairBody(code), headers: { 'x-tzfd-timestamp': String(Math.floor(NOW / 1000) - 400) } })).status, 400, 'stale');
   assert.equal((await call({ body: pairBody(code), headers: { 'x-tzfd-nonce': 'NOT-HEX' } })).status, 400, 'nonce');
   const first = await mint(store);
@@ -130,6 +155,7 @@ test('replayed nonces, stale timestamps, wrong contracts and bad nonces are refu
 
 test('extra fields, bad content type, oversize bodies, and the wrong method are refused', async () => {
   const { store, call } = harness();
+  await provision(store);
   const code = await mint(store);
   assert.equal((await call({ body: { ...pairBody(code), secret: 'injected' } })).status, 400);
   assert.equal((await call({ body: pairBody(code), headers: { 'content-type': 'text/plain' } })).status, 415);
@@ -138,14 +164,15 @@ test('extra fields, bad content type, oversize bodies, and the wrong method are 
   assert.equal((await call({ body: 'not json' })).status, 400);
 });
 
-test('the entitlement endpoint needs the site secret and returns the plan level of that site only', async () => {
+test('the entitlement endpoint needs the provisioned secret and returns the plan level of that site only', async () => {
   const { store, call } = harness();
-  const paired = await call({ body: pairBody(await mint(store)) });
-  const secret = paired.json.secret;
+  const secret = await provision(store);
   const get = (headers) => call({ method: 'GET', url: ENTITLEMENTS_PATH, body: null, headers: { 'x-tzfd-site': SITE, 'x-tzfd-contract': 'tzfd-entitlements/1', 'x-tzfd-nonce': '1'.repeat(32), ...headers } });
+  assert.equal((await get({ authorization: `Bearer ${secret}` })).status, 401, 'not paired yet');
+  assert.equal((await call({ body: pairBody(await mint(store)) })).status, 200);
   assert.equal((await get({})).status, 401, 'no secret');
   assert.equal((await get({ authorization: `Bearer ${'0'.repeat(64)}` })).status, 401, 'wrong secret');
-  const free = await get({ authorization: `Bearer ${secret}` });
+  const free = await get({ authorization: `Bearer ${secret}`, 'x-tzfd-nonce': '8'.repeat(32) });
   assert.equal(free.status, 200);
   assert.deepEqual(free.json, { contract: 'tzfd-entitlements/1', site: SITE, plan_level: 'free' });
   store.setPlanLevel(SITE, 'agent_team');
@@ -157,11 +184,19 @@ test('the entitlement endpoint needs the site secret and returns the plan level 
 
 test('requests over the per-address limit are refused with 429', async () => {
   const { store, call } = harness({ ipLimit: { limit: 2, windowMs: 60_000 } });
+  await provision(store);
   const code = await mint(store);
   await call({ body: pairBody(code) });
   await call({ body: pairBody('x'.repeat(20)), headers: { 'x-tzfd-nonce': '4'.repeat(32) } });
   const third = await call({ body: pairBody('y'.repeat(20)), headers: { 'x-tzfd-nonce': '5'.repeat(32) } });
   assert.equal(third.status, 429);
+});
+
+test('a pairing body whose nonce differs from the header is refused', async () => {
+  const { store, call } = harness();
+  await provision(store);
+  const code = await mint(store);
+  assert.equal((await call({ body: { ...pairBody(code), nonce: 'd'.repeat(32) } })).status, 400);
 });
 
 test('a feature endpoint that is not https is refused when the handler is built', () => {
@@ -174,10 +209,4 @@ test('routes outside the two paths are not handled', async () => {
   const handler = createFrontDeskHandler({ store: createMemoryFrontDeskStore(), featureEndpoint: FEATURE });
   const res = { headersSent: false, writeHead() {}, end() {} };
   assert.equal(await handler({ method: 'POST', url: '/api/other', headers: {}, socket: {} }, res), false);
-});
-
-test('a pairing body whose nonce differs from the header is refused', async () => {
-  const { store, call } = harness();
-  const code = await mint(store);
-  assert.equal((await call({ body: { ...pairBody(code), nonce: 'd'.repeat(32) } })).status, 400);
 });

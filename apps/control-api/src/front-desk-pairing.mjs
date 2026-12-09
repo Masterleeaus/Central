@@ -1,6 +1,7 @@
 /** Front Desk pairing route and per-site entitlement endpoint (issue #189, contract central-pairing/1).
- * POST /api/tzfd/pair exchanges a single-use pairing code for a per-site secret. The secret is returned once. Only its
- * SHA-256 is stored. GET /api/tzfd/entitlements returns the plan level of one site, authenticated with that secret.
+ * POST /api/tzfd/pair binds a provisioned site to a company with a single-use pairing code. It never returns a secret.
+ * The operator provisions the per-site secret first (provisionSiteSecret). GET /api/tzfd/entitlements returns the plan
+ * level of one site, authenticated with that secret.
  * Company identity rules: docs/integration/FRONT_DESK_COMPANY_IDENTITY_MAPPING.md (issue #186).
  * Not mounted by server.mjs: the store adapter, the feature endpoint and the owner's go-live steps are separate. */
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
@@ -101,7 +102,13 @@ export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now
    logger('front_desk_pair',{outcome:'refused',reason:'code'});refused();return;
   }
   const existing=await store.findSite(site);
-  const decision=planSiteBinding({existing:existing&&{status:existing.status,companyId:existing.organisationId},companyId:code.organisationId});
+  // Only a site the operator provisioned can be paired. Pairing never creates a site or a secret.
+  if(!existing||existing.status==='revoked'||typeof existing.secretSha256!=='string'){
+   logger('front_desk_pair',{outcome:'refused',reason:'not_provisioned'});refused();return;
+  }
+  // A provisioned site is bound to its company from the start, so a code for another company is a company change.
+  const bound=existing.status==='provisioned'?'create':planSiteBinding({existing:{status:existing.status,companyId:existing.organisationId},companyId:code.organisationId});
+  const decision=existing.status==='provisioned'&&existing.organisationId!==code.organisationId?'company_change_required':bound;
   if(decision==='company_change_required'){
    logger('front_desk_pair',{outcome:'refused',reason:'company_change_required'});
    respond(res,409,{error:'company_change_required'});return;
@@ -109,12 +116,11 @@ export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now
   if(!(await store.recordNonce(`${site}|${nonce}`,now+FRESHNESS_MS))){
    respond(res,409,{error:'replayed'});return;
   }
-  const secret=random(32).toString('hex');
   const done=await store.completePairing({codeSha256:codeHash,siteId:site,organisationId:code.organisationId,
-   secretSha256:sha256(secret),nowMs:now});
+   secretSha256:existing.secretSha256,nowMs:now});
   if(!done){logger('front_desk_pair',{outcome:'refused',reason:'race'});refused();return;}
   logger('front_desk_pair',{outcome:'paired',decision});
-  respond(res,200,{contract:PAIR_CONTRACT,site,status:'paired',secret,feature_endpoint:endpoint.href},
+  respond(res,200,{contract:PAIR_CONTRACT,site,status:'paired',feature_endpoint:endpoint.href},
    {'x-tzfd-nonce':nonce,'x-tzfd-timestamp':String(Math.floor(now/1000))});
  }
 
@@ -156,6 +162,17 @@ export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now
  };
 }
 
+/** Operator step: creates a provisioned site and returns its secret ONCE. Only the SHA-256 is stored.
+ * The operator enters the secret in the site's secret store. Pairing never creates or returns a secret. */
+export async function provisionSiteSecret({store,siteId,organisationId,random=randomBytes}={}){
+ if(!isSiteId(siteId))throw new TypeError('invalid site id');
+ if(!isCompanyUuid(organisationId))throw new TypeError('invalid Central company id');
+ const secret=random(32).toString('hex');
+ const ok=await store.provisionSite({siteId,organisationId,secretSha256:sha256(secret)});
+ if(!ok)throw new Error('site already provisioned');
+ return secret;
+}
+
 /** Mints one single-use pairing code for a business account. Returns the code once; only its hash is stored. */
 export async function mintPairingCode({store,organisationId,ttlSeconds=PAIRING_CODE_TTL_SECONDS,nowMs=Date.now(),
  random=randomBytes,createCode}={}){
@@ -183,14 +200,19 @@ export function createMemoryFrontDeskStore(){
    const s=sites.get(siteId);
    return s?{...s}:null;
   },
+  async provisionSite({siteId,organisationId,secretSha256}){
+   if(sites.has(siteId))return false;
+   sites.set(siteId,{siteId,organisationId,status:'provisioned',planLevel:'free',secretSha256,pairedAt:null,rotatedAt:null});
+   return true;
+  },
   async completePairing({codeSha256,siteId,organisationId,secretSha256,nowMs}){
    const c=codes.get(codeSha256);
    if(!c||c.consumed||!(c.expiresAtMs>nowMs))return false;
    const s=sites.get(siteId);
-   if(s&&s.status==='active'&&s.organisationId!==organisationId)return false;
+   // Only a provisioned or already paired site of the same company, with the provisioned secret.
+   if(!s||s.status==='revoked'||s.organisationId!==organisationId||s.secretSha256!==secretSha256)return false;
    c.consumed=true;c.siteId=siteId;
-   sites.set(siteId,{siteId,organisationId,status:'active',planLevel:s?.planLevel??'free',secretSha256,
-    pairedAt:s?.pairedAt??nowMs,rotatedAt:s?nowMs:null});
+   sites.set(siteId,{...s,status:'active',pairedAt:s.pairedAt??nowMs});
    return true;
   },
   /** Test store keeps every key. A real store prunes keys after expiresAtMs. */

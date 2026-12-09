@@ -36,6 +36,15 @@ export function createFrontDeskPgStore(pool) {
         planLevel: row.plan_level, secretSha256: row.secret_sha256,
       };
     },
+    async provisionSite({ siteId, organisationId, secretSha256 }) {
+      const result = await pool.query(
+        `INSERT INTO titan.front_desk_sites (site_id, organisation_id, status, secret_sha256)
+         VALUES ($1::text, $2::uuid, 'provisioned', $3::text)
+         ON CONFLICT (site_id) DO NOTHING`,
+        [siteId, organisationId, secretSha256],
+      );
+      return result.rowCount === 1;
+    },
     async completePairing({ codeSha256, siteId, organisationId, secretSha256, nowMs }) {
       const client = await pool.connect();
       try {
@@ -48,14 +57,12 @@ export function createFrontDeskPgStore(pool) {
           [codeSha256, nowMs, siteId, organisationId],
         );
         if (consumed.rowCount !== 1) { await client.query('ROLLBACK'); return false; }
+        // Only a provisioned or already paired site of the same company, with the provisioned secret. Never inserts.
         const site = await client.query(
-          `INSERT INTO titan.front_desk_sites (site_id, organisation_id, status, secret_sha256, paired_at)
-           VALUES ($1::text, $2::uuid, 'active', $3::text, ${ts(4)})
-           ON CONFLICT (site_id) DO UPDATE
-              SET organisation_id = EXCLUDED.organisation_id, status = 'active', secret_sha256 = EXCLUDED.secret_sha256,
-                  rotated_at = EXCLUDED.paired_at, revoked_at = NULL
-            WHERE titan.front_desk_sites.status = 'revoked'
-               OR titan.front_desk_sites.organisation_id = EXCLUDED.organisation_id`,
+          `UPDATE titan.front_desk_sites
+              SET status = 'active', paired_at = COALESCE(paired_at, ${ts(4)})
+            WHERE site_id = $1::text AND organisation_id = $2::uuid AND status IN ('provisioned', 'active')
+              AND secret_sha256 = $3::text`,
           [siteId, organisationId, secretSha256, nowMs],
         );
         if (site.rowCount !== 1) { await client.query('ROLLBACK'); return false; }

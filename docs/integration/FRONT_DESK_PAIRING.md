@@ -1,6 +1,6 @@
 # Front Desk pairing and entitlements, contract central-pairing/1 (issue #189)
 
-> Owner decision 2026-12-09: the contract is central-pairing/1, matching the Front Desk plugin on main. The pairing response must NOT carry the per-site secret. How the secret is provisioned is still open (see the checklist); the response shape below still shows the old secret and is out of date.
+> Owner decisions 2026-12-09: the contract is central-pairing/1, matching the Front Desk plugin on main. The pairing response does NOT carry the per-site secret. The operator provisions the secret with `provisionSiteSecret` (shown once, only its hash is stored), then the site owner pairs with a code. Pairing only binds a provisioned site; it never creates a secret. The plugin still needs the eight signed response fields and HMAC signature headers (not built here).
 
 Status: receiver side built and tested offline. Not mounted in `server.mjs`. No live exchange has run.
 Code: `apps/control-api/src/front-desk-pairing.mjs` (handler and in-memory store), `front-desk-pairing-pg.mjs` (Postgres
@@ -29,7 +29,7 @@ Request body (at most 4096 bytes), exactly these three fields:
 Response 200 (`Cache-Control: no-store`), with `X-TZFD-Nonce` echoed and a current `X-TZFD-Timestamp`:
 
 ```json
-{"contract":"central-pairing/1","site":"<site id>","status":"paired","secret":"<64 lower-case hex>","feature_endpoint":"https://..."}
+{"contract":"central-pairing/1","site":"<site id>","status":"paired","feature_endpoint":"https://..."}
 ```
 
 | Status | Reason |
