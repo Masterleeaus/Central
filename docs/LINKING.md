@@ -81,6 +81,7 @@ Operator-controlled configuration, one key set per product:
 - Public keys only. A JWK with `d` or any member other than `kty`, `crv` and `x` is refused at construction, as is any non-Ed25519 key, duplicate product sets, duplicate `kid` values, or more than 8 keys per product.
 - Keys come from operator configuration. They are never read from a request, a product or a token header.
 - Rotation: publish the new key with `notBefore` no later than the first assertion signed with it. Products switch `kid` after that. After every assertion under the old key has expired (at least 5 minutes), set `notAfter` on the old key.
+- The planner in `apps/control-api/src/link-key-rotation.mjs` applies these steps and checks them: `publishLinkKey` adds a kid; `retireLinkKey` refuses a kid with no successor already in effect or a `notAfter` less than 300 seconds away, unless `compromise` is set. Tests: `apps/control-api/test/link-key-rotation.test.mjs`.
 - Compromise: set `notAfter` on the key to the current time. This stops new assertions under that key. It does not revoke links already created; review the links made in the exposure window.
 - Keys are loaded at startup from operator configuration. See "Operator configuration" below.
 
