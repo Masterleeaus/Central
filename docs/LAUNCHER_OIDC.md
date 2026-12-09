@@ -7,7 +7,7 @@ Central session loader is wired. Nothing in this repository creates a Logto appl
 
 | Piece | Location | State |
 |---|---|---|
-| Launcher session resolver (calls Central, forwards only the browser Cookie header) | `apps/launcher/src/session-exchange.mjs` | Built, tested with fakes. Used only when `sessionExchange: true` in the launcher config. Default `false`. |
+| Launcher session resolver (calls Central, forwards only the browser Cookie header) | `apps/launcher/src/session-exchange.mjs` | Built, tested with fakes. Used only when `sessionExchange: true` in the launcher config (`selectSessionResolver` in `server.mjs`). Default `false`. Contract test against the Central exchange handler: `apps/launcher/test/session-wiring.test.mjs`. |
 | Launcher config switch | `apps/launcher/src/config.mjs`, `config/launcher.json` | `sessionExchange` defaults to `false`. |
 | Central exchange route `GET /v1/launcher/session` | `apps/control-api/src/launcher-session-exchange.mjs`, mounted in `app.mjs` | Built, tested. Not passed in `server.mjs`, so it answers 404 in production. |
 | Central session loader (browser cookie to organisation and token) | not built | Owner decision required (see below). |
