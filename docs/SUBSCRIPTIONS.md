@@ -72,6 +72,25 @@ Plans and add-ons share one id space. Each grants features per application. Vali
 - every plan and add-on grants at least one product, and there is at least one plan.
 
 Errors list every problem at once. The entries in `plan-catalogue.ts` are placeholders named `example_*`.
+
+### Product keys (issue #104)
+
+The keys each product checks are the owner-role actions in `applications.ts`. Each one is granted by a placeholder plan,
+and `test/product-entitlement-keys.test.mjs` checks allowed and denied for every key.
+
+| Product (application id) | Keys | Granted by placeholder plan |
+| --- | --- | --- |
+| Sorted (`field`) | `session:open`, `clients:read`, `jobs:read`, `visits:read`, `team:read` | `example_field_plus` |
+| Supercharged (`desk`) | `session:open`, `communications:read`, `agents:read` | `example_desk_plan` |
+| LMS, repository Skilled (`academy`) | `session:open`, `courses:read`, `learners:read`, `certificates:read` | `example_academy_plus` |
+| Scheduled | none yet. It has no application id, so it has no entitlement row | none |
+
+Default deny: a product with no active or trialing entitlement, an expired one, or one whose plan does not grant the
+key is refused (`entitlement_missing`, `entitlement_expired` or `feature_denied`).
+
+**TO DECIDE**: the real plan ids and feature sets, and the entitlement key for Scheduled (`bookings:read` is its declared
+capability). Adding Scheduled needs an application id in `ApplicationId`, and a migration because the `application_id`
+CHECK on `titan.entitlements` allows only `desk`, `field` and `academy`.
 **TO DECIDE**: real plans, add-ons, feature sets and the provider price-id mapping. Price ids map to catalogue ids in
 the adapter, never the other way round.
 
