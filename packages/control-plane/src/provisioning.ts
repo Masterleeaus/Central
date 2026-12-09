@@ -70,7 +70,7 @@ const assertionShape=(v:unknown):v is string=>typeof v==='string' && v.length<=4
 /** Role rank used only to detect demotion; higher is more privileged. */
 const ROLE_RANK: Record<MembershipRole, number> = { learner:0, member:1, manager:2, admin:3, owner:4 };
 /** Every application whose sessions must be revoked when a member's access is reduced. */
-const SESSION_APPS: readonly ApplicationId[] = ['desk','field','academy'];
+const SESSION_APPS: readonly (ApplicationId|'scheduled')[] = ['desk','field','academy','scheduled'];
 const validDate=(d:string|undefined)=>!d || (Number.isFinite(Date.parse(d)) && new Date(d).toISOString()===d);
 const validFeatures=(f:unknown):f is readonly string[]=>Array.isArray(f)&&f.length<=100&&f.every(x=>nonempty(x,100))&&new Set(f).size===f.length;
 const isoOrNull=(v:unknown):string|null=>{if(v===null||v===undefined) return null;const d=new Date(v as string|Date);if(!Number.isFinite(d.valueOf())) throw Error('invalid stored expiry');return d.toISOString();};
@@ -353,7 +353,7 @@ async function applyUpdate(conn:SqlClient,c:Exclude<ProvisioningCommand,CreateCo
 /** Advances the session revocation generation for one application, subject and organisation, and writes the matching
  * signed session_revoked event. Runs on the caller's transaction so a failure rolls back the row change, the audit record
  * and the event. */
-async function bumpGeneration(conn:SqlClient,applicationId:ApplicationId,logtoSubject:string,organisationId:string):Promise<void>{
+async function bumpGeneration(conn:SqlClient,applicationId:ApplicationId|'scheduled',logtoSubject:string,organisationId:string):Promise<void>{
  const result=await conn.query(`INSERT INTO titan.titan_session_revocations (application_id,logto_subject,organisation_id,generation)
 VALUES ($1,$2,$3,1) ON CONFLICT (application_id,logto_subject,organisation_id)
 DO UPDATE SET generation=titan_session_revocations.generation+1,revoked_at=now()

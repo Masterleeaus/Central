@@ -75,8 +75,8 @@ test('authorised POST revokes every app for the caller, clears the session cooki
   const rev=recorder();const {handler}=make({revocations:rev});
   const {res}=await run(handler,req());
   assert.equal(res.status,303);
-  assert.equal(rev.calls.length,3);
-  assert.deepEqual(rev.calls.map(c=>c.applicationId).sort(),['academy','desk','field']);
+  assert.equal(rev.calls.length,4);
+  assert.deepEqual(rev.calls.map(c=>c.applicationId).sort(),['academy','desk','field','scheduled']);
   assert.ok(rev.calls.every(c=>c.logtoSubject==='sub1'&&c.organisationId==='org1'));
   assert.equal(res.headers['cache-control'],'no-store');
 });
@@ -104,7 +104,7 @@ test('paths other than the logout route are not handled',async()=>{
 test('logger receives counts and error classes only',async()=>{
   const events=[];const {handler}=make({logger:(e,f)=>events.push([e,f])});
   await run(handler,req());
-  assert.deepEqual(events,[['global_logout_started',{revoked:3}]]);
+  assert.deepEqual(events,[['global_logout_started',{revoked:4}]]);
   const bad=make({logger:(e,f)=>events.push([e,f]),revocations:recorder(true)});
   await run(bad.handler,req());
   assert.equal(events[1][0],'global_logout_failed');
@@ -115,7 +115,7 @@ test('central dispatch reaches the logout handler before the admin branch',async
   const pool={async connect(){return {async query(){return {rows:[]}},release(){}}},async query(){return {rows:[]}}};
   const central=createCentralHandler({pool,verifyToken:async()=>{throw Error('unused')},issuer:ISSUER,audiences:{field:'a1',desk:'a2',academy:'a3'},globalLogoutHandler:handler,healthQuery:async()=>({rows:[]})});
   const res=fakeRes();await central(req(),res);
-  assert.equal(res.status,303);assert.equal(rev.calls.length,3);
+  assert.equal(res.status,303);assert.equal(rev.calls.length,4);
 });
 test('central without a logout handler still returns 404 for unknown paths',async()=>{
   const pool={async query(){return {rows:[]}}};

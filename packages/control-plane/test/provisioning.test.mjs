@@ -78,7 +78,7 @@ test('membership suspend locks, updates, bumps all apps, audits, then commits',a
  const pool=lifecyclePool({lock:{organisation_id:ORG,role:'manager',state:'active',revision:2,logto_subject:'usr_1'}});
  assert.equal(await new CentralProvisioner(pool).apply(ctxN(1),{kind:'membership_update',id:IDENT,organisationId:ORG,expectedRevision:2,state:'suspended'}),'updated');
  const bumps=pool.calls.filter(([q])=>isBump(q)).map(([,p])=>p[0]);
- assert.deepEqual(bumps,['desk','field','academy']);
+ assert.deepEqual(bumps,['desk','field','academy','scheduled']);
  const upd=idx(pool.calls,q=>q.startsWith('UPDATE titan.memberships')), audit=idx(pool.calls,q=>q.startsWith('INSERT INTO titan.provisioning_audit'));
  assert.ok(upd>0&&upd<idx(pool.calls,isBump)&&idx(pool.calls,isBump)<audit);
  assert.equal(pool.calls.at(-1)[0],'COMMIT');assert.equal(pool.released,1);
@@ -87,7 +87,7 @@ test('membership suspend locks, updates, bumps all apps, audits, then commits',a
 test('demotion bumps generation, promotion without reduction does not',async()=>{
  const demote=lifecyclePool({lock:{organisation_id:ORG,role:'admin',state:'active',revision:1,logto_subject:'usr_1'}});
  await new CentralProvisioner(demote).apply(ctxN(2),{kind:'membership_update',id:IDENT,organisationId:ORG,expectedRevision:1,role:'member'});
- assert.equal(demote.calls.filter(([q])=>isBump(q)).length,3);
+ assert.equal(demote.calls.filter(([q])=>isBump(q)).length,4);
  const promote=lifecyclePool({lock:{organisation_id:ORG,role:'member',state:'active',revision:1,logto_subject:'usr_1'}});
  assert.equal(await new CentralProvisioner(promote).apply(ctxN(3),{kind:'membership_update',id:IDENT,organisationId:ORG,expectedRevision:1,role:'admin'}),'updated');
  assert.equal(promote.calls.filter(([q])=>isBump(q)).length,0);

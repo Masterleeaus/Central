@@ -153,7 +153,7 @@ test('sign in to each app, then global logout from one app revokes all three and
   assert.equal(location.origin,'https://auth.titan.example');
   assert.equal(location.searchParams.get('id_token_hint'),ID_TOKEN);
   assert.equal(location.searchParams.get('post_logout_redirect_uri'),postLogoutUri('desk'));
-  assert.deepEqual(revoked.map(r=>r.applicationId).sort(),['academy','desk','field']);
+  assert.deepEqual(revoked.map(r=>r.applicationId).sort(),['academy','desk','field','scheduled']);
   assert.ok(revoked.every(r=>r.logtoSubject===SUB&&r.organisationId==='org-1'));
   // The state cookie set by the desk host is read back only by the desk landing.
   const stateCookie=cookiesOf(out).find(c=>c.startsWith('titan_global_logout_state='));
