@@ -1,0 +1,28 @@
+{
+  "contract": "titan-event-signing/1",
+  "description": "Shared signing test vector for cross-product events (docs/EVENTS.md, Signing). The secret is a fixture, not a real credential. Every product must reproduce canonical and signature exactly from the unsigned envelope and this secret.",
+  "secret": "fixture-secret-do-not-use-0123456789abcdef",
+  "unsigned": {
+    "eventId": "6f1c2a3e-4b5d-4e6f-8a7b-9c0d1e2f3a4b",
+    "organisationId": "0b9e4c1a-2d3f-4a5b-8c6d-7e8f9a0b1c2d",
+    "sourceProduct": "scheduled",
+    "eventType": "booking_created",
+    "schemaVersion": 1,
+    "correlationId": "corr-0001",
+    "idempotencyKey": "scheduled:booking:0001:created",
+    "occurredAt": "2026-06-01T10:00:00.000Z",
+    "payload": {
+      "bookingId": "bk-0001",
+      "companyId": "co-0001",
+      "occurredAt": "2026-06-01T10:00:00.000Z",
+      "serviceId": "svc-0001",
+      "staffIds": ["st-0002", "st-0001"],
+      "startAt": "2026-06-02T01:00:00.000Z",
+      "endAt": "2026-06-02T02:00:00.000Z",
+      "timezone": "Australia/Melbourne",
+      "status": "confirmed"
+    }
+  },
+  "canonical": "{\"correlationId\":\"corr-0001\",\"eventId\":\"6f1c2a3e-4b5d-4e6f-8a7b-9c0d1e2f3a4b\",\"eventType\":\"booking_created\",\"idempotencyKey\":\"scheduled:booking:0001:created\",\"occurredAt\":\"2026-06-01T10:00:00.000Z\",\"organisationId\":\"0b9e4c1a-2d3f-4a5b-8c6d-7e8f9a0b1c2d\",\"payload\":{\"bookingId\":\"bk-0001\",\"companyId\":\"co-0001\",\"endAt\":\"2026-06-02T02:00:00.000Z\",\"occurredAt\":\"2026-06-01T10:00:00.000Z\",\"serviceId\":\"svc-0001\",\"staffIds\":[\"st-0002\",\"st-0001\"],\"startAt\":\"2026-06-02T01:00:00.000Z\",\"status\":\"confirmed\",\"timezone\":\"Australia/Melbourne\"},\"schemaVersion\":1,\"sourceProduct\":\"scheduled\"}",
+  "signature": "cca57fc366b61006c9913cab3c9ef8e39f6e34d8b42efdc379a58aa3545c58a5"
+}
