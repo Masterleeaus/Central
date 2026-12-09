@@ -1,0 +1,174 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { Readable } from 'node:stream';
+import { createFrontDeskHandler, createMemoryFrontDeskStore, mintPairingCode, PAIR_PATH, ENTITLEMENTS_PATH } from '../src/front-desk-pairing.mjs';
+
+const COMPANY_A = '0b9e4c1a-2d3f-4a5b-8c6d-7e8f9a0b1c2d';
+const COMPANY_B = '5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f';
+const SITE = 'site-one';
+const NOW = Date.parse('2026-06-01T10:00:00.000Z');
+const TS = String(Math.floor(NOW / 1000));
+const NONCE = 'c'.repeat(32);
+const FEATURE = 'https://superchargedat.work/api/ai';
+
+function harness({ ipLimit, siteLimit, now = () => NOW, logs = [] } = {}) {
+  const store = createMemoryFrontDeskStore();
+  const handler = createFrontDeskHandler({
+    store, featureEndpoint: FEATURE, clock: now, logger: (event, fields) => logs.push({ event, ...fields }),
+    ...(ipLimit ? { ipLimit } : {}), ...(siteLimit ? { siteLimit } : {}),
+  });
+  const call = async ({ method = 'POST', url = PAIR_PATH, headers = {}, body = null, ip = '203.0.113.7' } = {}) => {
+    const req = {
+      method, url, headers: {
+        'x-tzfd-contract': url === ENTITLEMENTS_PATH ? 'tzfd-entitlements/1' : 'tzfd-pair/1', 'x-tzfd-site': SITE,
+        'x-tzfd-timestamp': TS, 'x-tzfd-nonce': NONCE, 'content-type': 'application/json', ...headers,
+      },
+      socket: { remoteAddress: ip },
+    };
+    const payload = body === null ? [] : [Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))];
+    req[Symbol.asyncIterator] = () => Readable.from(payload)[Symbol.asyncIterator]();
+    const out = { status: null, headers: {}, text: '' };
+    const res = {
+      headersSent: false,
+      writeHead(status, headers) { out.status = status; out.headers = headers; this.headersSent = true; },
+      end(text) { out.text = text ?? ''; },
+    };
+    const handled = await handler(req, res);
+    assert.equal(handled, true);
+    out.json = out.text ? JSON.parse(out.text) : null;
+    return out;
+  };
+  return { store, call, logs };
+}
+
+const pairBody = (code, site = SITE) => ({ contract: 'tzfd-pair/1', site, pairing_code: code });
+
+async function mint(store, organisationId = COMPANY_A) {
+  return mintPairingCode({ store, organisationId, nowMs: NOW, createCode: () => `code-${organisationId.slice(0, 8)}-${Math.random().toString(36).slice(2, 12)}-xyz` });
+}
+
+test('a valid single-use code pairs a site and returns the secret once, with the echoed nonce', async () => {
+  const { store, call, logs } = harness();
+  const code = await mint(store);
+  const res = await call({ body: pairBody(code) });
+  assert.equal(res.status, 200);
+  assert.deepEqual(Object.keys(res.json).sort(), ['contract', 'feature_endpoint', 'secret', 'site', 'status']);
+  assert.equal(res.json.contract, 'tzfd-pair/1');
+  assert.equal(res.json.site, SITE);
+  assert.equal(res.json.status, 'paired');
+  assert.match(res.json.secret, /^[0-9a-f]{64}$/);
+  assert.equal(res.json.feature_endpoint, FEATURE);
+  assert.equal(res.headers['x-tzfd-nonce'], NONCE);
+  assert.equal(res.headers['x-tzfd-timestamp'], TS);
+  // Logs never carry the code or the secret.
+  const logged = JSON.stringify(logs);
+  assert.ok(!logged.includes(code));
+  assert.ok(!logged.includes(res.json.secret));
+  // Only a hash of the secret is stored.
+  const stored = await store.findSite(SITE);
+  assert.ok(stored);
+  assert.notEqual(stored.secretSha256, res.json.secret);
+  assert.ok(!JSON.stringify(stored).includes(res.json.secret));
+});
+
+test('a used, expired, unknown or malformed code is refused', async () => {
+  const { store, call } = harness();
+  const code = await mint(store);
+  assert.equal((await call({ body: pairBody(code) })).status, 200);
+  assert.equal((await call({ body: pairBody(code), headers: { 'x-tzfd-nonce': 'd'.repeat(32) } })).status, 403, 'reuse');
+  assert.equal((await call({ body: pairBody('unknown-code-0123456789'), headers: { 'x-tzfd-nonce': 'e'.repeat(32) } })).status, 403, 'unknown');
+  const expired = await mintPairingCode({ store, organisationId: COMPANY_A, nowMs: NOW - 3_600_000, ttlSeconds: 60, createCode: () => 'expired-code-0123456789' });
+  assert.equal((await call({ body: pairBody(expired), headers: { 'x-tzfd-nonce': 'f'.repeat(32) } })).status, 403, 'expired');
+  assert.equal((await call({ body: pairBody('short') })).status, 400, 'malformed');
+});
+
+test('a code presented for a different site than the one in the body is refused', async () => {
+  const { store, call } = harness();
+  const code = await mint(store);
+  const res = await call({ body: pairBody(code, 'site-two'), headers: { 'x-tzfd-site': SITE } });
+  assert.equal(res.status, 400);
+  assert.equal(res.json.reason, 'fields');
+  assert.equal(await store.findSite(SITE), null);
+});
+
+test('a site already paired to another company is refused and keeps its binding', async () => {
+  const { store, call } = harness();
+  const first = await mint(store, COMPANY_A);
+  assert.equal((await call({ body: pairBody(first) })).status, 200);
+  const before = await store.findSite(SITE);
+  const other = await mint(store, COMPANY_B);
+  const res = await call({ body: pairBody(other), headers: { 'x-tzfd-nonce': 'a'.repeat(32) } });
+  assert.equal(res.status, 409);
+  assert.equal(res.json.error, 'company_change_required');
+  assert.deepEqual(await store.findSite(SITE), before);
+});
+
+test('re-pairing the same company rotates the secret and the old secret stops working', async () => {
+  const { store, call } = harness();
+  const first = await call({ body: pairBody(await mint(store)) });
+  const second = await call({ body: pairBody(await mint(store)), headers: { 'x-tzfd-nonce': 'b'.repeat(32) } });
+  assert.equal(second.status, 200);
+  assert.notEqual(first.json.secret, second.json.secret);
+  const oldAuth = await call({ method: 'GET', url: ENTITLEMENTS_PATH, body: null, headers: { authorization: `Bearer ${first.json.secret}`, 'x-tzfd-site': SITE, 'x-tzfd-contract': 'tzfd-entitlements/1', 'x-tzfd-nonce': '9'.repeat(32) } });
+  assert.equal(oldAuth.status, 401);
+});
+
+test('replayed nonces, stale timestamps, wrong contracts and bad nonces are refused', async () => {
+  const { store, call } = harness();
+  const code = await mint(store);
+  assert.equal((await call({ body: pairBody(code), headers: { 'x-tzfd-contract': 'tzfd-pair/2' } })).status, 400, 'contract');
+  assert.equal((await call({ body: pairBody(code), headers: { 'x-tzfd-timestamp': String(Math.floor(NOW / 1000) - 400) } })).status, 400, 'stale');
+  assert.equal((await call({ body: pairBody(code), headers: { 'x-tzfd-nonce': 'NOT-HEX' } })).status, 400, 'nonce');
+  const first = await mint(store);
+  assert.equal((await call({ body: pairBody(first) })).status, 200);
+  const second = await mint(store);
+  assert.equal((await call({ body: pairBody(second) })).status, 409, 'same nonce again');
+});
+
+test('extra fields, bad content type, oversize bodies, and the wrong method are refused', async () => {
+  const { store, call } = harness();
+  const code = await mint(store);
+  assert.equal((await call({ body: { ...pairBody(code), secret: 'injected' } })).status, 400);
+  assert.equal((await call({ body: pairBody(code), headers: { 'content-type': 'text/plain' } })).status, 415);
+  assert.equal((await call({ body: 'x'.repeat(5000) })).status, 413);
+  assert.equal((await call({ method: 'GET', body: null })).status, 405);
+  assert.equal((await call({ body: 'not json' })).status, 400);
+});
+
+test('the entitlement endpoint needs the site secret and returns the plan level of that site only', async () => {
+  const { store, call } = harness();
+  const paired = await call({ body: pairBody(await mint(store)) });
+  const secret = paired.json.secret;
+  const get = (headers) => call({ method: 'GET', url: ENTITLEMENTS_PATH, body: null, headers: { 'x-tzfd-site': SITE, 'x-tzfd-contract': 'tzfd-entitlements/1', 'x-tzfd-nonce': '1'.repeat(32), ...headers } });
+  assert.equal((await get({})).status, 401, 'no secret');
+  assert.equal((await get({ authorization: `Bearer ${'0'.repeat(64)}` })).status, 401, 'wrong secret');
+  const free = await get({ authorization: `Bearer ${secret}` });
+  assert.equal(free.status, 200);
+  assert.deepEqual(free.json, { contract: 'tzfd-entitlements/1', site: SITE, plan_level: 'free' });
+  store.setPlanLevel(SITE, 'agent_team');
+  const agent = await get({ authorization: `Bearer ${secret}`, 'x-tzfd-nonce': '2'.repeat(32) });
+  assert.equal(agent.json.plan_level, 'agent_team');
+  const otherSite = await get({ authorization: `Bearer ${secret}`, 'x-tzfd-site': 'site-two', 'x-tzfd-nonce': '3'.repeat(32) });
+  assert.equal(otherSite.status, 401, 'a secret is valid for its own site only');
+});
+
+test('requests over the per-address limit are refused with 429', async () => {
+  const { store, call } = harness({ ipLimit: { limit: 2, windowMs: 60_000 } });
+  const code = await mint(store);
+  await call({ body: pairBody(code) });
+  await call({ body: pairBody('x'.repeat(20)), headers: { 'x-tzfd-nonce': '4'.repeat(32) } });
+  const third = await call({ body: pairBody('y'.repeat(20)), headers: { 'x-tzfd-nonce': '5'.repeat(32) } });
+  assert.equal(third.status, 429);
+});
+
+test('a feature endpoint that is not https is refused when the handler is built', () => {
+  const store = createMemoryFrontDeskStore();
+  assert.throws(() => createFrontDeskHandler({ store, featureEndpoint: 'http://superchargedat.work/api' }), /https feature endpoint/);
+  assert.throws(() => createFrontDeskHandler({ store, featureEndpoint: 'https://user@superchargedat.work/' }), /https feature endpoint/);
+});
+
+test('routes outside the two paths are not handled', async () => {
+  const handler = createFrontDeskHandler({ store: createMemoryFrontDeskStore(), featureEndpoint: FEATURE });
+  const res = { headersSent: false, writeHead() {}, end() {} };
+  assert.equal(await handler({ method: 'POST', url: '/api/other', headers: {}, socket: {} }, res), false);
+});

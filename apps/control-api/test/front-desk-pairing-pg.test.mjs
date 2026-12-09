@@ -1,0 +1,77 @@
+// Postgres adapter test for the Front Desk pairing store (migration 0031). Needs a throwaway database with
+// migration 0031 applied and titan.organisations present. Without FRONT_DESK_TEST_DATABASE_URL the suite is skipped.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomUUID, createHash } from 'node:crypto';
+import pg from 'pg';
+import { createFrontDeskPgStore } from '../src/front-desk-pairing-pg.mjs';
+
+const URL_ = process.env.FRONT_DESK_TEST_DATABASE_URL;
+const skip = URL_ ? false : 'FRONT_DESK_TEST_DATABASE_URL not set';
+const sha = (v) => createHash('sha256').update(v).digest('hex');
+const NOW = Date.now();
+
+async function fixture(pool) {
+  const org = randomUUID();
+  const other = randomUUID();
+  await pool.query('INSERT INTO titan.organisations (id) VALUES ($1), ($2)', [org, other]);
+  return { org, other };
+}
+
+test('pairing codes are single use, sites rotate for the same company and refuse another company', { skip }, async () => {
+  const pool = new pg.Pool({ connectionString: URL_ });
+  try {
+    const store = createFrontDeskPgStore(pool);
+    const { org, other } = await fixture(pool);
+    const site = `site-${randomUUID().slice(0, 8)}`;
+    const codeA = `code-${randomUUID()}`;
+    await store.insertPairingCode({ codeSha256: sha(codeA), organisationId: org, expiresAtMs: NOW + 900_000, nowMs: NOW });
+    const found = await store.findPairingCode(sha(codeA));
+    assert.equal(found.organisationId, org);
+    assert.equal(found.consumed, false);
+    assert.ok(Math.abs(found.expiresAtMs - (NOW + 900_000)) <= 1);
+
+    assert.equal(await store.completePairing({ codeSha256: sha(codeA), siteId: site, organisationId: org, secretSha256: sha('s1'), nowMs: NOW }), true);
+    assert.equal((await store.findPairingCode(sha(codeA))).consumed, true);
+    assert.equal(await store.completePairing({ codeSha256: sha(codeA), siteId: site, organisationId: org, secretSha256: sha('s1b'), nowMs: NOW }), false, 'reuse');
+    assert.equal((await store.findSite(site)).secretSha256, sha('s1'));
+
+    const codeB = `code-${randomUUID()}`;
+    await store.insertPairingCode({ codeSha256: sha(codeB), organisationId: org, expiresAtMs: NOW + 900_000, nowMs: NOW });
+    assert.equal(await store.completePairing({ codeSha256: sha(codeB), siteId: site, organisationId: org, secretSha256: sha('s2'), nowMs: NOW }), true, 'rotate');
+    assert.equal((await store.findSite(site)).secretSha256, sha('s2'));
+
+    const codeC = `code-${randomUUID()}`;
+    await store.insertPairingCode({ codeSha256: sha(codeC), organisationId: other, expiresAtMs: NOW + 900_000, nowMs: NOW });
+    assert.equal(await store.completePairing({ codeSha256: sha(codeC), siteId: site, organisationId: other, secretSha256: sha('s3'), nowMs: NOW }), false, 'company change');
+    assert.equal((await store.findSite(site)).organisationId, org);
+    assert.equal((await store.findPairingCode(sha(codeC))).consumed, false, 'refused change does not burn the code');
+  } finally {
+    await pool.end();
+  }
+});
+
+test('an expired pairing code cannot be completed', { skip }, async () => {
+  const pool = new pg.Pool({ connectionString: URL_ });
+  try {
+    const store = createFrontDeskPgStore(pool);
+    const { org } = await fixture(pool);
+    const code = `code-${randomUUID()}`;
+    await store.insertPairingCode({ codeSha256: sha(code), organisationId: org, expiresAtMs: NOW + 60_000, nowMs: NOW });
+    assert.equal(await store.completePairing({ codeSha256: sha(code), siteId: `site-${randomUUID().slice(0, 8)}`, organisationId: org, secretSha256: sha('x'), nowMs: NOW + 120_000 }), false);
+  } finally {
+    await pool.end();
+  }
+});
+
+test('a signed request nonce is recorded once', { skip }, async () => {
+  const pool = new pg.Pool({ connectionString: URL_ });
+  try {
+    const store = createFrontDeskPgStore(pool);
+    const key = `site-${randomUUID()}|${'a'.repeat(32)}`;
+    assert.equal(await store.recordNonce(key, NOW + 300_000), true);
+    assert.equal(await store.recordNonce(key, NOW + 300_000), false);
+  } finally {
+    await pool.end();
+  }
+});
