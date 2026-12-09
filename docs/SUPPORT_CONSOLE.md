@@ -69,6 +69,13 @@ Those attempts are written to the structured log only (`support_lookup_unmatched
 
 Product outages never block the grant, authority or audit checks, which run before the product calls.
 
+## Rate limit
+
+Every `/v1/support/` route is limited per operator (keyed by the verified Logto subject, so other operators are not
+affected). The default is 30 requests per 60 seconds per process (`SUPPORT_RATE_LIMIT` in `src/support.mjs`). A limited
+request gets 429 `rate_limited` with `Retry-After`, and it reads no data and writes no audit record. Requests without
+a valid token are not counted. The limit is in process, so the reverse proxy must enforce it too in production.
+
 ## Tenant scope
 
 Organisation reads run as `titan_trusted_reader` with `titan.organisation_id` set for the transaction, so the
@@ -78,7 +85,6 @@ Verified against PostgreSQL 16 (see the issue #39 report).
 
 ## Not in this round
 
-- Rate limiting for `/v1/support/` (the admin path has none either).
 - A product status provider and provisioning progress from the products (depends on #29 and the product APIs).
 - Any write path beyond audit records, and any exceptional-action permission (the issue asks for a separate
   permission and confirmation; none is designed here).
