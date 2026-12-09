@@ -1,0 +1,62 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "titan-central.cross-product/learner.v1",
+  "title": "Learner event, version 1 (draft)",
+  "type": "object",
+  "required": [
+    "learnerRef",
+    "changeKind",
+    "occurredAt"
+  ],
+  "properties": {
+    "learnerRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_:.-]*$"
+    },
+    "changeKind": {
+      "type": "string",
+      "enum": [
+        "created",
+        "updated",
+        "archived"
+      ]
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "x-contract": {
+    "entity": "learner",
+    "owner": "lms",
+    "ownerStatus": "to confirm",
+    "schemaVersion": 1,
+    "status": "draft",
+    "eventTypes": [
+      "learner_upserted"
+    ],
+    "identifier": "learnerRef",
+    "scope": "organisationId",
+    "syncDirection": "lms-to-others",
+    "forbiddenKeys": [
+      "email",
+      "phone",
+      "name",
+      "fullName",
+      "firstName",
+      "lastName",
+      "dateOfBirth",
+      "address",
+      "organisationId",
+      "companyRef",
+      "tenantId",
+      "password",
+      "token",
+      "secret",
+      "account_id",
+      "company_account_id"
+    ]
+  }
+}

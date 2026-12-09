@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "titan-central.cross-product/certification.v1",
+  "title": "Certification event, version 1 (draft)",
+  "type": "object",
+  "required": [
+    "certificationRef",
+    "learnerRef",
+    "outcome",
+    "occurredAt"
+  ],
+  "properties": {
+    "certificationRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_:.-]*$"
+    },
+    "learnerRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_:.-]*$"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "granted",
+        "revoked"
+      ]
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "x-contract": {
+    "entity": "certification",
+    "owner": "lms",
+    "ownerStatus": "to confirm",
+    "schemaVersion": 1,
+    "status": "draft",
+    "eventTypes": [
+      "certification_recorded"
+    ],
+    "identifier": "certificationRef",
+    "scope": "organisationId and learnerRef",
+    "syncDirection": "lms-to-others",
+    "forbiddenKeys": [
+      "email",
+      "phone",
+      "name",
+      "learnerName",
+      "certificateNumber",
+      "organisationId",
+      "companyRef",
+      "tenantId",
+      "account_id",
+      "password",
+      "token",
+      "secret",
+      "company_account_id"
+    ]
+  }
+}
