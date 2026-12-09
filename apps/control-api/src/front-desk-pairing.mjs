@@ -1,4 +1,4 @@
-/** Front Desk pairing route and per-site entitlement endpoint (issue #189, contract tzfd-pair/1).
+/** Front Desk pairing route and per-site entitlement endpoint (issue #189, contract central-pairing/1).
  * POST /api/tzfd/pair exchanges a single-use pairing code for a per-site secret. The secret is returned once. Only its
  * SHA-256 is stored. GET /api/tzfd/entitlements returns the plan level of one site, authenticated with that secret.
  * Company identity rules: docs/integration/FRONT_DESK_COMPANY_IDENTITY_MAPPING.md (issue #186).
@@ -9,7 +9,7 @@ import {isCompanyUuid,isSiteId,planSiteBinding} from './front-desk-company-mappi
 
 export const PAIR_PATH='/api/tzfd/pair';
 export const ENTITLEMENTS_PATH='/api/tzfd/entitlements';
-export const PAIR_CONTRACT='tzfd-pair/1';
+export const PAIR_CONTRACT='central-pairing/1';
 export const ENTITLEMENTS_CONTRACT='tzfd-entitlements/1';
 export const PLAN_LEVELS=Object.freeze(['free','assistant','agent_team']);
 /** Owner default to confirm: a pairing code is valid for 15 minutes after it is minted. */
@@ -86,15 +86,15 @@ export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now
    respond(res,400,{error:'invalid_request',reason:'malformed_body'});return;
   }
   const keys=body&&typeof body==='object'&&!Array.isArray(body)?Object.keys(body).sort():[];
-  if(keys.length!==3||keys[0]!=='contract'||keys[1]!=='pairing_code'||keys[2]!=='site'){
+  if(keys.length!==4||keys[0]!=='code'||keys[1]!=='contract'||keys[2]!=='nonce'||keys[3]!=='site'){
    respond(res,400,{error:'invalid_request',reason:'fields'});return;
   }
-  if(body.contract!==PAIR_CONTRACT||body.site!==site||typeof body.pairing_code!=='string'||!CODE_RE.test(body.pairing_code)){
+  if(body.contract!==PAIR_CONTRACT||body.site!==site||body.nonce!==header(req,'x-tzfd-nonce')||typeof body.code!=='string'||!CODE_RE.test(body.code)){
    respond(res,400,{error:'invalid_request',reason:'fields'});return;
   }
   if(!siteRate.take(site).allowed){respond(res,429,{error:'rate_limited'},{'retry-after':'60'});return;}
   const nonce=header(req,'x-tzfd-nonce');
-  const codeHash=sha256(body.pairing_code);
+  const codeHash=sha256(body.code);
   const refused=()=>respond(res,403,{error:'pairing_refused'});
   const code=await store.findPairingCode(codeHash);
   if(!code||code.consumed||!(code.expiresAtMs>now)||!isCompanyUuid(code.organisationId)){

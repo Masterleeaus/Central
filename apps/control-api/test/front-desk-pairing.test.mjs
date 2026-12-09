@@ -20,12 +20,15 @@ function harness({ ipLimit, siteLimit, now = () => NOW, logs = [] } = {}) {
   const call = async ({ method = 'POST', url = PAIR_PATH, headers = {}, body = null, ip = '203.0.113.7' } = {}) => {
     const req = {
       method, url, headers: {
-        'x-tzfd-contract': url === ENTITLEMENTS_PATH ? 'tzfd-entitlements/1' : 'tzfd-pair/1', 'x-tzfd-site': SITE,
+        'x-tzfd-contract': url === ENTITLEMENTS_PATH ? 'tzfd-entitlements/1' : 'central-pairing/1', 'x-tzfd-site': SITE,
         'x-tzfd-timestamp': TS, 'x-tzfd-nonce': NONCE, 'content-type': 'application/json', ...headers,
       },
       socket: { remoteAddress: ip },
     };
-    const payload = body === null ? [] : [Buffer.from(typeof body === 'string' ? body : JSON.stringify(body))];
+    // Pairing bodies carry the same nonce as the header unless a test sends a mismatch on purpose.
+    const sentHeaders = req.headers;
+    const sentBody = body && typeof body === 'object' && 'code' in body && !('nonce' in body) ? { ...body, nonce: sentHeaders['x-tzfd-nonce'] } : body;
+    const payload = sentBody === null ? [] : [Buffer.from(typeof sentBody === 'string' ? sentBody : JSON.stringify(sentBody))];
     req[Symbol.asyncIterator] = () => Readable.from(payload)[Symbol.asyncIterator]();
     const out = { status: null, headers: {}, text: '' };
     const res = {
@@ -41,7 +44,7 @@ function harness({ ipLimit, siteLimit, now = () => NOW, logs = [] } = {}) {
   return { store, call, logs };
 }
 
-const pairBody = (code, site = SITE) => ({ contract: 'tzfd-pair/1', site, pairing_code: code });
+const pairBody = (code, site = SITE) => ({ contract: 'central-pairing/1', site, code });
 
 async function mint(store, organisationId = COMPANY_A) {
   return mintPairingCode({ store, organisationId, nowMs: NOW, createCode: () => `code-${organisationId.slice(0, 8)}-${Math.random().toString(36).slice(2, 12)}-xyz` });
@@ -53,7 +56,7 @@ test('a valid single-use code pairs a site and returns the secret once, with the
   const res = await call({ body: pairBody(code) });
   assert.equal(res.status, 200);
   assert.deepEqual(Object.keys(res.json).sort(), ['contract', 'feature_endpoint', 'secret', 'site', 'status']);
-  assert.equal(res.json.contract, 'tzfd-pair/1');
+  assert.equal(res.json.contract, 'central-pairing/1');
   assert.equal(res.json.site, SITE);
   assert.equal(res.json.status, 'paired');
   assert.match(res.json.secret, /^[0-9a-f]{64}$/);
@@ -171,4 +174,10 @@ test('routes outside the two paths are not handled', async () => {
   const handler = createFrontDeskHandler({ store: createMemoryFrontDeskStore(), featureEndpoint: FEATURE });
   const res = { headersSent: false, writeHead() {}, end() {} };
   assert.equal(await handler({ method: 'POST', url: '/api/other', headers: {}, socket: {} }, res), false);
+});
+
+test('a pairing body whose nonce differs from the header is refused', async () => {
+  const { store, call } = harness();
+  const code = await mint(store);
+  assert.equal((await call({ body: { ...pairBody(code), nonce: 'd'.repeat(32) } })).status, 400);
 });

@@ -1,4 +1,6 @@
-# Front Desk pairing and entitlements, contract tzfd-pair/1 (issue #189)
+# Front Desk pairing and entitlements, contract central-pairing/1 (issue #189)
+
+> Owner decision 2026-12-09: the contract is central-pairing/1, matching the Front Desk plugin on main. The pairing response must NOT carry the per-site secret. How the secret is provisioned is still open (see the checklist); the response shape below still shows the old secret and is out of date.
 
 Status: receiver side built and tested offline. Not mounted in `server.mjs`. No live exchange has run.
 Code: `apps/control-api/src/front-desk-pairing.mjs` (handler and in-memory store), `front-desk-pairing-pg.mjs` (Postgres
@@ -7,7 +9,7 @@ Identity rules: `FRONT_DESK_COMPANY_IDENTITY_MAPPING.md` (issue #186).
 
 ## Contract conflict (owner decision needed)
 
-The issue text uses `tzfd-pair/1` with the per-site secret in the pairing response (Design A, 2026-11-25). The Front Desk
+The issue text uses `central-pairing/1` with the per-site secret in the pairing response (Design A, 2026-11-25). The Front Desk
 plugin on its `main` branch (`docs/CENTRAL-COMPANY-PAIRING.md`, owner decision on #451) uses `central-pairing/1`, body
 `{contract, site, nonce, code}`, eight signed response fields, and no secret in the response. The plugin refuses any
 response field named `secret`. The two cannot both be right. This build follows the issue text. Until the owner picks
@@ -15,19 +17,19 @@ one, a live exchange against the plugin on `main` will be refused.
 
 ## POST /api/tzfd/pair
 
-Request headers: `X-TZFD-Contract: tzfd-pair/1`, `X-TZFD-Site` (`^[A-Za-z0-9_.-]{1,64}$`), `X-TZFD-Timestamp` (Unix
+Request headers: `X-TZFD-Contract: central-pairing/1`, `X-TZFD-Site` (`^[A-Za-z0-9_.-]{1,64}$`), `X-TZFD-Timestamp` (Unix
 seconds, within 300 s of Central's clock), `X-TZFD-Nonce` (32 lower-case hex), `Content-Type: application/json`.
 
 Request body (at most 4096 bytes), exactly these three fields:
 
 ```json
-{"contract":"tzfd-pair/1","site":"<site id, same as the header>","pairing_code":"<single-use code>"}
+{"contract":"central-pairing/1","site":"<site id, same as the header>","nonce":"<same 32 hex as the header>","code":"<single-use code>"}
 ```
 
 Response 200 (`Cache-Control: no-store`), with `X-TZFD-Nonce` echoed and a current `X-TZFD-Timestamp`:
 
 ```json
-{"contract":"tzfd-pair/1","site":"<site id>","status":"paired","secret":"<64 lower-case hex>","feature_endpoint":"https://..."}
+{"contract":"central-pairing/1","site":"<site id>","status":"paired","secret":"<64 lower-case hex>","feature_endpoint":"https://..."}
 ```
 
 | Status | Reason |
