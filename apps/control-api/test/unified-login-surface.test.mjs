@@ -40,7 +40,10 @@ test('no product-native OIDC adapter is reachable from the mounted server', () =
   const serviceImporters = sourceFiles()
     .filter((file) => /product-oidc-selection-service\.mjs['"]/.test(read(file)))
     .map(relSrc);
-  assert.deepEqual(serviceImporters, []);
+  // Only the unmounted Supercharged session adapter (issue #25, central-12) may import the product OIDC service.
+  // The mounted server must not reference it.
+  assert.deepEqual(serviceImporters, ['supercharged-session-adapter.mjs']);
+  assert.ok(!read(join(SRC, 'server.mjs')).includes('supercharged-session-adapter'), 'server.mjs must not mount the Supercharged adapter');
 });
 
 test('the mounted sign-in chain is Central OIDC only', () => {
