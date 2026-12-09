@@ -3,11 +3,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID, createHash } from 'node:crypto';
-import pg from 'pg';
 import { createFrontDeskPgStore } from '../src/front-desk-pairing-pg.mjs';
 
 const URL_ = process.env.FRONT_DESK_TEST_DATABASE_URL;
 const skip = URL_ ? false : 'FRONT_DESK_TEST_DATABASE_URL not set';
+// Loaded only when a database is configured, so skipped runs do not need the pg package.
+async function makePool(connectionString) {
+  const { default: pg } = await import('pg');
+  return new pg.Pool({ connectionString });
+}
 const sha = (v) => createHash('sha256').update(v).digest('hex');
 const NOW = Date.now();
 
@@ -19,7 +23,7 @@ async function fixture(pool) {
 }
 
 test('pairing codes are single use, a provisioned site pairs once, and another company is refused', { skip }, async () => {
-  const pool = new pg.Pool({ connectionString: URL_ });
+  const pool = await makePool(URL_);
   try {
     const store = createFrontDeskPgStore(pool);
     const { org, other } = await fixture(pool);
@@ -57,7 +61,7 @@ test('pairing codes are single use, a provisioned site pairs once, and another c
 });
 
 test('a site that was never provisioned cannot be paired, and no site row is created', { skip }, async () => {
-  const pool = new pg.Pool({ connectionString: URL_ });
+  const pool = await makePool(URL_);
   try {
     const store = createFrontDeskPgStore(pool);
     const { org } = await fixture(pool);
@@ -73,7 +77,7 @@ test('a site that was never provisioned cannot be paired, and no site row is cre
 });
 
 test('an expired pairing code cannot be completed', { skip }, async () => {
-  const pool = new pg.Pool({ connectionString: URL_ });
+  const pool = await makePool(URL_);
   try {
     const store = createFrontDeskPgStore(pool);
     const { org } = await fixture(pool);
@@ -90,7 +94,7 @@ test('an expired pairing code cannot be completed', { skip }, async () => {
 });
 
 test('a signed request nonce is recorded once', { skip }, async () => {
-  const pool = new pg.Pool({ connectionString: URL_ });
+  const pool = await makePool(URL_);
   try {
     const store = createFrontDeskPgStore(pool);
     const key = `site-${randomUUID()}|${'a'.repeat(32)}`;
