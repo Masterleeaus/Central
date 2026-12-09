@@ -41,8 +41,8 @@ const suspend = (extra = {}) => ({ kind: 'membership_update', id: IDENT, organis
 test('suspending a membership writes one signed session_revoked event per application, in the same transaction', async () => {
   const { db, pool } = makeDb();
   assert.equal(await new CentralProvisioner(pool).apply(ctx(1), suspend()), 'updated');
-  assert.equal(db.outbox.length, 3);
-  assert.deepEqual(db.outbox.map((e) => e.payload.applicationId).sort(), ['academy', 'desk', 'field']);
+  assert.equal(db.outbox.length, 4);
+  assert.deepEqual(db.outbox.map((e) => e.payload.applicationId).sort(), ['academy', 'desk', 'field', 'scheduled']);
   for (const e of db.outbox) {
     assert.equal(e.organisation_id, ORG);
     assert.equal(e.source_product, 'central');
@@ -73,7 +73,7 @@ test('a replayed request writes no second event and no second bump', async () =>
   const { db, pool } = makeDb();
   await new CentralProvisioner(pool).apply(ctx(4), suspend());
   assert.equal(await new CentralProvisioner(pool).apply(ctx(4), suspend()), 'replayed');
-  assert.equal(db.outbox.length, 3);
+  assert.equal(db.outbox.length, 4);
   assert.equal(db.generations.get('desk|usr_1|' + ORG), 1);
 });
 

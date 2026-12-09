@@ -4,7 +4,7 @@
  * No network calls are made here. The id_token_hint must come from the server-side session. */
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {logoutStateCookiePolicy,buildPolicyCookie,buildClearCookie,isPolicySetCookie,readCookie} from './oidc-cookie-policy.mjs';
-const APPS=['desk','field','academy'];
+const APPS=['desk','field','academy','scheduled'];
 const ID=/^[A-Za-z0-9:_-]{1,200}$/;
 const STATE=/^[A-Za-z0-9_-]{32,256}$/;
 const ID_TOKEN_HINT=/^[A-Za-z0-9._-]{1,8192}$/;
