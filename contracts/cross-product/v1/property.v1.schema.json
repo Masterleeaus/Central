@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "titan-central.cross-product/property.v1",
+  "title": "Property event, version 1 (draft)",
+  "type": "object",
+  "required": [
+    "propertyRef",
+    "customerRef",
+    "changeKind",
+    "occurredAt"
+  ],
+  "properties": {
+    "propertyRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_:.-]*$"
+    },
+    "customerRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_:.-]*$"
+    },
+    "changeKind": {
+      "type": "string",
+      "enum": [
+        "created",
+        "updated",
+        "archived"
+      ]
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "x-contract": {
+    "entity": "property",
+    "owner": "sorted",
+    "ownerStatus": "to confirm",
+    "schemaVersion": 1,
+    "status": "draft",
+    "eventTypes": [
+      "property_upserted"
+    ],
+    "identifier": "propertyRef",
+    "scope": "organisationId and customerRef",
+    "syncDirection": "sorted-to-others",
+    "forbiddenKeys": [
+      "email",
+      "phone",
+      "name",
+      "address",
+      "postcode",
+      "latitude",
+      "longitude",
+      "organisationId",
+      "tenantId",
+      "account_id",
+      "password",
+      "token",
+      "secret",
+      "company_account_id",
+      "companyRef"
+    ]
+  }
+}

@@ -1,0 +1,71 @@
+{
+  "contract": "titan-central.cross-product",
+  "contract_version": "1.0.0",
+  "source": "docs/CROSS_PRODUCT_DATA_CONTRACT.md (issue #103)",
+  "entities": [
+    {
+      "entity": "company",
+      "owner": "central",
+      "ownerStatus": "confirmed",
+      "identifier": "organisationId",
+      "identifierFormat": "uuid",
+      "scope": "global",
+      "syncDirection": "central-to-products",
+      "schema": null
+    },
+    {
+      "entity": "customer",
+      "owner": "sorted",
+      "ownerStatus": "to confirm",
+      "identifier": "customerRef",
+      "scope": "organisationId",
+      "syncDirection": "sorted-to-supercharged-and-scheduled",
+      "schema": "customer.v1.schema.json"
+    },
+    {
+      "entity": "property",
+      "owner": "sorted",
+      "ownerStatus": "to confirm",
+      "identifier": "propertyRef",
+      "scope": "organisationId and customerRef",
+      "syncDirection": "sorted-to-others",
+      "schema": "property.v1.schema.json"
+    },
+    {
+      "entity": "job",
+      "owner": "sorted",
+      "ownerStatus": "to confirm",
+      "identifier": "jobRef",
+      "scope": "organisationId",
+      "syncDirection": "sorted-to-supercharged",
+      "schema": "job.v1.schema.json"
+    },
+    {
+      "entity": "booking",
+      "owner": "scheduled",
+      "ownerStatus": "confirmed",
+      "identifier": "bookingId",
+      "scope": "organisationId",
+      "syncDirection": "scheduled-to-others",
+      "schema": "booking.v1.schema.json"
+    },
+    {
+      "entity": "learner",
+      "owner": "lms",
+      "ownerStatus": "to confirm",
+      "identifier": "learnerRef",
+      "scope": "organisationId",
+      "syncDirection": "lms-to-others",
+      "schema": "learner.v1.schema.json"
+    },
+    {
+      "entity": "certification",
+      "owner": "lms",
+      "ownerStatus": "to confirm",
+      "identifier": "certificationRef",
+      "scope": "organisationId and learnerRef",
+      "syncDirection": "lms-to-others",
+      "schema": "certification.v1.schema.json"
+    }
+  ]
+}
