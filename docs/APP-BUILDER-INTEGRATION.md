@@ -62,7 +62,7 @@ Source: [`docs/PRODUCT_REGISTRY.md`](PRODUCT_REGISTRY.md) (Canonical products, L
 ## 3. Sign-in and logout
 
 Source: `apps/control-api/src/oidc-login.mjs`, `oidc-cookie-policy.mjs`, `oidc-app-session.mjs`,
-`oidc-global-logout.mjs`; [`PASS13_IMPLEMENTATION.md`](../PASS13_IMPLEMENTATION.md); [`PASS14_IMPLEMENTATION.md`](../PASS14_IMPLEMENTATION.md).
+`oidc-global-logout.mjs`; [`PASS13_IMPLEMENTATION.md`](records/pass/PASS13_IMPLEMENTATION.md); [`PASS14_IMPLEMENTATION.md`](records/pass/PASS14_IMPLEMENTATION.md).
 
 - **Protocol.** OpenID Connect Authorization Code flow with PKCE (`S256`). The request carries `state` and `nonce`.
   Each product app uses its own confidential Logto application.
