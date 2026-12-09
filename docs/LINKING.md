@@ -149,6 +149,10 @@ Relink to the account already linked is refused as a no-op.
 
 `apps/control-api/src/product-link-workflow.mjs` is the orchestration for an operator-authorised link or unlink. For a link it runs, in order: operator authority check, resolution of the current link (a live link is refused and goes to review), the product assertion check, then `TrustedProvisioningService.apply` with the assertion attached.
 
+`relink` follows the same order for a link that already exists. It requires the identity, organisation, application and `expectedRevision` to match the current link (verified or revoked), and refuses any other product or tenant.
+
+`apps/control-api/src/supercharged-session-adapter.mjs` mounts the Supercharged (`desk`) OIDC flow only when the caller resolves its feature flag to exactly `true`. It looks up verified links by configured issuer and subject, and fails closed to no company on any error. The product's own tenancy checks and the rollback test are still open (issue #25).
+
 - The assertion check is `LinkAssertionVerifier.check` through `apps/control-api/src/product-link-assertion-check.mjs`. It runs every rule in the verification order above except the nonce, so a bad assertion spends nothing.
 - The write then calls `verify` through `verifyLinkCommand`, which spends the nonce once before the link write. A replayed assertion is refused there, so one signed assertion cannot create two links.
 - Any check failure returns false to the workflow, which fails closed with a fixed message. No claim or record value is returned.
