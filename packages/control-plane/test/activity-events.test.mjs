@@ -21,7 +21,7 @@ function scripted(handler = () => ({ rows: [], rowCount: 1 })) {
 }
 const insertCount = (calls) => calls.filter(([q]) => q.includes('INSERT INTO titan.activity_events')).length;
 
-test('scheduled is an accepted activity source product, matching migration 0029', () => {
+test('scheduled is an accepted activity source product, matching migration 0030', () => {
  const e = prepareActivityEvent({ ...base, sourceProduct: 'scheduled' });
  assert.equal(e.sourceProduct, 'scheduled');
  assert.throws(() => prepareActivityEvent({ ...base, sourceProduct: 'desk' }), /invalid activity source product/);
