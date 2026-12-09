@@ -12,7 +12,7 @@
 import { generateKeyPairSync, createHmac, randomBytes, sign } from 'node:crypto';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
-import { runLinkFile, runServiceFile, VECTOR_DIR } from './runner.mjs';
+import { buildVectorManifest, runLinkFile, runServiceFile, VECTOR_DIR } from './runner.mjs';
 
 export const CONTRACT_VERSION = '1.0.0';
 const NOW = '2026-11-15T12:00:00.000Z';
@@ -366,6 +366,7 @@ async function main() {
   out('VERSION', `${CONTRACT_VERSION}\n`);
   out('link-assertion.json', `${JSON.stringify(link, null, 2)}\n`);
   out('service-decision.json', `${JSON.stringify(service, null, 2)}\n`);
+  out('MANIFEST.json', `${JSON.stringify(buildVectorManifest(), null, 2)}\n`);
   console.log(JSON.stringify({ version: CONTRACT_VERSION, counts }, null, 2));
 }
 
