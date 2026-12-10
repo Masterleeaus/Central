@@ -91,6 +91,14 @@ export function createCentralSessionManager({store,clock=()=>Date.now(),random=(
       if(!Array.isArray(ids)||!ids.every(validCompany))throw new Error('invalid company list');
       return [...new Set(ids.map(x=>x.toLowerCase()))];
     },
+    /** Global logout (issue #6): revokes every Central browser row for the subject, in any browser. Fails closed. */
+    async revokeSubjectSessions(identityId){
+      if(!validIdentity(identityId))throw new TypeError('verified identity required');
+      if(typeof store.deleteForSubject!=='function')throw new TypeError('session store cannot revoke by subject');
+      const removed=await store.deleteForSubject(identityId);
+      if(!Number.isSafeInteger(removed)||removed<0)throw new Error('subject revocation not confirmed');
+      return removed;
+    },
     async resolve(req){
       const token=readSessionCookie(req);
       if(!token)return null;

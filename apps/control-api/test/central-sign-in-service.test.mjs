@@ -145,7 +145,7 @@ test('multi-company OIDC callback hands off to one-use selection and issues sess
   assert.equal(selected.status,303);
   assert.equal(selected.headers.location,'/central');
   assert.deepEqual(trace.map(x=>x[0]),['recheck','issue']);
-  assert.deepEqual(trace.at(-1)[1],{identityId:'subject-123',companyId:B});
+  assert.deepEqual(trace.at(-1)[1],{identityId:'subject-123',companyId:B,idToken:'signed-token'});
   const replay=response();await service.handler(request,replay);
   assert.equal(replay.status,403);
   assert.equal(trace.filter(x=>x[0]==='issue').length,1);

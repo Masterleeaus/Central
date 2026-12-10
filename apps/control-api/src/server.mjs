@@ -113,9 +113,10 @@ export async function startCentralService({env=process.env, loadPg=()=>import('p
   // createIdTokenVault throws without a valid TITAN_OIDC_STATE_KEY, so an enabled gate with no key fails startup (fail closed).
   const logoutVault=readGlobalLogoutGate(env)?createIdTokenVault({applicationId:'central',env}):null;
   browserRouter=createBrowserRouter({env,pool,getCompanyName:nameProvider,fetcher,logger:auditLog,...(logoutVault?{idTokenVault:logoutVault}:{})});
+  const logoutSessions=logoutVault?createCentralSessionManager({store:createPostgresCentralSessionStore({pool}),idTokenVault:logoutVault}):null;
   const authenticateSession=logoutVault?createLogoutSessionAuthenticator({applicationId:'central',vault:logoutVault,
-    loadSession:createCentralLogoutLoader({sessionManager:createCentralSessionManager({store:createPostgresCentralSessionStore({pool}),idTokenVault:logoutVault}),vault:logoutVault})}):undefined;
-  const globalLogout=createGlobalLogoutMount({env,pool,authenticateSession,logger:auditLog});
+    loadSession:createCentralLogoutLoader({sessionManager:logoutSessions,vault:logoutVault})}):undefined;
+  const globalLogout=createGlobalLogoutMount({env,pool,authenticateSession,centralSessions:logoutSessions,logger:auditLog});
   const centralHandler=createCentralHandler({pool,verifyToken,issuer:TITAN_OIDC_ISSUER,audiences,adminHandler:adminHandler??undefined,supportHandler:supportHandler??undefined,configHandler,configEvaluationHandler,serviceDecisionHandler,globalLogoutHandler:globalLogout?.logoutHandler,logoutLandingHandler:globalLogout?.landingHandler,logger:auditLog});
   const handler=async (req,res)=>{
     res.on('finish',()=>{try{metrics.observeResponse(res.statusCode);}catch{/* ignore */}});

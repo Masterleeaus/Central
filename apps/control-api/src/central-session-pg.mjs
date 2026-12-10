@@ -77,6 +77,15 @@ export function createPostgresCentralSessionStore({pool}={}){
         return result.rows.map(row=>row.organisation_id);
       });
     },
+    /** Global logout (issue #6): deletes every Central browser row for one subject. Returns the number removed. */
+    async deleteForSubject(logtoSubject){
+      if(typeof logtoSubject!=='string'||!SUBJECT.test(logtoSubject))throw new TypeError('invalid session subject');
+      return sessionTransaction(pool,async client=>{
+        const result=await client.query(
+          'DELETE FROM titan.central_browser_sessions WHERE logto_subject=$1 RETURNING token_digest',[logtoSubject]);
+        return result.rows.length;
+      });
+    },
     /** Returns true only if this caller atomically revoked an existing session.
      * Concurrent company rotations cannot both consume the same old digest. */
     async delete(digest){

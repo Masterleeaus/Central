@@ -125,7 +125,7 @@ export function createCentralOidcBrowserHandler({oidcLogin,sessions,listEligible
       const companyId=companyIds?.length===1?companyIds[0]:null;
       if(!companyId){
         if(companyIds?.length>1&&selectionFlow){
-          await selectionFlow.begin({...identity,browserBinding,allowedCompanyIds:companyIds},res);
+          await selectionFlow.begin({...identity,browserBinding,allowedCompanyIds:companyIds,idToken:verified.idToken},res);
           return true;
         }
         fail(403,'company_selection_required');return true;
