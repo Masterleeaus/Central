@@ -134,7 +134,7 @@ export function createCentralOidcBrowserHandler({oidcLogin,sessions,listEligible
         await recordLogin(centralLoginActivityInput({companyId,outcome:'denied',reason:'company_access_denied'}));
         fail(403,'company_access_denied');return true;
       }
-      const issued=await sessions.issue({identityId:verified.subject,companyId});
+      const issued=await sessions.issue({identityId:verified.subject,companyId,idToken:verified.idToken});
       if(typeof issued?.cookie!=='string'||!issued.cookie.startsWith('__Host-titan-central='))throw Error('invalid_session');
       await recordLogin(centralLoginActivityInput({companyId,outcome:'success'}));
       res.writeHead(303,{...headers,location:'/central','set-cookie':[clearBinding(),issued.cookie]});

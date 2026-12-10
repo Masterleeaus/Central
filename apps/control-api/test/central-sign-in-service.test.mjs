@@ -40,7 +40,7 @@ test('OIDC authorization code and bound callback issue Central session only afte
   assert.equal(finish.headers.location,'/central');
   assert.equal(state.size,0);
   assert.deepEqual(trace.map(x=>x[0]),['eligible','recheck','issue']);
-  assert.deepEqual(trace.at(-1)[1],{identityId:'subject-123',companyId:ORG});
+  assert.deepEqual(trace.at(-1)[1],{identityId:'subject-123',companyId:ORG,idToken:'signed-token-placeholder'});
 });
 test('callback state cannot be replayed to issue a second Central session',async()=>{
   const {service,trace}=fixture();
@@ -92,7 +92,7 @@ test('default company authority performs restricted discovery and current RLS me
   const begin=response();await service.handler({method:'GET',url:'/auth/central/start',headers:{}},begin);
   const cb=response();await service.handler({method:'GET',url:'/auth/central/callback?state='+new URL(begin.headers.location).searchParams.get('state')+'&code=code',headers:{cookie:begin.headers['set-cookie'].split(';')[0]}},cb);
   assert.equal(cb.status,303);
-  assert.deepEqual(calls,[{identityId:'subject-123',companyId:ORG}]);
+  assert.deepEqual(calls,[{identityId:'subject-123',companyId:ORG,idToken:'id-token'}]);
   const discovery=trace.find(([sql])=>sql.includes('central_eligible_companies'));
   assert.deepEqual(discovery[1],['subject-123']);
   assert.ok(trace.some(([sql])=>sql==='SET LOCAL ROLE titan_central_discovery'));
