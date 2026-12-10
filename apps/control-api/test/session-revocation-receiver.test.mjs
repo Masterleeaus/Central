@@ -79,3 +79,10 @@ test('rejects an unknown product and a missing end handler at construction',()=>
  assert.throws(()=>receiver('central',ends),/unknown session revocation consumer/);
  assert.throws(()=>createSessionRevocationReceiver({product:'sorted',organisationId:ORG,secret:SECRET}),/endLocalSessions required/);
 });
+
+test('an inherited object key is not a product, so the receiver is refused at construction', ()=>{
+ const ends=async()=>{};
+ for(const product of ['constructor','__proto__','toString']){
+  assert.throws(()=>createSessionRevocationReceiver({product,organisationId:ORG,secret:SECRET,endLocalSessions:ends,now:NOW}),{name:'TypeError',message:'unknown session revocation consumer'});
+ }
+});
