@@ -22,7 +22,7 @@ function harness({issuer=ORIGIN,discoveryFor=()=>jsonResponse(metadataFor(issuer
     seen.token.push({url:u,request});return tokenFor(u,request);
   };
   const verifyIdToken=async()=>({iss:issuer,aud:clientId,sub:'user-1',nonce,exp:Math.floor(now/1000)+60});
-  const login=createOidcLogin({issuer,clientId,clientSecret,redirectUri,loginStore,fetcher,verifyIdToken,clock:()=>now,...options});
+  const login=createOidcLogin({issuer,clientId,clientSecret,redirectUri,redirectCheck:()=>({ok:true}),loginStore,fetcher,verifyIdToken,clock:()=>now,...options});
   const begin=async()=>{const a=await login.begin({browserBinding:binding});const u=new URL(a.authorizationUrl);nonce=u.searchParams.get('nonce');return {url:u,state:u.searchParams.get('state')};};
   return {login,seen,begin,advance:ms=>{now+=ms;},complete:(state)=>login.complete({state,code:'example-code',browserBinding:binding})};
 }
