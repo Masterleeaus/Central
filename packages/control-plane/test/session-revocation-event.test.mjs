@@ -91,3 +91,17 @@ test('enqueueSessionRevoked keys the event by generation, so each generation is 
   await enqueueSessionRevoked(tx, { organisationId: ORG, applicationId: 'field', logtoSubject: 'usr_1', generation: 7 });
   assert.equal(rows[0][5], `session_revoked:${ORG}:field:usr_1:7`);
 });
+
+test('enqueueSessionRevoked refuses a canonical product id, which no receiver matches', async () => {
+  const tx = { query: async () => { throw Error('must not write'); } };
+  for (const applicationId of ['sorted', 'supercharged', 'lms', 'desk ', '']) {
+    await assert.rejects(enqueueSessionRevoked(tx, { organisationId: ORG, applicationId, logtoSubject: 'usr_1', generation: 1 }), { code: 'invalid_payload' });
+  }
+});
+
+test('enqueueSessionRevoked refuses a generation below 1 before any write', async () => {
+  const tx = { query: async () => { throw Error('must not write'); } };
+  for (const generation of [0, -1, 1.5, NaN]) {
+    await assert.rejects(enqueueSessionRevoked(tx, { organisationId: ORG, applicationId: 'desk', logtoSubject: 'usr_1', generation }), { code: 'invalid_payload' });
+  }
+});
