@@ -1,6 +1,6 @@
 # Centrally governed configuration and feature flags (issue #38)
 
-Status: **implemented, not yet deployed**. The data model (migration `0013_feature_flags.sql`), the resolver, the change and rollback functions, the PostgreSQL adapter, the server-to-server read endpoint (section 4), and the operator change path (section 5) are in this repository. The read endpoint is served only when `TITAN_CONFIG_READ_PRODUCTS` is set, and the change route only when `TITAN_OPERATOR_FLAG_CHANGES=1`. No product reads Central configuration yet, and no flag is declared yet (`apps/control-api/src/config-declarations.mjs` is empty).
+Status: **implemented, not yet deployed**. The data model (migration `0013_feature_flags.sql`), the resolver, the change and rollback functions, the PostgreSQL adapter, the server-to-server read endpoint (section 4), and the operator change path (section 5) are in this repository. The read endpoint is served only when `TITAN_CONFIG_READ_PRODUCTS` is set, and the change route only when `TITAN_OPERATOR_FLAG_CHANGES=1`. No product reads Central configuration yet, and one flag is declared so far, `central.smart_task_orchestration` (boolean, default off, issue #159), in `apps/control-api/src/config-declarations.mjs`.
 
 ## 1. Scope and limits
 
