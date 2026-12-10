@@ -10,12 +10,14 @@
   ],
   "properties": {
     "customerRef": {
+      "$comment": "Draft: the Sorted owner has not confirmed this field or its shape. Do not depend on it yet.",
       "type": "string",
       "minLength": 1,
       "maxLength": 128,
       "pattern": "^[A-Za-z0-9][A-Za-z0-9_:.-]*$"
     },
     "changeKind": {
+      "$comment": "Draft: the Sorted owner has not confirmed this field or its shape. Do not depend on it yet.",
       "type": "string",
       "enum": [
         "created",
@@ -24,6 +26,7 @@
       ]
     },
     "occurredAt": {
+      "$comment": "Draft: the Sorted owner has not confirmed this field or its shape. Do not depend on it yet.",
       "type": "string",
       "format": "date-time"
     }

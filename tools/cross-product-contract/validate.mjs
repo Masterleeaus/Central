@@ -7,7 +7,7 @@ import { readFileSync } from 'node:fs';
 
 export const CONTRACT_DIR = new URL('../../contracts/cross-product/v1/', import.meta.url);
 export const SUPPORTED_KEYWORDS = new Set([
-  '$schema', '$id', 'title', 'type', 'required', 'properties', 'items', 'enum', 'const', 'pattern', 'format',
+  '$schema', '$id', '$comment', 'title', 'type', 'required', 'properties', 'items', 'enum', 'const', 'pattern', 'format',
   'minLength', 'maxLength', 'minItems', 'maxItems', 'minimum', 'maximum', 'x-contract',
 ]);
 const DATE_TIME = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})$/;
