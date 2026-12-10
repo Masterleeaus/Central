@@ -11,10 +11,6 @@
  * the caller should wire to a declared config flag. The default gate is closed.
  */
 
-export const SMART_TASK_STATES = Object.freeze([
- 'requested', 'validated', 'approved', 'executing', 'paused',
- 'succeeded', 'failed', 'compensated', 'manual_intervention',
-]);
 export const DEFAULT_APPROVAL_TTL_MS = 15 * 60 * 1000;
 export const DEFAULT_MAX_ATTEMPTS = 3;
 const MAX_REASON_CHARS = 200;
@@ -34,7 +30,7 @@ const TRANSITIONS = Object.freeze({
 });
 const PAUSABLE = new Set(['validated', 'approved']);
 
-export class SmartTaskError extends Error {
+class SmartTaskError extends Error {
  constructor(code, message = code) {
   super(message);
   this.name = 'SmartTaskError';

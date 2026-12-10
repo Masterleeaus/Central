@@ -20,6 +20,7 @@
  */
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createRateLimiter } from './rate-limit.mjs';
+import { isObject } from './shared-helpers.mjs';
 import {
  findOrganisationById,
  findOrganisationByLogtoId,
@@ -29,11 +30,11 @@ import {
 } from '../../../packages/control-plane/dist/index.js';
 
 export const SUPPORT_GRANT_HEADER = 'x-support-grant';
-export const SUPPORT_SCOPE = 'support:read';
+const SUPPORT_SCOPE = 'support:read';
 export const SUPPORT_GRANT_TTL_SECONDS = 600;
 export const SUPPORT_GRANT_MAX_TTL_SECONDS = 900;
-export const SUPPORT_REASONS = Object.freeze(['setup_diagnosis', 'integration_health', 'provisioning_check']);
-export const SUPPORT_PRODUCT_TIMEOUT_MS = 1500;
+const SUPPORT_REASONS = Object.freeze(['setup_diagnosis', 'integration_health', 'provisioning_check']);
+const SUPPORT_PRODUCT_TIMEOUT_MS = 1500;
 /** Per operator, per process. Owner decision pending: these values are a first default. */
 export const SUPPORT_RATE_LIMIT = Object.freeze({ limit: 30, windowMs: 60_000 });
 const MIN_KEY_BYTES = 32;
@@ -45,7 +46,6 @@ const PRODUCT_STATUSES = ['ok', 'degraded', 'down'];
 const baseHeaders = Object.freeze({ 'cache-control': 'no-store', 'content-type': 'application/json; charset=utf-8', 'x-content-type-options': 'nosniff' });
 const send = (res, status, body, extra = {}) => { res.writeHead(status, { ...baseHeaders, ...extra }); res.end(JSON.stringify(body)); };
 const bearer = (req) => { const h = req.headers.authorization; return typeof h === 'string' && /^Bearer [A-Za-z0-9_.-]+$/.test(h) ? h.slice(7) : undefined; };
-const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const b64u = (buf) => Buffer.from(buf).toString('base64url');
 
 function keyBytes(key) {
@@ -116,7 +116,7 @@ async function productSignal(productStatus, productId, organisationId, timeoutMs
 }
 
 /** Builds the overview body from Central's snapshot and the product signals. Pure. */
-export function buildSupportOverview({ central, healthSignals, readAt }) {
+function buildSupportOverview({ central, healthSignals, readAt }) {
  const products = central.products.map((p, i) => ({
   product: p.productId,
   legacyApplicationId: p.applicationId,
@@ -227,7 +227,7 @@ export function createSupportHandler({
   try { return JSON.parse(Buffer.concat(chunks).toString('utf8')); } catch { throw new Error('invalid_json'); }
  }
 
- async function handleLookup(req, res, principal, url) {
+ async function handleLookup(res, principal, url) {
   const keys = [...url.searchParams.keys()];
   if (keys.length !== 1 || keys[0] !== 'logto_organisation_id' || url.searchParams.getAll(keys[0]).length !== 1) return send(res, 400, { error: 'invalid_parameters' });
   const logtoId = url.searchParams.get('logto_organisation_id');
@@ -305,7 +305,7 @@ export function createSupportHandler({
    }
    if (path === '/v1/support/organisations') {
     if (req.method !== 'GET') { send(res, 405, { error: 'method_not_allowed' }, { allow: 'GET' }); return true; }
-    const principal = await authenticate(req, res); if (principal && admit(principal, res, 'support.organisation.lookup')) await handleLookup(req, res, principal, url);
+    const principal = await authenticate(req, res); if (principal && admit(principal, res, 'support.organisation.lookup')) await handleLookup(res, principal, url);
     return true;
    }
    const match = path.match(/^\/v1\/support\/organisations\/([^/]+)$/);

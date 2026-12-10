@@ -6,14 +6,14 @@
  * Shape: { "sorted": { "clientId": "...", "scopes": ["..."] }, "supercharged": {...}, "lms": {...}, "scheduled": {...} }
  * Optional "audience" in an entry is accepted only when it equals the derived audience. Errors name the rule only. */
 import { PRODUCT_IDS } from '../../../packages/control-plane/dist/index.js';
+import { isObject } from './shared-helpers.mjs';
 
-export const PRODUCT_M2M_AUDIENCE_PREFIX = 'urn:titan-central:product:';
+const PRODUCT_M2M_AUDIENCE_PREFIX = 'urn:titan-central:product:';
 const CLIENT_ID = /^[A-Za-z0-9_-]{1,256}$/;
 const SCOPE = /^[a-z][a-z0-9_.:-]{0,63}$/;
 const PLACEHOLDER = 'REPLACE_ME';
 const ENTRY_FIELDS = ['clientId', 'scopes', 'audience'];
 const MAX_SCOPES = 8;
-const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /** The audience a product's service token must carry. */
 export function productM2mAudience(product) {

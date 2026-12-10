@@ -4,6 +4,7 @@ import { LogtoAuthorityError } from '../../../packages/control-plane/dist/logto-
 import { ProvisioningForbiddenError } from '../../../packages/control-plane/dist/trusted-provisioning.js';
 import { FLAG_CHANGE_PATH, flagErrorStatus, parseFlagChange } from './config-admin.mjs';
 import { planLookup } from '../../../packages/control-plane/dist/product-registry.js';
+import { isObject } from './shared-helpers.mjs';
 
 const logtoId = v => typeof v==='string' && /^[A-Za-z0-9_-]{1,256}$/.test(v);
 /**
@@ -29,7 +30,6 @@ export function createLogtoOperatorAuthoriser({verifier,operatorOrganisationId,a
 const baseHeaders = Object.freeze({'cache-control':'no-store','content-type':'application/json; charset=utf-8','x-content-type-options':'nosniff'});
 const send = (res,status,body) => {res.writeHead(status,baseHeaders);res.end(JSON.stringify(body));};
 const bearer = req => {const h=req.headers.authorization;return typeof h==='string'&&/^Bearer [A-Za-z0-9_.-]+$/.test(h)?h.slice(7):undefined;};
-const isObject = v => v!==null&&typeof v==='object'&&!Array.isArray(v);
 const uuid = v => typeof v==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v);
 const safeRequestId = v => uuid(v);
 const attrs = (value,allowed) => isObject(value)&&Object.keys(value).every(k=>allowed.includes(k));

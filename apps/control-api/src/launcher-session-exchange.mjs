@@ -1,3 +1,4 @@
+import { respond } from './shared-helpers.mjs';
 /**
  * Launcher session exchange (issue #72, code side only).
  *
@@ -15,12 +16,6 @@
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN = /^[A-Za-z0-9_.~+/=-]{16,4096}$/;
 const PATH = '/v1/launcher/session';
-const noStore = { 'cache-control': 'no-store', 'content-type': 'application/json; charset=utf-8', 'x-content-type-options': 'nosniff' };
-
-function respond(res, status, body, extra = {}) {
-  res.writeHead(status, { ...noStore, ...extra });
-  res.end(JSON.stringify(body));
-}
 
 /** Returns a frozen { organisationId, accessToken, companyName } or null when the loaded value is not a usable session. */
 export function validLauncherSession(value) {

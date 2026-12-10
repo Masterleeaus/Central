@@ -10,12 +10,12 @@ import {isCompanyUuid,isSiteId,planSiteBinding} from './front-desk-company-mappi
 
 export const PAIR_PATH='/api/tzfd/pair';
 export const ENTITLEMENTS_PATH='/api/tzfd/entitlements';
-export const PAIR_CONTRACT='central-pairing/1';
-export const ENTITLEMENTS_CONTRACT='tzfd-entitlements/1';
-export const PLAN_LEVELS=Object.freeze(['free','assistant','agent_team']);
+const PAIR_CONTRACT='central-pairing/1';
+const ENTITLEMENTS_CONTRACT='tzfd-entitlements/1';
+const PLAN_LEVELS=Object.freeze(['free','assistant','agent_team']);
 /** Owner default to confirm: a pairing code is valid for 15 minutes after it is minted. */
-export const PAIRING_CODE_TTL_SECONDS=900;
-export const MAX_PAIRING_CODE_TTL_SECONDS=86_400;
+const PAIRING_CODE_TTL_SECONDS=900;
+const MAX_PAIRING_CODE_TTL_SECONDS=86_400;
 const FRESHNESS_MS=300_000;
 const MAX_BODY_BYTES=4096;
 const CODE_RE=/^[A-Za-z0-9_-]{16,128}$/;
@@ -66,7 +66,7 @@ function checkSignedHeaders(req,contract,now){
  *     Returns false when the code was used or expired by then, or the site is bound to another company.
  *  recordNonce(key, expiresAtMs) -> boolean  (true only the first time the key is seen) */
 export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now(),logger=()=>{},
- ipLimit={limit:20,windowMs:60_000},siteLimit={limit:60,windowMs:60_000},random=randomBytes}={}){
+ ipLimit={limit:20,windowMs:60_000},siteLimit={limit:60,windowMs:60_000}}={}){
  if(!store||typeof store.findPairingCode!=='function'||typeof store.completePairing!=='function'||
     typeof store.findSite!=='function'||typeof store.recordNonce!=='function')throw new TypeError('front desk store required');
  const endpoint=(()=>{try{return new URL(featureEndpoint);}catch{return null;}})();

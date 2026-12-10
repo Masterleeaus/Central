@@ -8,10 +8,8 @@
 import {createHmac, timingSafeEqual} from 'node:crypto';
 import {canonicalJson} from '../../../packages/control-plane/dist/outbox.js';
 
-export const PRIVACY_CONTRACT_VERSION = '0.1.0-draft';
 export const PRIVACY_PRODUCTS = Object.freeze(['sorted', 'supercharged', 'scheduled', 'skilled', 'front_desk']);
-export const CONSENT_PURPOSES = Object.freeze(['third_party_ai', 'telephony']);
-export const PRIVACY_SCOPES = Object.freeze(['consent:manage', 'data:export', 'data:erase']);
+const CONSENT_PURPOSES = Object.freeze(['third_party_ai', 'telephony']);
 const ADMIN_ROLES = new Set(['owner', 'admin']);
 const ID = /^[A-Za-z0-9:_.-]{1,200}$/;
 const ACTIONS = new Set(['grant', 'withdraw']);
@@ -28,7 +26,7 @@ export function createMemoryStore() {
   };
 }
 
-export function signReceipt(secret, entry) {
+function signReceipt(secret, entry) {
   const { receipt, ...unsigned } = entry;
   return createHmac('sha256', secret).update(canonicalJson(unsigned)).digest('hex');
 }

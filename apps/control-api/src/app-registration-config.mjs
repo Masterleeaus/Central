@@ -7,8 +7,8 @@
  * the owner (issue #98); this module only checks what Central expects them to hold. */
 import { createTitanOidcRegistrationPlans, oidcCallbackPath, oidcStartPath } from '../../../packages/control-plane/dist/index.js';
 
-export const APP_AUDIENCE_VARIABLES = Object.freeze({ field: 'TITAN_FIELD_AUDIENCE', desk: 'TITAN_DESK_AUDIENCE', academy: 'TITAN_ACADEMY_AUDIENCE' });
-export const APP_ORIGIN_VARIABLES = Object.freeze({ field: 'TITAN_FIELD_ORIGIN', desk: 'TITAN_DESK_ORIGIN', academy: 'TITAN_ACADEMY_ORIGIN' });
+const APP_AUDIENCE_VARIABLES = Object.freeze({ field: 'TITAN_FIELD_AUDIENCE', desk: 'TITAN_DESK_AUDIENCE', academy: 'TITAN_ACADEMY_AUDIENCE' });
+const APP_ORIGIN_VARIABLES = Object.freeze({ field: 'TITAN_FIELD_ORIGIN', desk: 'TITAN_DESK_ORIGIN', academy: 'TITAN_ACADEMY_ORIGIN' });
 
 const APPS = Object.freeze(['field', 'desk', 'academy']);
 const LINK_AUDIENCE = 'titan-central';

@@ -8,8 +8,8 @@
 import {createGlobalLogout,createGlobalLogoutHandler,createLogoutLandingHandler} from './oidc-global-logout.mjs';
 import {createPostgresSessionRevocations} from './session-revocation-pg.mjs';
 
-export const GLOBAL_LOGOUT_ENABLED_ENV = 'TITAN_GLOBAL_LOGOUT_ENABLED';
-export const GLOBAL_LOGOUT_POST_URI_ENV = 'TITAN_GLOBAL_LOGOUT_POST_URI';
+const GLOBAL_LOGOUT_ENABLED_ENV = 'TITAN_GLOBAL_LOGOUT_ENABLED';
+const GLOBAL_LOGOUT_POST_URI_ENV = 'TITAN_GLOBAL_LOGOUT_POST_URI';
 
 /** Reads the feature gate. Unset, empty or '0' is off. '1' is on. Anything else is a configuration error. */
 export function readGlobalLogoutGate(env = {}) {
