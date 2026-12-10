@@ -37,37 +37,67 @@ export function readSessionCookie(req){
   return found;
 }
 const validIdentity=x=>typeof x==='string'&&SUBJECT.test(x);
+const SEALED_MAX=32768;
+const validSealed=x=>x===null||(typeof x==='string'&&x.length>=1&&x.length<=SEALED_MAX);
 const validCompany=x=>typeof x==='string'&&UUID.test(x);
 const safeRecord=(record,now)=>{
   if(!record||!validIdentity(record.identityId)||!validCompany(record.companyId)||
     !Number.isSafeInteger(record.expiresAt)||record.expiresAt<=now||
-    record.expiresAt>now+MAX_AGE*1000||record.revoked===true)return null;
-  return {identityId:record.identityId,companyId:record.companyId};
+    record.expiresAt>now+MAX_AGE*1000||record.revoked===true||!validSealed(record.sealedIdToken??null))return null;
+  return {identityId:record.identityId,companyId:record.companyId,sealedIdToken:record.sealedIdToken??null};
 };
 /**
  * Store contract:
- * insert({digest,identityId,companyId,expiresAt}) atomic, unique digest;
+ * insert({digest,identityId,companyId,expiresAt,sealedIdToken}) atomic, unique digest;
  * find(digest) reads authoritative expiry/revocation (not cached in browser);
- * delete(digest) idempotent, including from competing workers.
+ * delete(digest) idempotent, including from competing workers;
+ * listOrganisations(logtoSubject) returns the live company ids for one subject (global logout, issue #6).
  * Backed by durable shared storage when deployed.
+ *
+ * idTokenVault (optional, issue #6): when present, issue() seals the sign-in ID token to the new session
+ * digest and subject, so global logout can send id_token_hint. Without a vault, no ID token is stored.
  */
-export function createCentralSessionManager({store,clock=()=>Date.now(),random=()=>randomBytes(32).toString('base64url')}={}){
+export function createCentralSessionManager({store,clock=()=>Date.now(),random=()=>randomBytes(32).toString('base64url'),idTokenVault=null}={}){
   if(!store||typeof store.insert!=='function'||typeof store.find!=='function'||typeof store.delete!=='function'||typeof clock!=='function'||typeof random!=='function')throw new TypeError('durable session store required');
+  if(idTokenVault!==null&&(typeof idTokenVault.seal!=='function'||typeof idTokenVault.open!=='function'))throw new TypeError('invalid id token vault');
+  // Seals only when a vault is configured and an ID token is supplied; otherwise the session has no sealed token.
+  const sealFor=(sessionDigest,identityId,idToken)=>(idTokenVault&&typeof idToken==='string')
+    ?idTokenVault.seal({idToken,sessionId:sessionDigest,subject:identityId}):null;
   return Object.freeze({
-    async issue({identityId,companyId}){
+    async issue({identityId,companyId,idToken}){
       if(!validIdentity(identityId)||!validCompany(companyId))throw new TypeError('verified identity and company required');
       const token=random();
       if(!TOKEN.test(token))throw new TypeError('invalid token generator');
       const expiresAt=clock()+MAX_AGE*1000;
-      await store.insert({digest:digest(token),identityId,companyId,expiresAt});
+      const d=digest(token);
+      await store.insert({digest:d,identityId,companyId,expiresAt,sealedIdToken:sealFor(d,identityId,idToken)});
       return {cookie:sessionCookie(token),expiresAt};
+    },
+    /** Logout-only view of the caller's session: sessionId is the token digest (never the bearer token). */
+    async loadLogoutSession(req){
+      const token=readSessionCookie(req);
+      if(!token)return null;
+      const d=digest(token);
+      const record=safeRecord(await store.find(d),clock());
+      if(!record||record.sealedIdToken===null)return null;
+      if(!idTokenVault)return null;
+      return {sessionId:d,logtoSubject:record.identityId,companyId:record.companyId,sealedIdToken:record.sealedIdToken};
+    },
+    /** Live company ids for one subject across every browser. Empty when the store cannot list them. */
+    async companiesFor(identityId){
+      if(!validIdentity(identityId))throw new TypeError('verified identity required');
+      if(typeof store.listOrganisations!=='function')throw new TypeError('session store cannot list companies');
+      const ids=await store.listOrganisations(identityId);
+      if(!Array.isArray(ids)||!ids.every(validCompany))throw new Error('invalid company list');
+      return [...new Set(ids.map(x=>x.toLowerCase()))];
     },
     async resolve(req){
       const token=readSessionCookie(req);
       if(!token)return null;
       const now=clock();
       const record=await store.find(digest(token));
-      return safeRecord(record,now);
+      const safe=safeRecord(record,now);
+      return safe?{identityId:safe.identityId,companyId:safe.companyId}:null;
     },
     async revoke(req){
       const token=readSessionCookie(req);
@@ -88,7 +118,14 @@ export function createCentralSessionManager({store,clock=()=>Date.now(),random=(
       if(!TOKEN.test(next)||next===old)throw new TypeError('invalid replacement token');
       const expiresAt=clock()+MAX_AGE*1000;
       const nextDigest=digest(next);
-      await store.insert({digest:nextDigest,identityId,companyId,expiresAt});
+      // Re-seal the ID token to the replacement digest; the old sealed value is bound to the old session.
+      let sealedIdToken=null;
+      if(existing.sealedIdToken!==null){
+        if(!idTokenVault)throw new Error('id token vault required for rotation');
+        const idToken=idTokenVault.open({sealed:existing.sealedIdToken,sessionId:digest(old),subject:identityId});
+        sealedIdToken=idTokenVault.seal({idToken,sessionId:nextDigest,subject:identityId});
+      }
+      await store.insert({digest:nextDigest,identityId,companyId,expiresAt,sealedIdToken});
       try {
         const deleted=await store.delete(digest(old));
         if(deleted!==true)throw new Error('previous session already consumed');

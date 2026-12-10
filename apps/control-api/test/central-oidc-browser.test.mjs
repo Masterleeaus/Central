@@ -44,7 +44,7 @@ test('verified callback selects sole eligible company, rechecks then creates ses
   assert.equal(res.headers['set-cookie'].length,2);
   assert.match(res.headers['set-cookie'][1],/^__Host-titan-central=/);
   assert.deepEqual(calls.slice(1).map(c=>c[0]),['complete','eligible','recheck','issue']);
-  assert.deepEqual(calls.at(-1)[1],{identityId:'issuer|subject',companyId:COMPANY});
+  assert.deepEqual(calls.at(-1)[1],{identityId:'issuer|subject',companyId:COMPANY,idToken:undefined});
 });
 test('two eligible companies require explicit selection, no session created',async()=>{
   const {handler,calls}=setup({entries:[{companyId:COMPANY,authorised:true},{companyId:SECOND,authorised:true}]});

@@ -23,7 +23,11 @@ import { createServiceLifecycle } from './service-lifecycle.mjs';
 import { startOidcStatePruning } from './oidc-state-prune-schedule.mjs';
 import { listenCentral } from './service-startup-listener.mjs';
 import { createCentralBrowserRouter } from './central-browser-router.mjs';
-import { createGlobalLogoutMount } from './global-logout-mount.mjs';
+import { createGlobalLogoutMount, readGlobalLogoutGate } from './global-logout-mount.mjs';
+import { createIdTokenVault, createLogoutSessionAuthenticator } from './oidc-id-token-store.mjs';
+import { createCentralSessionManager } from './central-session.mjs';
+import { createPostgresCentralSessionStore } from './central-session-pg.mjs';
+import { createCentralLogoutLoader } from './central-logout-loader.mjs';
 import { createCanonicalCompanySource } from './central-shared-bootstrap.mjs';
 const log = createJsonLogger();
 
@@ -102,9 +106,13 @@ export async function startCentralService({env=process.env, loadPg=()=>import('p
     sharedPool=canonical.sharedPool;
     nameProvider=canonical.getCompanyName;
   }
-  browserRouter=createBrowserRouter({env,pool,getCompanyName:nameProvider,fetcher,logger:auditLog});
-  // Global logout (issue #6): off unless TITAN_GLOBAL_LOGOUT_ENABLED=1. No app session loader exists yet, so an enabled gate fails startup here.
-  const globalLogout=createGlobalLogoutMount({env,pool,authenticateSession:undefined,logger:auditLog});
+  // Global logout (issue #6): off unless TITAN_GLOBAL_LOGOUT_ENABLED=1. When on, the sealed ID token vault is built here.
+  // createIdTokenVault throws without a valid TITAN_OIDC_STATE_KEY, so an enabled gate with no key fails startup (fail closed).
+  const logoutVault=readGlobalLogoutGate(env)?createIdTokenVault({applicationId:'central',env}):null;
+  browserRouter=createBrowserRouter({env,pool,getCompanyName:nameProvider,fetcher,logger:auditLog,...(logoutVault?{idTokenVault:logoutVault}:{})});
+  const authenticateSession=logoutVault?createLogoutSessionAuthenticator({applicationId:'central',vault:logoutVault,
+    loadSession:createCentralLogoutLoader({sessionManager:createCentralSessionManager({store:createPostgresCentralSessionStore({pool}),idTokenVault:logoutVault}),vault:logoutVault})}):undefined;
+  const globalLogout=createGlobalLogoutMount({env,pool,authenticateSession,logger:auditLog});
   const centralHandler=createCentralHandler({pool,verifyToken,issuer:TITAN_OIDC_ISSUER,audiences,adminHandler:adminHandler??undefined,supportHandler:supportHandler??undefined,configHandler,configEvaluationHandler,serviceDecisionHandler,globalLogoutHandler:globalLogout?.logoutHandler,logoutLandingHandler:globalLogout?.landingHandler,logger:auditLog});
   const handler=async (req,res)=>{
     res.on('finish',()=>{try{metrics.observeResponse(res.statusCode);}catch{/* ignore */}});
