@@ -2,12 +2,10 @@ import { CentralAccessService, withCentralReadSnapshot, recordActivityInOwnTrans
 import { randomUUID } from 'node:crypto';
 import { createRateLimiter } from './rate-limit.mjs';
 import { createConcurrencyLimiter } from './concurrency-limit.mjs';
+import { withTimeout, respond } from './shared-helpers.mjs';
 
 const apps=new Set(['field','desk','academy']);
-const noStore={ 'cache-control':'no-store', 'content-type':'application/json; charset=utf-8', 'x-content-type-options':'nosniff' };
-function respond(res, status, body, extra={}) {res.writeHead(status,{...noStore,...extra});res.end(JSON.stringify(body));}
 function bearer(req) {const h=req.headers.authorization;if(typeof h!=='string'||!/^Bearer [A-Za-z0-9_\-.]+$/.test(h)) return;return h.slice(7);}
-const withTimeout=(promise,ms)=>{let timer;return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('timeout')),ms);timer.unref?.();})]).finally(()=>clearTimeout(timer));};
 /** Per-process defaults. Production limits must ALSO be enforced at the reverse proxy (Apache or nginx on the DirectAdmin host):
  * this in-process limiter is per instance and resets on restart. Behind a proxy the socket address is the proxy's,
  * so supply `clientIp` that reads the address set by a proxy you trust; never trust a client-sent X-Forwarded-For. */

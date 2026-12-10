@@ -4,7 +4,7 @@ import {parseServiceDecisionRequest,readServiceDecisionBody} from './service-dec
 import {createSkilledDecisionAccess} from './service-decision-access.mjs';
 export const SKILLED_DECISION_PATH='/v1/integrations/academy/decision';
 /** Owner decision: a Skilled service decision expires 300 seconds after it is issued. */
-export const SKILLED_DECISION_TTL_MS=300_000;
+const SKILLED_DECISION_TTL_MS=300_000;
 const respond=(res,status,body)=>{res.writeHead(status,{'cache-control':'no-store',
  'content-type':'application/json; charset=utf-8','x-content-type-options':'nosniff'});res.end(JSON.stringify(body));};
 export function createSkilledDecisionHandler({pool,issuer,audience,token,decide,logger=()=>{},clock=()=>Date.now()}={}){

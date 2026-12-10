@@ -7,6 +7,7 @@ import {isSecureEndpoint,insecureLocalhostAllowed} from './endpoint-policy.mjs';
 import {createRateLimiter} from './rate-limit.mjs';
 import {createConcurrencyLimiter} from './concurrency-limit.mjs';
 import {clearSessionCookie} from './central-session.mjs';
+import { withTimeout } from './shared-helpers.mjs';
 const BINDING='__Host-titan-central-oidc';
 const TOKEN=/^[A-Za-z0-9_-]{43}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -16,7 +17,6 @@ const clearBinding=()=>cookie('',0);
 // Activity history (issue #16, on the #36 recorder). Only login outcomes with a known company are recorded.
 // Denials before a company is chosen have no trusted organisation, so they are not written (see docs/RETENTION.md section 6).
 const ACTIVITY_TIMEOUT_MS=2000;
-const withTimeout=(promise,ms)=>{let timer;return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('timeout')),ms);timer.unref?.();})]).finally(()=>clearTimeout(timer));};
 export function centralLoginActivityInput({companyId,outcome,reason}){
   const allowed=outcome==='success';
   return {

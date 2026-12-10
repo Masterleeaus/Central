@@ -5,7 +5,7 @@
  * field can choose a tenant, cohort or product. Store failures resolve to the declared default. */
 import { FLAG_ENVIRONMENTS, FLAG_PRODUCTS, FlagError, resolveFlag, trustVerifiedContext } from '../../../packages/control-plane/dist/feature-flags.js';
 
-export const CONFIG_READ_PREFIX = '/internal/v1/config/';
+const CONFIG_READ_PREFIX = '/internal/v1/config/';
 export const PRODUCT_AUDIENCE_PREFIX = 'urn:titan-central:product:';
 /** Verified access-token claims read by the config endpoint. Missing organisation claim means the global scope. */
 export const ORGANISATION_CLAIM = 'titan_organisation_id';

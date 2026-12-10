@@ -3,14 +3,14 @@
  * session; the caller must complete verified OIDC authentication and company
  * selection before issuing one. A durable, atomic session store is required.
  */
-import {randomBytes,createHash} from 'node:crypto';
+import {randomBytes} from 'node:crypto';
+import { digest } from './shared-helpers.mjs';
 
 export const CENTRAL_COOKIE='__Host-titan-central';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const TOKEN=/^[A-Za-z0-9_-]{43}$/;
 const SUBJECT=/^[^\s\x00-\x1f\x7f]{1,256}$/u;
 const MAX_AGE=8*60*60;
-const digest=value=>createHash('sha256').update(value).digest('hex');
 export const sessionCookie=(token,maxAge=MAX_AGE)=>{
   if(token!==''&&!TOKEN.test(token))throw new TypeError('invalid opaque session token');
   if(!Number.isSafeInteger(maxAge)||maxAge<0||maxAge>MAX_AGE)throw new TypeError('invalid session lifetime');

@@ -1,3 +1,4 @@
+import { present } from './shared-helpers.mjs';
 /** Scheduled operator settings (default off). Read at startup from operator configuration, never from a request.
  * Unset or empty means Scheduled is not configured and nothing is checked. Names only in errors, never values.
  *   TITAN_SCHEDULED_ORIGIN    HTTPS origin of the Scheduled service (no path, query, userinfo or port).
@@ -5,13 +6,12 @@
  *   TITAN_SCHEDULED_AUDIENCE  Logto audience for Scheduled tokens. One audience per app (ADR-005), so it must
  *                             differ from the Sorted, Supercharged and LMS audiences and from the link audience.
  */
-export const SCHEDULED_ORIGIN_VAR = 'TITAN_SCHEDULED_ORIGIN';
-export const SCHEDULED_AUDIENCE_VAR = 'TITAN_SCHEDULED_AUDIENCE';
+const SCHEDULED_ORIGIN_VAR = 'TITAN_SCHEDULED_ORIGIN';
+const SCHEDULED_AUDIENCE_VAR = 'TITAN_SCHEDULED_AUDIENCE';
 const TRUSTED_VAR = 'TITAN_PRODUCT_TRUSTED_ORIGINS';
 const PEER_AUDIENCE_VARS = ['TITAN_FIELD_AUDIENCE', 'TITAN_DESK_AUDIENCE', 'TITAN_ACADEMY_AUDIENCE'];
 const LINK_AUDIENCE = 'titan-central';
 const PLACEHOLDER = 'REPLACE_ME';
-const present = v => v !== undefined && v !== '';
 
 function httpsOrigin(name, value) {
   let url;

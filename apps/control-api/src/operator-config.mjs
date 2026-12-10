@@ -13,10 +13,10 @@ import { findOrganisationById, recordActivityInOwnTransaction } from '../../../p
 import { readOrganisationAccess, createTenantAdministrationAuthorizer, createPostgresTenantAdministrationStore } from '../../../packages/control-plane/dist/administration.js';
 import { timedFetch } from './metrics.mjs';
 import { createFlagChangeHandler } from './config-admin.mjs';
+import { present } from './shared-helpers.mjs';
 
 const ID = /^[A-Za-z0-9_-]{1,256}$/;
 const PLACEHOLDER = 'REPLACE_ME';
-const present = v => v !== undefined && v !== '';
 
 function logtoId(name, value) {
   if (typeof value !== 'string' || value === PLACEHOLDER || !ID.test(value)) throw new Error(`invalid ${name}`);
@@ -47,7 +47,7 @@ export function readOperatorConfig(env) {
   return { organisationId, roleIds };
 }
 
-export const TENANT_ADMIN_ROLE_IDS_VARIABLE = 'TITAN_TENANT_ADMIN_ROLE_IDS';
+const TENANT_ADMIN_ROLE_IDS_VARIABLE = 'TITAN_TENANT_ADMIN_ROLE_IDS';
 
 /** Logto organisation role IDs that mark a tenant administrator (issue #34). Owner-provided; never invented here.
  * Returns null when unset or empty, which keeps POST /v1/admin/tenant/provision answering 503 provisioning_disabled.
@@ -116,8 +116,8 @@ export function readFlagChangeSetting(env) {
  *   TITAN_PRODUCT_TRUSTED_ORIGINS: comma-separated operator allowlist. Required whenever an origin is set.
  * With nothing set, the registry is returned with no origins and nothing is validated against the network.
  */
-export const PRODUCT_ORIGIN_VARIABLES = Object.freeze({ sorted: 'TITAN_FIELD_ORIGIN', supercharged: 'TITAN_DESK_ORIGIN', lms: 'TITAN_ACADEMY_ORIGIN', scheduled: 'TITAN_SCHEDULED_ORIGIN' });
-export const PRODUCT_TRUSTED_ORIGINS_VARIABLE = 'TITAN_PRODUCT_TRUSTED_ORIGINS';
+const PRODUCT_ORIGIN_VARIABLES = Object.freeze({ sorted: 'TITAN_FIELD_ORIGIN', supercharged: 'TITAN_DESK_ORIGIN', lms: 'TITAN_ACADEMY_ORIGIN', scheduled: 'TITAN_SCHEDULED_ORIGIN' });
+const PRODUCT_TRUSTED_ORIGINS_VARIABLE = 'TITAN_PRODUCT_TRUSTED_ORIGINS';
 // The three historical OIDC plans remain an atomic group. Scheduled is optional and never enters their legacy plan lookup.
 const LEGACY_ORIGIN_NAMES = [PRODUCT_ORIGIN_VARIABLES.sorted, PRODUCT_ORIGIN_VARIABLES.supercharged, PRODUCT_ORIGIN_VARIABLES.lms];
 
@@ -147,7 +147,7 @@ export function loadProductRegistry(env) {
 
 /** The only write path for operator commands: TrustedProvisioningService, which checks authority, Logto membership,
  * canonical IDs and the link assertion before CentralProvisioner runs. Built only when link keys are configured. */
-export function createOperatorProvisioning({ pool, logto, linkKeySets }) {
+function createOperatorProvisioning({ pool, logto, linkKeySets }) {
   const assertionVerifier = new LinkAssertionVerifier(linkKeySets, createPostgresLinkNonceStore(pool));
   const authorize = async (actor, command) => actor?.operatorAuthorityVerified === true && OPERATOR_COMMAND_KINDS.includes(command?.kind);
   const service = new TrustedProvisioningService(
@@ -159,7 +159,7 @@ export function createOperatorProvisioning({ pool, logto, linkKeySets }) {
 /** Tenant mutation path (POST /v1/admin/tenant/provision): membership and membership_update only. The authority is
  * the tenant policy (organisation owner or admin, Titan delegation rule, live Logto membership and administrator role),
  * re-checked inside TrustedProvisioningService before any SQL. Link assertions are never verified on this route. */
-export function createTenantProvisioning({ pool, logto, administrativeRoleIds }) {
+function createTenantProvisioning({ pool, logto, administrativeRoleIds }) {
   const resolve = createPostgresCanonicalResolver(pool);
   const authorize = createTenantAdministrationAuthorizer({ verifier: logto, resolve, store: createPostgresTenantAdministrationStore(pool), administrativeRoleIds });
   const refuseLinks = async () => { throw new Error('link commands are not served on the tenant route'); };

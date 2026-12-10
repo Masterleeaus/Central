@@ -6,10 +6,10 @@ import {createHmac,timingSafeEqual} from 'node:crypto';
 import {canonicalJson} from '../../../packages/control-plane/dist/index.js';
 
 export const TENANT_CONTEXT_CONTRACT='tzfd-tenant-context/1';
-export const TENANT_CONTEXT_AUDIENCE='tzfd-front-desk';
-export const TENANT_CONTEXT_MAX_LIFETIME_SECONDS=300;
-export const TENANT_CONTEXT_CLOCK_SKEW_MS=60_000;
-export const MIN_SITE_SECRET_LENGTH=32;
+const TENANT_CONTEXT_AUDIENCE='tzfd-front-desk';
+const TENANT_CONTEXT_MAX_LIFETIME_SECONDS=300;
+const TENANT_CONTEXT_CLOCK_SKEW_MS=60_000;
+const MIN_SITE_SECRET_LENGTH=32;
 
 const CONTEXT_FIELDS=['audience','companyId','contract','expiresAt','issuedAt','nonce','siteId'];
 const UUID_RE=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

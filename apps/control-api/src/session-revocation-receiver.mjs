@@ -8,7 +8,7 @@ import {handleInbound} from '../../../packages/control-plane/dist/outbox-consume
 
 /** Product id -> application id carried in the session_revoked payload. Scheduled has no legacy id and uses its own. */
 export const SESSION_REVOKED_CONSUMERS=Object.freeze({sorted:'field',supercharged:'desk',lms:'academy',scheduled:'scheduled'});
-export const SESSION_REVOKED_EVENT_TYPE='session_revoked';
+const SESSION_REVOKED_EVENT_TYPE='session_revoked';
 const ID=/^[A-Za-z0-9:_-]{1,200}$/;
 
 /**

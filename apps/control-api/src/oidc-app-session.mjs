@@ -6,7 +6,6 @@ import { appSessionCookiePolicy, buildPolicyCookie, buildClearCookie } from './o
 
 const APPS = new Set(['desk', 'field', 'academy']);
 const ID = /^[A-Za-z0-9:_-]{1,200}$/;
-const SESSION_ID = /^[A-Za-z0-9_-]{8,256}$/;
 const valid = (v) => typeof v === 'string' && ID.test(v);
 const validIssuer = value => {try {const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.search&&!u.hash&&u.origin===value;}catch{return false;}};
 const response = (res, code, error) => {
@@ -94,22 +93,6 @@ export function createAppSessionIssuer({applicationId,rotateAppSession,sessionCo
     const session=await rotateAppSession({localUserId,localAccountId,organisationId,oidcSubject,oidcIssuer,applicationId});
     if(typeof session!=='string'||!/^[A-Za-z0-9_-]{32,256}$/.test(session)) throw Error('session rotation unavailable');
     return buildPolicyCookie(policy,session,sessionTtlSeconds);
-  };
-}
-
-/**
- * Same checks as createAppSessionIssuer, but rotateAppSession resolves {token, sessionId} and the
- * establisher returns {cookie, sessionId}. The server-side sessionId is what the adapter binds the
- * sealed ID token to (oidc-id-token-store.mjs). The token itself is never used as an identifier.
- */
-export function createAppSessionEstablisher({applicationId,rotateAppSession,sessionCookieName,sessionTtlSeconds=3600}={}) {
-  if (!APPS.has(applicationId)||typeof rotateAppSession!=='function'||!sessionNameFor(applicationId,sessionCookieName)||!Number.isInteger(sessionTtlSeconds)||sessionTtlSeconds<60||sessionTtlSeconds>86400) throw new TypeError('invalid establisher dependencies');
-  const policy=appSessionCookiePolicy(applicationId);
-  return async ({applicationId:app,localUserId,localAccountId,organisationId,oidcSubject,oidcIssuer}) => {
-    if (app!==applicationId||!valid(localUserId)||!valid(localAccountId)||!valid(organisationId)||!valid(oidcSubject)||!validIssuer(oidcIssuer)) throw Error('invalid identity');
-    const rotated=await rotateAppSession({localUserId,localAccountId,organisationId,oidcSubject,oidcIssuer,applicationId});
-    if(!rotated||typeof rotated.token!=='string'||!/^[A-Za-z0-9_-]{32,256}$/.test(rotated.token)||typeof rotated.sessionId!=='string'||!SESSION_ID.test(rotated.sessionId)) throw Error('session rotation unavailable');
-    return {cookie:buildPolicyCookie(policy,rotated.token,sessionTtlSeconds),sessionId:rotated.sessionId};
   };
 }
 
