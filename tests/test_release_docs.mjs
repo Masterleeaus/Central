@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync, existsSync} from 'node:fs';
+import {readFileSync, readdirSync, existsSync} from 'node:fs';
 import {dirname, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
@@ -61,6 +61,67 @@ test('readiness matrix points at the shared PostgreSQL gate script and its test'
   assert.ok(existsSync(resolve(root, 'tools/shared_postgres_acceptance_gate.mjs')));
   assert.ok(existsSync(resolve(root, 'tests/test_shared_postgres_acceptance_gate.mjs')));
   assert.match(matrix, /tools\/shared_postgres_acceptance_gate\.mjs/);
+});
+
+// Every file path, test file and npm script the matrix cites must exist in the repo.
+const SKIP_DIRS = new Set(['node_modules', '.git']);
+const KNOWN_EXT = /\.(md|mjs|cjs|js|ts|json|py|sql|sh|service|example|pin|env|php|yml|yaml)$/i;
+const TEST_NAME = /(\.test\.(mjs|cjs|js|py)|^test_\S+\.(mjs|cjs|js|py))$/;
+const TOP_DIRS = 'apps|packages|tools|tests|docs|deploy|contracts|database|migrations|integration';
+
+function repoFileNames() {
+  const names = new Set();
+  const walk = (dir) => {
+    for (const entry of readdirSync(dir, {withFileTypes: true})) {
+      if (SKIP_DIRS.has(entry.name)) continue;
+      const full = resolve(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else names.add(entry.name);
+    }
+  };
+  walk(root);
+  return names;
+}
+
+// Returns the list of problems with one code span or path token from the matrix.
+function referenceProblems(token, testNames) {
+  const problems = [];
+  const npm = token.match(/^npm (test|run (\S+))$/);
+  if (npm) {
+    const script = npm[2] ?? 'test';
+    const scripts = JSON.parse(read('package.json')).scripts ?? {};
+    if (!(script in scripts)) problems.push(`npm script "${script}" not in package.json`);
+    return problems;
+  }
+  let paths = [];
+  if (token.startsWith('node ')) {
+    paths = token.split(/\s+/).slice(1).filter((t) => !t.startsWith('-') && !t.startsWith('<'));
+  } else if (!/\s/.test(token) && (token.includes('/') || KNOWN_EXT.test(token) || TEST_NAME.test(token))) {
+    paths = [token];
+  }
+  for (const p of paths) {
+    if (p.includes('/')) {
+      if (!existsSync(resolve(root, p))) problems.push(`path ${p} does not exist`);
+    } else if (TEST_NAME.test(p)) {
+      if (!testNames.has(p)) problems.push(`test file ${p} not found in repo`);
+    }
+  }
+  return problems;
+}
+
+test('every file path, test file and npm script the matrix cites exists', () => {
+  const testNames = repoFileNames();
+  const problems = [];
+  for (const [, span] of matrix.matchAll(/`([^`\n]+)`/g)) {
+    for (const problem of referenceProblems(span.trim(), testNames)) problems.push(`\`${span}\`: ${problem}`);
+  }
+  // Plain-text paths outside code spans must exist too.
+  const plain = new RegExp(`(?:^|[\\s(])((?:${TOP_DIRS})/[\\w./-]+)`, 'g');
+  for (const [, path] of matrix.matchAll(plain)) {
+    const clean = path.replace(/[.,;:)]+$/, '');
+    if (!existsSync(resolve(root, clean))) problems.push(`${clean}: path does not exist`);
+  }
+  assert.deepEqual(problems, []);
 });
 
 const checklist = read('docs/release/STAGING_GO_NO_GO_CHECKLIST.md');
