@@ -14,9 +14,9 @@ Values: `yes`, `partial`, `no`. Tested is `yes` only with a recorded command or 
 |---|---|---|---|---|---|
 | Central | partial | no | partial | Live Logto (R-07), supported PostgreSQL (R-09), owner keys | Unit tests exist in `apps/control-api` and `packages/config-engine`. No staged run recorded. |
 | Scheduled | partial | no | no | Product id decision (R-27), Logto application (R-03) | Conformance tests in `tests/conformance/scheduled`. Not run against a shared database. |
-| Sorted | no | no | no | Identity and tenancy decision (#160 item 13), Logto application (R-02), link signing (R-25) | None. Product repository work. |
-| Skilled | no | no | no | Logto application (R-02), link key `skilled-key-2026` (R-23), link signing (R-25) | None. Product repository work. |
-| Supercharged | no | no | no | Logto application (R-02), Assistant and Agent handlers (Supercharged #489) | None. Product repository work. |
+| Sorted | no | no | no | Identity and tenancy decision (#160 item 13), Logto application (R-02), link signing (R-25) | no code in this repo |
+| Skilled | no | no | no | Logto application (R-02), link key `skilled-key-2026` (R-23), link signing (R-25) | no code in this repo |
+| Supercharged | no | no | no | Logto application (R-02), Assistant and Agent handlers (Supercharged #489) | no code in this repo |
 
 ## Task status for issue #142
 
@@ -27,7 +27,7 @@ Values: `yes`, `partial`, `no`. Tested is `yes` only with a recorded command or 
 | Disposable one-database install and smoke suites for all products | Not run. | Supported PostgreSQL (R-09); owner. |
 | Three cross-product journeys | Not run. | Depends on the apps above being connected. |
 | Security, backup and restore, two-company RLS, failure injection, revocation, webhooks, queue replay, drift, load and observability gates | Not run. Only `tests/sql` RLS scripts and the #82 gate script exist. | Owner: restore drill (R-20). |
-| Release matrix per app with exact commands and failures | This document. Updated 2026-12-09. | Evidence for each row. |
+| Release matrix per app with exact commands and failures | This document. Updated 2026-12-10. | Evidence for each row. |
 
 ## Commands for the evidence column
 
