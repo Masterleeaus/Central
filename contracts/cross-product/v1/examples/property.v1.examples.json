@@ -1,0 +1,26 @@
+{
+  "schema": "property.v1.schema.json",
+  "valid": [
+    {
+      "name": "property updated",
+      "payload": { "propertyRef": "prop-0001", "customerRef": "cust-0001", "changeKind": "updated", "occurredAt": "2026-11-15T12:00:00.000Z" }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "missing customer reference",
+      "reason": "customerRef is required",
+      "payload": { "propertyRef": "prop-0001", "changeKind": "updated", "occurredAt": "2026-11-15T12:00:00.000Z" }
+    },
+    {
+      "name": "change kind not in enum",
+      "reason": "completed is a job change kind, not a property one",
+      "payload": { "propertyRef": "prop-0001", "customerRef": "cust-0001", "changeKind": "completed", "occurredAt": "2026-11-15T12:00:00.000Z" }
+    },
+    {
+      "name": "location key present",
+      "reason": "latitude is a forbidden key",
+      "payload": { "propertyRef": "prop-0001", "customerRef": "cust-0001", "changeKind": "updated", "occurredAt": "2026-11-15T12:00:00.000Z", "latitude": -37.8 }
+    }
+  ]
+}

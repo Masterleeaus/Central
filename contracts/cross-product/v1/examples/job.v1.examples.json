@@ -1,0 +1,26 @@
+{
+  "schema": "job.v1.schema.json",
+  "valid": [
+    {
+      "name": "job completed",
+      "payload": { "jobRef": "job-0001", "customerRef": "cust-0001", "propertyRef": "prop-0001", "changeKind": "completed", "occurredAt": "2026-11-15T12:00:00.000Z" }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "change kind not in enum",
+      "reason": "archived is not a job change kind",
+      "payload": { "jobRef": "job-0001", "changeKind": "archived", "occurredAt": "2026-11-15T12:00:00.000Z" }
+    },
+    {
+      "name": "reference starts with a dash",
+      "reason": "jobRef must start with a letter or digit",
+      "payload": { "jobRef": "-job-0001", "changeKind": "created", "occurredAt": "2026-11-15T12:00:00.000Z" }
+    },
+    {
+      "name": "free text notes present",
+      "reason": "notes is a forbidden key",
+      "payload": { "jobRef": "job-0001", "changeKind": "created", "occurredAt": "2026-11-15T12:00:00.000Z", "notes": "gate code 1234" }
+    }
+  ]
+}
