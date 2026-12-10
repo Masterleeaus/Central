@@ -96,6 +96,11 @@ export function checkRedirectUri(registry, application, redirectUri) {
   return { ok: true };
 }
 
+/** The redirect check for one application, passed to createOidcLogin. Exact match against its registered callback only. */
+export function redirectCheckFor(registry, application) {
+  return (redirectUri) => checkRedirectUri(registry, application, redirectUri);
+}
+
 /** A token is valid for one application only when its audience equals that application's audience. */
 export function checkAppAudience(registry, application, tokenAudience) {
   if (!APPS.includes(application)) return { ok: false, reason: 'unknown_application' };

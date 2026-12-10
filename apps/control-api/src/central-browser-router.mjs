@@ -56,6 +56,8 @@ export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,
     clientId:env.TITAN_CENTRAL_BROWSER_CLIENT_ID,
     clientSecret:env.TITAN_CENTRAL_BROWSER_CLIENT_SECRET,
     redirectUri:settings.redirectUri,
+    // Login start refuses any callback other than Central's registered callback on its own origin (issue #33).
+    redirectCheck:(uri)=>({ok:uri===settings.origin+'/auth/central/callback'}),
     verifyIdToken:verifier,getCompanyName,enableCompanySelection:true,sealer,
     ...(fetcher?{fetcher}:{}),...(stateStore?{stateStore}:{}),
     ...(selectionStore?{selectionStore}:{}),...(logger?{logger}:{}),
