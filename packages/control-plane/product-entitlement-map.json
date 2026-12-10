@@ -1,0 +1,175 @@
+{
+  "_about": "Maps each product's entitlement keys to a Central subscription entitlement (issue #104). A key is the action a product checks. A Central entitlement is an application id plus a feature name stored in titan.entitlements.features. Status: mapped = used in code and mapped; pending = owner decision needed, not invented here. Checked by test/product-entitlement-map.test.mjs. Decided in code 2026-12-10.",
+  "planStatus": "pending owner decision: the plan ids listed as placeholderPlans are example_* placeholders in src/plan-catalogue.ts. Real plan ids and feature sets are a commercial decision.",
+  "products": {
+    "sorted": {
+      "displayName": "Sorted",
+      "applicationId": "field",
+      "keys": {
+        "session:open": {
+          "centralEntitlement": {
+            "applicationId": "field",
+            "feature": "session:open"
+          },
+          "status": "mapped",
+          "placeholderPlans": [
+            "example_field_basic",
+            "example_field_plus"
+          ]
+        },
+        "clients:read": {
+          "centralEntitlement": {
+            "applicationId": "field",
+            "feature": "clients:read"
+          },
+          "status": "mapped",
+          "placeholderPlans": [
+            "example_field_basic",
+            "example_field_plus"
+          ]
+        },
+        "jobs:read": {
+          "centralEntitlement": {
+            "applicationId": "field",
+            "feature": "jobs:read"
+          },
+          "status": "mapped",
+          "placeholderPlans": [
+            "example_field_basic",
+            "example_field_plus"
+          ]
+        },
+        "visits:read": {
+          "centralEntitlement": {
+            "applicationId": "field",
+            "feature": "visits:read"
+          },
+          "status": "mapped",
+          "placeholderPlans": [
+            "example_field_basic",
+            "example_field_plus"
+          ]
+        },
+        "team:read": {
+          "centralEntitlement": {
+            "applicationId": "field",
+            "feature": "team:read"
+          },
+          "status": "mapped",
+          "placeholderPlans": [
+            "example_field_plus"
+          ]
+        },
+        "session:continue": {
+          "centralEntitlement": null,
+          "status": "pending",
+          "ownerDecision": "Used in code (apps/control-api/src/session-security.mjs checks it on every session). Not in the registry and not granted by any catalogue plan, so Central would deny it as feature_denied. Owner decision: add it to the registry and plans, or change the check."
+        }
+      }
+    },
+    "supercharged": {
+      "displayName": "Supercharged",
+      "applicationId": "desk",
+      "keys": {
+        "session:open": {
+          "centralEntitlement": {
+            "applicationId": "desk",
+            "feature": "session:open"
+          },
+          "status": "mapped",
+          "placeholderPlans": [
+            "example_desk_plan",
+            "example_desk_addon"
+          ]
+        },
+        "communications:read": {
+          "centralEntitlement": {
+            "applicationId": "desk",
+            "feature": "communications:read"
+          },
+          "status": "mapped",
+          "placeholderPlans": [
+            "example_desk_plan",
+            "example_desk_addon"
+          ]
+        },
+        "agents:read": {
+          "centralEntitlement": {
+            "applicationId": "desk",
+            "feature": "agents:read"
+          },
+          "status": "mapped",
+          "placeholderPlans": [
+            "example_desk_plan"
+          ]
+        },
+        "session:continue": {
+          "centralEntitlement": null,
+          "status": "pending",
+          "ownerDecision": "Used in code (apps/control-api/src/session-security.mjs checks it on every session). Not in the registry and not granted by any catalogue plan, so Central would deny it as feature_denied. Owner decision: add it to the registry and plans, or change the check."
+        }
+      }
+    },
+    "lms": {
+      "displayName": "LMS (repository Skilled)",
+      "applicationId": "academy",
+      "keys": {
+        "session:open": {
+          "centralEntitlement": {
+            "applicationId": "academy",
+            "feature": "session:open"
+          },
+          "status": "mapped",
+          "placeholderPlans": [
+            "example_academy_basic",
+            "example_academy_plus"
+          ]
+        },
+        "courses:read": {
+          "centralEntitlement": {
+            "applicationId": "academy",
+            "feature": "courses:read"
+          },
+          "status": "mapped",
+          "placeholderPlans": [
+            "example_academy_basic",
+            "example_academy_plus"
+          ]
+        },
+        "learners:read": {
+          "centralEntitlement": {
+            "applicationId": "academy",
+            "feature": "learners:read"
+          },
+          "status": "mapped",
+          "placeholderPlans": [
+            "example_academy_plus"
+          ]
+        },
+        "certificates:read": {
+          "centralEntitlement": {
+            "applicationId": "academy",
+            "feature": "certificates:read"
+          },
+          "status": "mapped",
+          "placeholderPlans": [
+            "example_academy_basic",
+            "example_academy_plus"
+          ]
+        },
+        "session:continue": {
+          "centralEntitlement": null,
+          "status": "pending",
+          "ownerDecision": "Used in code (apps/control-api/src/session-security.mjs checks it on every session). Not in the registry and not granted by any catalogue plan, so Central would deny it as feature_denied. Owner decision: add it to the registry and plans, or change the check."
+        }
+      }
+    },
+    "scheduled": {
+      "displayName": "Scheduled",
+      "applicationId": null,
+      "status": "pending",
+      "ownerDecision": "Scheduled has no application id, so it has no entitlement row. Owner to decide: its entitlement keys, an application id (ApplicationId plus a titan.entitlements CHECK migration). Its declared capability bookings:read is not confirmed as an entitlement key.",
+      "keys": {}
+    }
+  }
+}
