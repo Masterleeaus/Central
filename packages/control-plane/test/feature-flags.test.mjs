@@ -463,3 +463,35 @@ test('scheduled is a flag product, and its flags follow the same rules as the ot
   await assert.rejects(resolveFlag(sdeps, { product: 'desk', environment: 'staging', key: 'booking_widget' }, ctx()), (e) => e.code === 'INVALID_REQUEST');
   await assert.rejects(resolveFlag(sdeps, scheduledReq({ key: 'not_declared' }), ctx()), (e) => e.code === 'UNDECLARED_FLAG');
 });
+
+// ---------------------------------------------------------------- rollout edges and missing values
+
+test('a 0 percent rollout serves the default to every organisation, and 100 percent serves the value to every organisation', async () => {
+  for (let i = 1; i <= 60; i++) {
+    const org = `00000000-0000-4000-8000-${i.toString(16).padStart(12, '0')}`;
+    const store0 = memoryStore();
+    store0.seed(base({ value: true, rolloutPercent: 0 }));
+    const zero = await resolveFlag(deps(store0), req(), ctx(org));
+    assert.deepEqual([zero.value, zero.source], [false, 'default'], org);
+    const store100 = memoryStore();
+    store100.seed(base({ value: true, rolloutPercent: 100 }));
+    const full = await resolveFlag(deps(store100), req(), ctx(org));
+    assert.deepEqual([full.value, full.source], [true, 'rollout'], org);
+  }
+});
+
+test('a row whose value is missing or null is invalid configuration and serves the declared default', async () => {
+  for (const value of [undefined, null]) {
+    const store = memoryStore();
+    store.seed(base({ value }));
+    const r = await resolveFlag(deps(store), req(), ctx());
+    assert.deepEqual([r.value, r.source, r.reason], [false, 'fallback', 'invalid-configuration'], String(value));
+  }
+});
+
+test('an unknown organisation (null scope) never gets an organisation rollout and an absent value uses the default', async () => {
+  const store = memoryStore();
+  store.seed(base({ value: true, rolloutPercent: 100 }));
+  const r = await resolveFlag(deps(store), req(), ctx(null, ['pilot-a']));
+  assert.deepEqual([r.value, r.source], [false, 'default']);
+});
