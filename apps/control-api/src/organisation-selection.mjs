@@ -7,6 +7,7 @@ import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const TOKEN=/^[A-Za-z0-9_-]{43}$/;
+const MAX_ID_TOKEN=16384;
 const text=value=>typeof value==='string'&&value.length>0&&value.length<=256&&!/[\x00-\x1f\x7f]/.test(value);
 const validIssuer=value=>{try{const url=new URL(value);return url.protocol==='https:'&&!url.username&&!url.password&&!url.search&&!url.hash&&(url.href===value||(url.pathname==='/'&&url.origin===value));}catch{return false;}};
 const hash=value=>createHash('sha256').update(value).digest('hex');
@@ -32,8 +33,10 @@ export function createOrganisationSelection({selectionStore,listOrganisations,ve
     throw new TypeError('invalid organisation selection dependencies');
 
   return {
-    async begin({issuer,subject,browserBinding,allowedCompanyIds}={}){
+    async begin({issuer,subject,browserBinding,allowedCompanyIds,idToken}={}){
       if(!validIssuer(issuer)||!text(subject)||!TOKEN.test(browserBinding??''))return {status:'denied'};
+      // Optional sign-in ID token (issue #6): carried through the one-use state so the company session can seal it.
+      if(idToken!==undefined&&(typeof idToken!=='string'||idToken.length<1||idToken.length>MAX_ID_TOKEN))return {status:'denied'};
       let raw;
       try{raw=await listOrganisations({issuer,subject});}catch{return {status:'unavailable'};}
       if(!Array.isArray(raw)||raw.length>128)return {status:'unavailable'};
@@ -57,7 +60,7 @@ export function createOrganisationSelection({selectionStore,listOrganisations,ve
       const state=randomState(),now=clock();
       if(!TOKEN.test(state)||!Number.isSafeInteger(now))return {status:'unavailable'};
       try{
-        await selectionStore.save(state,{issuer,subject,bindingHash:hash(browserBinding),organisationIds:organisations.map(item=>item.id),expiresAt:now+ttlMs});
+        await selectionStore.save(state,{issuer,subject,bindingHash:hash(browserBinding),organisationIds:organisations.map(item=>item.id),expiresAt:now+ttlMs,...(idToken!==undefined?{idToken}:{})});
       }catch{return {status:'unavailable'};}
       return {status:'selection_required',state,organisations};
     },
@@ -74,7 +77,7 @@ export function createOrganisationSelection({selectionStore,listOrganisations,ve
       catch{return {status:'unavailable'};}
       if(authorised!==true)return {status:'denied'};
       try{
-        const issued=await issueSession({issuer:pending.issuer,subject:pending.subject,organisationId});
+        const issued=await issueSession({issuer:pending.issuer,subject:pending.subject,organisationId,...(typeof pending.idToken==='string'?{idToken:pending.idToken}:{})});
         if(issued!==true)return {status:'unavailable'};
         return {status:'selected'};
       }catch{return {status:'unavailable'};}
