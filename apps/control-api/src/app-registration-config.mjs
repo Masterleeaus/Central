@@ -64,6 +64,30 @@ export function buildAppRegistration(env) {
   return Object.freeze(registry);
 }
 
+/**
+ * Startup check, run by server.mjs only when the operator plane is enabled (the caller decides that, so disabled
+ * config never reaches this function). Builds the registry, then confirms that each application's only registered
+ * redirect URI is its own callback on its own origin, and that no other application accepts that URI.
+ * Throws on the first failure, naming the application and never the origin or audience value. `build` is injectable for tests.
+ */
+export function assertAppRegistrationStartup(env, { build = buildAppRegistration } = {}) {
+  const registry = build(env);
+  for (const app of APPS) {
+    const entry = registry[app];
+    const expected = `${entry.origin}${entry.callbackPath}`;
+    if (entry.redirectUris.length !== 1 || entry.redirectUris[0] !== expected) {
+      throw new Error(`redirect URI mismatch for ${app}: the registered redirect must be its own callback path only`);
+    }
+    if (!checkRedirectUri(registry, app, expected).ok) throw new Error(`redirect URI mismatch for ${app}: its own callback is refused`);
+    for (const other of APPS) {
+      if (other !== app && checkRedirectUri(registry, other, expected).ok) {
+        throw new Error(`redirect URI mismatch for ${other}: it accepts the ${app} callback`);
+      }
+    }
+  }
+  return registry;
+}
+
 /** Exact match only. A different application's callback, a trailing slash, http, a query or another host is refused. */
 export function checkRedirectUri(registry, application, redirectUri) {
   if (!APPS.includes(application)) return { ok: false, reason: 'unknown_application' };
