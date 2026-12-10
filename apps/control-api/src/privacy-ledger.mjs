@@ -9,12 +9,12 @@ import {createHmac, timingSafeEqual} from 'node:crypto';
 import {canonicalJson} from '../../../packages/control-plane/dist/outbox.js';
 
 export const PRIVACY_PRODUCTS = Object.freeze(['sorted', 'supercharged', 'scheduled', 'skilled', 'front_desk']);
-const CONSENT_PURPOSES = Object.freeze(['third_party_ai', 'telephony']);
+export const CONSENT_PURPOSES = Object.freeze(['third_party_ai', 'telephony']);
 const ADMIN_ROLES = new Set(['owner', 'admin']);
 const ID = /^[A-Za-z0-9:_.-]{1,200}$/;
-const ACTIONS = new Set(['grant', 'withdraw']);
+export const ACTIONS = new Set(['grant', 'withdraw']);
 
-const valid = (v) => typeof v === 'string' && ID.test(v);
+export const valid = (v) => typeof v === 'string' && ID.test(v);
 const isoNow = () => new Date().toISOString();
 
 /** Append-only in-memory store. Entries are copied in and out so callers cannot mutate them. */
@@ -26,7 +26,7 @@ export function createMemoryStore() {
   };
 }
 
-function signReceipt(secret, entry) {
+export function signReceipt(secret, entry) {
   const { receipt, ...unsigned } = entry;
   return createHmac('sha256', secret).update(canonicalJson(unsigned)).digest('hex');
 }
@@ -36,6 +36,15 @@ export function verifyReceipt(secret, entry) {
   if (typeof entry?.receipt !== 'string') return false;
   const a = Buffer.from(entry.receipt), b = Buffer.from(signReceipt(secret, entry));
   return a.length === b.length && timingSafeEqual(a, b);
+}
+
+/** Shared constructor checks for the sync and async ledgers. Throws TypeError on a bad secret or provider registry. */
+export function checkSecretAndProviders(secret, providers) {
+  if (typeof secret !== 'string' || secret.length < 32) throw new TypeError('receipt secret must be at least 32 characters');
+  for (const [name, p] of Object.entries(providers)) {
+    if (!valid(name) || !Array.isArray(p?.purposes) || !Array.isArray(p?.regions) || !valid(p?.disclosureVersion)) throw new TypeError(`invalid provider disclosure: ${name}`);
+    if (!p.purposes.every((x) => CONSENT_PURPOSES.includes(x))) throw new TypeError(`unknown purpose for provider: ${name}`);
+  }
 }
 
 /** Operator authority: role and granular scope both required. Company-wide data actions need the owner role. */
@@ -51,11 +60,7 @@ export function authorise(actor, scope, { companyWide = false } = {}) {
  * Every consent grant must name a registered provider, a purpose it serves, a listed region and the current disclosure version.
  */
 export function createPrivacyLedger({ secret, providers = {}, store = createMemoryStore(), productionAttested = false, clock = isoNow } = {}) {
-  if (typeof secret !== 'string' || secret.length < 32) throw new TypeError('receipt secret must be at least 32 characters');
-  for (const [name, p] of Object.entries(providers)) {
-    if (!valid(name) || !Array.isArray(p?.purposes) || !Array.isArray(p?.regions) || !valid(p?.disclosureVersion)) throw new TypeError(`invalid provider disclosure: ${name}`);
-    if (!p.purposes.every((x) => CONSENT_PURPOSES.includes(x))) throw new TypeError(`unknown purpose for provider: ${name}`);
-  }
+  checkSecretAndProviders(secret, providers);
   const requests = new Map();
 
   function append(organisationId, body) {
