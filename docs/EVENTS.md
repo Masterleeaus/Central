@@ -80,13 +80,24 @@ Event name in prose: `<eventType>.v<schemaVersion>`, for example `example.v1`.
 This is the one signing format for every cross-product event. Central's signer and verifier, and Scheduled's PHP
 verifier, use it. Other products must match it exactly (issue #187).
 
+Algorithm name: `HMAC-SHA256`. In code this is Node's `createHmac('sha256', ...)`.
+
 1. Take the envelope without its `signature` field.
 2. Canonical JSON of that object: every object's keys sorted by name (JavaScript default string order), recursively,
-   no whitespace, arrays kept in their order, strings escaped as `JSON.stringify` does. Encode as UTF-8.
+   no whitespace, arrays kept in their order, strings escaped as `JSON.stringify` does. Encode as UTF-8. The signer
+   refuses values that are not JSON (`undefined`, functions, symbols, non-finite numbers) and nesting deeper than 16 levels.
 3. `signature` = lower-case hex of HMAC-SHA256 over those bytes, keyed with the route secret as its UTF-8 bytes.
 4. The envelope carries no key id and no separate header. The `signature` field is the only authentication.
 5. A verifier recomputes the value and compares it in constant time. It accepts only 64 lower-case hex characters.
    Upper-case hex, a short value or a missing field is refused.
+
+Where the code lives:
+
+- Signer: `signEnvelope` in `packages/control-plane/src/outbox-publisher.ts`. The publisher signs with the current key
+  from `outbox-keys.ts` (`signingKeyAt`).
+- Verifiers: `verifyEnvelopeSignature` in `outbox-publisher.ts` (one secret) and `verifySignatureWithKeys` in
+  `outbox-keys.ts` (a route's keys, used by `handleInbound` in `outbox-consumer.ts`).
+- Header: none. The HTTP transport (`outbox-http-transport.ts`) sends only `content-type: application/json`.
 
 Shared test vector: `tests/conformance/events/signing-vector.json`. It holds a fixture secret (not a real credential),
 the unsigned envelope, its canonical string and its expected signature. Every product must reproduce `canonical` and
@@ -95,7 +106,7 @@ verifier against it, and checks that altered fields, wrong secrets, upper-case h
 Run with `npm run test:conformance`.
 
 Not covered by this format: the webhook verifier (`webhook-verifier.ts`, which signs `<timestamp>.<body>` for inbound
-provider webhooks) and link assertions (Ed25519, `link-assertion.ts`). Those are separate contracts.
+provider webhooks) and link assertions (EdDSA compact JWS with Ed25519 keys, `link-assertion.ts`). Those are separate contracts.
 
 Known drift outside this repository (not fixed here): the Sorted, Skilled and Supercharged code was reported as using
 their own schemes (`apps/web/lib/scheduled-bookings/envelope.ts`, `central-events.ts` in Skilled, and a header scheme in
@@ -187,10 +198,12 @@ minutes between T0 and T1 so that clock skew between the publisher and consumer 
 
 ## Freshness
 
-A consumer checks `occurredAt` after the signature verifies and before any effect runs. It refuses an envelope with
-`stale` when `occurredAt` is more than 86400 seconds before its clock, and with `from_future` when `occurredAt` is more
-than 300 seconds after its clock. A refused envelope records no idempotency key, and its signed `occurredAt` cannot change, so a
-redelivery is refused the same way. Both limits match Scheduled's verifier. The window is an owner decision: see issue #146.
+Scope: the check runs only for envelopes with `sourceProduct` `scheduled`. Envelopes from any other source get no
+freshness check in the code today. A consumer checks `occurredAt` after the signature verifies and before any effect runs.
+For Scheduled envelopes it refuses `stale` when `occurredAt` is more than 86400 seconds before its clock, and
+`from_future` when `occurredAt` is more than 300 seconds after its clock. A refused envelope records no idempotency key, and
+its signed `occurredAt` cannot change, so a redelivery is refused the same way. Both limits match Scheduled's verifier.
+The window, and whether other sources get it, is an owner decision: see issue #146.
 
 ## Ordering
 
