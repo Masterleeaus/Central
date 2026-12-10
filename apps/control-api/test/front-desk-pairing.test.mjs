@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import { createFrontDeskHandler, createMemoryFrontDeskStore, mintPairingCode, provisionSiteSecret, PAIR_PATH, ENTITLEMENTS_PATH } from '../src/front-desk-pairing.mjs';
 
 const COMPANY_A = '0b9e4c1a-2d3f-4a5b-8c6d-7e8f9a0b1c2d';
@@ -11,12 +11,18 @@ const NOW = Date.parse('2026-06-01T10:00:00.000Z');
 const TS = String(Math.floor(NOW / 1000));
 const NONCE = 'c'.repeat(32);
 const FEATURE = 'https://superchargedat.work/api/ai';
+const OPERATIONS = ['chat', 'bookings'];
+const LIFETIME = 600;
 const sha = (v) => createHash('sha256').update(v).digest('hex');
+/** Operator's secret store for the signing step. The pairing store keeps only the hash. Filled by provision() below. */
+const vault = new Map();
+const secretForSite = async (siteId) => vault.get(siteId) ?? null;
 
-function harness({ ipLimit, siteLimit, now = () => NOW, logs = [] } = {}) {
+function harness({ ipLimit, siteLimit, now = () => NOW, logs = [], signing } = {}) {
   const store = createMemoryFrontDeskStore();
   const handler = createFrontDeskHandler({
     store, featureEndpoint: FEATURE, clock: now, logger: (event, fields) => logs.push({ event, ...fields }),
+    signing: signing === undefined ? { operations: OPERATIONS, secretForSite, lifetimeSeconds: LIFETIME } : signing,
     ...(ipLimit ? { ipLimit } : {}), ...(siteLimit ? { siteLimit } : {}),
   });
   const call = async ({ method = 'POST', url = PAIR_PATH, headers = {}, body = null, ip = '203.0.113.7' } = {}) => {
@@ -48,30 +54,45 @@ function harness({ ipLimit, siteLimit, now = () => NOW, logs = [] } = {}) {
 const pairBody = (code, site = SITE) => ({ contract: 'central-pairing/1', site, code });
 
 /** Operator step: provisions a site for a company and returns the secret the operator would enter in the site's secret store. */
-const provision = (store, organisationId = COMPANY_A, siteId = SITE) => provisionSiteSecret({ store, siteId, organisationId });
+const provision = async (store, organisationId = COMPANY_A, siteId = SITE) => {
+  const secret = await provisionSiteSecret({ store, siteId, organisationId });
+  vault.set(siteId, secret);
+  return secret;
+};
 
 async function mint(store, organisationId = COMPANY_A) {
   return mintPairingCode({ store, organisationId, nowMs: NOW, createCode: () => `code-${organisationId.slice(0, 8)}-${Math.random().toString(36).slice(2, 12)}-xyz` });
 }
 
-test('a provisioned site pairs with a valid single-use code and the response carries no secret', async () => {
+test('a successful pairing returns the eight signed fields with a signature the plugin can verify, and no secret', async () => {
   const { store, call, logs } = harness();
   const secret = await provision(store);
   const code = await mint(store);
   const res = await call({ body: pairBody(code) });
   assert.equal(res.status, 200);
-  assert.deepEqual(Object.keys(res.json).sort(), ['contract', 'feature_endpoint', 'site', 'status']);
+  assert.deepEqual(Object.keys(res.json).sort(), ['company_uuid', 'contract', 'expires_at', 'feature_endpoint', 'issued_at', 'nonce', 'operations', 'site']);
   assert.equal(res.json.contract, 'central-pairing/1');
   assert.equal(res.json.site, SITE);
-  assert.equal(res.json.status, 'paired');
+  assert.equal(res.json.company_uuid, COMPANY_A);
+  assert.deepEqual(res.json.operations, OPERATIONS);
+  assert.equal(res.json.nonce, NONCE);
+  assert.equal(res.json.issued_at, Number(TS));
+  assert.equal(res.json.expires_at, Number(TS) + LIFETIME);
   assert.equal(res.json.feature_endpoint, FEATURE);
-  assert.ok(!JSON.stringify(res.json).includes(secret));
-  assert.equal(res.headers['x-tzfd-nonce'], NONCE);
-  assert.equal(res.headers['x-tzfd-timestamp'], TS);
+  // Body, headers and logs never carry the per-site secret.
+  assert.ok(!res.text.includes(secret));
+  assert.ok(!JSON.stringify(res.headers).includes(secret));
+  assert.equal(res.headers['X-TZFD-Timestamp'], TS);
+  assert.equal(res.headers['X-TZFD-Nonce'], NONCE);
+  // Verify the signature the way the plugin does: HMAC over "<timestamp>.<nonce>.<raw body>".
+  const expected = `sha256=${createHmac('sha256', secret).update(`${TS}.${NONCE}.${res.text}`, 'utf8').digest('hex')}`;
+  assert.equal(res.headers['X-TZFD-Signature'], expected);
+  assert.match(res.headers['X-TZFD-Signature'], /^sha256=[0-9a-f]{64}$/);
   // Logs never carry the code or the secret.
   const logged = JSON.stringify(logs);
   assert.ok(!logged.includes(code));
   assert.ok(!logged.includes(secret));
+  assert.ok(!logged.includes(res.headers['X-TZFD-Signature']));
   // The stored row keeps the operator's secret hash, and the site is now active.
   const stored = await store.findSite(SITE);
   assert.equal(stored.status, 'active');
@@ -197,6 +218,45 @@ test('a pairing body whose nonce differs from the header is refused', async () =
   await provision(store);
   const code = await mint(store);
   assert.equal((await call({ body: { ...pairBody(code), nonce: 'd'.repeat(32) } })).status, 400);
+});
+
+test('without configured operations the route refuses to sign: 503, no code is used, the site is unchanged', async () => {
+  const secret = 'a'.repeat(64);
+  const cases = [
+    ['no signing config', null],
+    ['empty operations', { operations: [], secretForSite: async () => secret, lifetimeSeconds: LIFETIME }],
+    ['no operations', { secretForSite: async () => secret, lifetimeSeconds: LIFETIME }],
+    ['no secret lookup', { operations: OPERATIONS, lifetimeSeconds: LIFETIME }],
+  ];
+  for (const [name, signing] of cases) {
+    const { store, call } = harness({ signing });
+    await provision(store);
+    const code = await mint(store);
+    const before = await store.findSite(SITE);
+    const res = await call({ body: pairBody(code) });
+    assert.equal(res.status, 503, name);
+    assert.equal(res.json.reason, 'signing_not_configured', name);
+    assert.ok(!res.text.includes(secret), name);
+    assert.equal((await store.findPairingCode(sha(code))).consumed, false, `${name}: code not consumed`);
+    assert.deepEqual(await store.findSite(SITE), before, name);
+  }
+});
+
+test('a secret that does not match the stored hash is refused before anything is signed or consumed', async () => {
+  const { store, call } = harness({ signing: { operations: OPERATIONS, secretForSite: async () => 'b'.repeat(64), lifetimeSeconds: LIFETIME } });
+  await provision(store);
+  const code = await mint(store);
+  const res = await call({ body: pairBody(code) });
+  assert.equal(res.status, 503);
+  assert.equal(res.json.reason, 'secret_unavailable');
+  assert.equal((await store.findPairingCode(sha(code))).consumed, false);
+  assert.equal((await store.findSite(SITE)).status, 'provisioned');
+});
+
+test('a signing lifetime outside the plugin limit is refused when the handler is built', () => {
+  const store = createMemoryFrontDeskStore();
+  const signing = { operations: OPERATIONS, secretForSite, lifetimeSeconds: 3601 };
+  assert.throws(() => createFrontDeskHandler({ store, featureEndpoint: FEATURE, signing }), /lifetime/);
 });
 
 test('a feature endpoint that is not https is refused when the handler is built', () => {
