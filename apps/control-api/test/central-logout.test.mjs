@@ -48,6 +48,21 @@ test('cross-site, missing origin, query redirects and bodies fail before revocat
     assert.equal(res.headers.location,undefined);
   }
 });
+test('missing or non-same-origin Sec-Fetch-Site fails closed before revocation',async()=>{
+  for(const headers of [
+    {origin:ORIGIN,'content-length':'0'},
+    {origin:ORIGIN,'content-length':'0','sec-fetch-site':''},
+    {origin:ORIGIN,'content-length':'0','sec-fetch-site':'same-site'},
+    {origin:ORIGIN,'content-length':'0','sec-fetch-site':'none'},
+    {origin:ORIGIN,'content-length':'0','sec-fetch-site':'cross-site'}
+  ]){
+    const f=fixture(),res=response();
+    assert.equal(await f.handler({...f.req,headers},res),true);
+    assert.equal(res.status,403);
+    assert.equal(f.called.length,0);
+    assert.equal(res.headers['set-cookie'],undefined);
+  }
+});
 test('database failure is not presented as successful logout',async()=>{
   const f=fixture(async()=>{throw Error('database offline')}),res=response();
   await f.handler(f.req,res);
