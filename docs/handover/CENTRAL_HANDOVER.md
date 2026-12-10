@@ -51,8 +51,8 @@ Host: AlmaLinux 9.9, DirectAdmin control panel, Apache 2.4.71 web server, CSF fi
 Central code location on the server: `/home/admin/apps/titan-central/` with `source/`, `deployment/` and `backups/`. `source/` is not confirmed to match the branch above. Verify before deploying.
 
 Running containers (Docker):
-- `titan-central-logto-1`: Logto 1.45.0, bound to 127.0.0.1 ports 3100 (app) and 3101 (admin).
-- `titan-central-postgres-1`: PostgreSQL 17 (internal only). This is Central's database today.
+- `titan-central-logto-1`: Logto 1.45.0, bound to 127.0.0.1 ports 3100 (app) and 3101 (admin). Logto is Central's sign-in and identity service (owner confirmed).
+- `titan-central-postgres-1`: PostgreSQL 17 (internal only). Logto's database today. Which databases it holds has not been checked.
 - `anythingllm`: 127.0.0.1:3002. Not part of Central.
 
 Host services:
@@ -131,7 +131,8 @@ Both deny `/metrics`, `/internal/` and `/v1/admin` (exact and sub-paths) with 40
 
 ## 8. Database (target)
 
-- One physical PostgreSQL instance, per-product schemas, one migration ledger (issue #140). OPEN: whether that instance is the Docker PostgreSQL 17 or the host PostgreSQL 13. Current state has them split.
+- One physical PostgreSQL database for all sites, with per-product schemas and one migration ledger (issue #140). Owner direction: all sites use the same database.
+- Current state: Logto's data is in the Docker PostgreSQL 17 container. Titan Desk and AI FSM each have their own database on host PostgreSQL 13 (`titan_desk`, `ai_fsm`). OPEN: which instance hosts the single database, and how the Titan Desk and AI FSM data moves into it.
 - Migrations: apply in order, each in its own transaction. Current repo chain 0001–0035 (0029 retired).
 - Migration 0031 (front desk sites), 0032 (provisioned state), 0033 (session revocation scheduled), 0034 (privacy ledger), 0035 (central session sealed ID token).
 - Migrations 0031–0035 are tested on PostgreSQL 16 locally. Not yet tested on the production PostgreSQL 13 or 17. Test before applying.
