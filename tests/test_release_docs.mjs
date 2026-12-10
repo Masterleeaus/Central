@@ -82,3 +82,21 @@ test('staging checklist is open and states no go decision', () => {
   assert.match(checklist, /Status: \*\*OPEN\.\*\*/);
   assert.match(checklist, /No go decision/);
 });
+
+test('every staging checklist item states its automated evidence or owner-only', () => {
+  const lines = checklist.split('\n').filter((line) => line.startsWith('  Automated evidence: '));
+  assert.equal(lines.length, 18);
+  for (const line of lines) {
+    assert.match(line, /`[^`]+`|none yet|owner-only/, `no evidence statement: ${line.slice(0, 60)}`);
+  }
+});
+
+test('every path cited as staging checklist evidence exists in the repository', () => {
+  const lines = checklist.split('\n').filter((line) => line.startsWith('  Automated evidence: '));
+  for (const line of lines) {
+    for (const [, span] of line.matchAll(/`([^`]+)`/g)) {
+      if (!/[/.]/.test(span)) continue;
+      assert.ok(existsSync(resolve(root, span)), `cited path missing: ${span}`);
+    }
+  }
+});
