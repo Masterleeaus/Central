@@ -136,6 +136,7 @@ export function createAdminHandler({verifyToken,authoriseOperator,provision,prov
    if(typeof provisionTenant!=='function'){send(res,503,{error:'provisioning_disabled'});return true;}
    const body=await readEnvelope(req,res);
    if(!body)return true;
+   if(!isObject(body.command)){send(res,400,{error:'invalid_command'});return true;}
    // Refused by kind before the command's own schema is checked, so no unpermitted command is ever parsed further.
    if(!TENANT_COMMANDS.includes(body.command.kind)){send(res,403,{error:'command_not_permitted'});return true;}
    if(!validCommand(body.command)){send(res,400,{error:'invalid_command'});return true;}
@@ -145,7 +146,7 @@ export function createAdminHandler({verifyToken,authoriseOperator,provision,prov
       {actorSubject:principal.logtoSubject,requestId:body.requestId,authorityReference:body.authorityReference},body.command);
     if(result!=='created'&&result!=='updated'&&result!=='replayed')throw Error('invalid provisioning result');
     send(res,result==='created'?201:200,{status:result,requestId:body.requestId});
-   }catch(e){logger('admin_tenant_provision_failed',e);const [status,payload]=provisioningFailure(e);send(res,status,payload);}
+   }catch(e){logger('admin_tenant_provision_failed',{error_class:e?.name});const [status,payload]=provisioningFailure(e);send(res,status,payload);}
    return true;
   }
   let operatorAuthorised;
@@ -182,7 +183,7 @@ export function createAdminHandler({verifyToken,authoriseOperator,provision,prov
     const found=await readOrganisation(organisationId);
     if(found===undefined){send(res,404,{error:'not_found'});return true;}
     send(res,200,found);
-   }catch(e){logger('admin_read_failed',e);send(res,503,{error:'read_unavailable'});}
+   }catch(e){logger('admin_read_failed',{error_class:e?.name});send(res,503,{error:'read_unavailable'});}
    return true;
   }
   if(path.endsWith('/plans')){send(res,200,{applications:plans.map(planWithProduct),registrationStatus:'not_registered',note:'Operator-reviewed plans; no Logto registrations performed'});return true;}
@@ -201,7 +202,7 @@ export function createAdminHandler({verifyToken,authoriseOperator,provision,prov
    // 'updated' is a committed relink, revoke or review resolution; it was previously refused here by mistake.
    if(!['created','updated','replayed'].includes(result))throw Error('invalid provisioning result');
    send(res,result==='created'?201:200,{status:result,requestId:body.requestId});
-  }catch(e){logger('admin_provision_failed',e);const [status,payload]=provisioningFailure(e);send(res,status,payload);}
+  }catch(e){logger('admin_provision_failed',{error_class:e?.name});const [status,payload]=provisioningFailure(e);send(res,status,payload);}
   return true;
  };
 }

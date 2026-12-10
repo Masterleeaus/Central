@@ -94,8 +94,10 @@ export function createSmartTaskOrchestrator({ store = createMemorySmartTaskStore
    return { ok: false, code: 'invalid_request' };
   }
   if (idempotencyKey !== undefined && !isId(idempotencyKey)) return { ok: false, code: 'invalid_request' };
+  // The replay key is scoped to the organisation, so another tenant's stored result is never returned.
+  const replayKey = `${organisationId}\u0000${command}\u0000${idempotencyKey}`;
   if (idempotencyKey) {
-   const seen = await store.recall(taskId, `${command}:${idempotencyKey}`);
+   const seen = await store.recall(taskId, replayKey);
    if (seen) return { ...seen, replayed: true };
   }
   const task = command === 'create' ? null : await store.get(taskId);
@@ -107,7 +109,7 @@ export function createSmartTaskOrchestrator({ store = createMemorySmartTaskStore
    if (err instanceof SmartTaskError) return { ok: false, code: err.code };
    throw err;
   }
-  if (idempotencyKey) await store.remember(taskId, `${command}:${idempotencyKey}`, result);
+  if (idempotencyKey) await store.remember(taskId, replayKey, result);
   return result;
  }
 

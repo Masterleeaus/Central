@@ -126,3 +126,19 @@ test('a tampered ledger entry fails receipt verification',()=>{
  assert.equal(verifyReceipt(SECRET,{...entry,region:'us-east-1'}),false);
  assert.equal(verifyReceipt(SECRET,{...entry,receipt:undefined}),false);
 });
+
+test('an inherited object key is not a registered provider and is refused, not thrown', () => {
+ const l = ledger();
+ assert.deepEqual(grant(l, { provider: 'constructor' }), { ok: false, reason: 'provider_not_registered' });
+ assert.deepEqual(grant(l, { provider: '__proto__' }), { ok: false, reason: 'provider_not_registered' });
+ assert.equal(l.store.list(ORG).length, 0);
+});
+
+test('an inherited object key is not a subrequest product and writes nothing', () => {
+ const l = ledger();
+ l.requestDataAction({ organisationId: ORG, requestId: 'req-proto', kind: 'export', scope: 'company', actor: owner });
+ const before = l.store.list(ORG).length;
+ assert.deepEqual(l.recordSubrequest({ organisationId: ORG, requestId: 'req-proto', product: 'toString', outcome: 'done' }), { ok: false, reason: 'not_found' });
+ assert.equal(l.store.list(ORG).length, before);
+ assert.equal(l.getRequest({ organisationId: ORG, requestId: 'req-proto' }).status, 'open');
+});

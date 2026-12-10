@@ -239,3 +239,15 @@ test('malformed identifiers are refused before any state is read', async () => {
  assert.equal((await o.approve({ organisationId: ORG, taskId: TASK, actorId: '' })).code, 'invalid_request');
  assert.equal((await o.approve({ organisationId: ORG, taskId: TASK, actorId: APPROVER, idempotencyKey: 'a b' })).code, 'invalid_request');
 });
+
+test('an idempotency key from one organisation never replays another organisation\'s result', async () => {
+ const { o } = harness();
+ await createAndValidate(o);
+ const first = await o.approve({ organisationId: ORG, taskId: TASK, actorId: APPROVER, idempotencyKey: 'idem_shared' });
+ assert.equal(first.ok, true);
+ // A caller from another tenant who knows the task id and key must get a tenant refusal, not the stored task.
+ const crossTenant = await o.approve({ organisationId: OTHER_ORG, taskId: TASK, actorId: APPROVER, idempotencyKey: 'idem_shared' });
+ assert.deepEqual(crossTenant, { ok: false, code: 'not_found' });
+ const read = await o.read({ organisationId: OTHER_ORG, taskId: TASK });
+ assert.equal(read, null);
+});

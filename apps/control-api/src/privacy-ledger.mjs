@@ -74,7 +74,7 @@ export function createPrivacyLedger({ secret, providers = {}, store = createMemo
     const denied = authorise(actor, 'consent:manage');
     if (denied) return { ok: false, reason: denied };
     if (action === 'grant') {
-      const p = providers[provider];
+      const p = Object.hasOwn(providers, provider) ? providers[provider] : undefined;
       if (!p || !p.purposes.includes(purpose)) return { ok: false, reason: 'provider_not_registered' };
       if (!p.regions.includes(region)) return { ok: false, reason: 'region_not_disclosed' };
       if (disclosureVersion !== p.disclosureVersion) return { ok: false, reason: 'disclosure_outdated' };
@@ -91,7 +91,7 @@ export function createPrivacyLedger({ secret, providers = {}, store = createMemo
       && e.purpose === purpose && e.provider === (provider ?? null)).at(-1);
     if (!latest) return { allowed: false, reason: 'consent_missing' };
     if (latest.action !== 'grant') return { allowed: false, reason: 'consent_withdrawn' };
-    const current = providers[provider];
+    const current = Object.hasOwn(providers, provider) ? providers[provider] : undefined;
     if (!current || current.disclosureVersion !== latest.disclosureVersion) return { allowed: false, reason: 'disclosure_outdated' };
     return { allowed: true, reason: null };
   }
@@ -116,7 +116,7 @@ export function createPrivacyLedger({ secret, providers = {}, store = createMemo
   /** Records one product's result. A failure is written to the exception log and keeps the request open. */
   function recordSubrequest({ organisationId, requestId, product, outcome }) {
     const request = requests.get(`${organisationId}|${requestId}`);
-    if (!request || !(product in request.subrequests) || !['done', 'failed'].includes(outcome)) return { ok: false, reason: 'not_found' };
+    if (!request || !Object.hasOwn(request.subrequests, product) || !['done', 'failed'].includes(outcome)) return { ok: false, reason: 'not_found' };
     request.subrequests[product] = outcome;
     append(organisationId, { kind: outcome === 'done' ? 'subrequest_done' : 'exception', requestId, product });
     const values = Object.values(request.subrequests);

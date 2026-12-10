@@ -19,7 +19,7 @@ const ID=/^[A-Za-z0-9:_-]{1,200}$/;
  *   that subject whose stored generation is below `generation`, using the caller's transaction.
  */
 export function createSessionRevocationReceiver({product,organisationId,secret,keys,endLocalSessions,now}={}) {
-  const applicationId=SESSION_REVOKED_CONSUMERS[product];
+  const applicationId=Object.hasOwn(SESSION_REVOKED_CONSUMERS,product)?SESSION_REVOKED_CONSUMERS[product]:undefined;
   if(!applicationId)throw new TypeError('unknown session revocation consumer');
   if(typeof organisationId!=='string'||organisationId.length===0)throw new TypeError('organisation required');
   if(typeof endLocalSessions!=='function')throw new TypeError('endLocalSessions required');
