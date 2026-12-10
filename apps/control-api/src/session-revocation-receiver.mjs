@@ -5,10 +5,13 @@
  * so a retried delivery ends sessions once and a failed end rolls the key back for a later retry.
  * Products that are not on this repository implement the same contract with their own storage. */
 import {handleInbound} from '../../../packages/control-plane/dist/outbox-consumer.js';
+import {OutboxError} from '../../../packages/control-plane/dist/outbox.js';
 
 /** Product id -> application id carried in the session_revoked payload. Scheduled has no legacy id and uses its own. */
 export const SESSION_REVOKED_CONSUMERS=Object.freeze({sorted:'field',supercharged:'desk',lms:'academy',scheduled:'scheduled'});
 const SESSION_REVOKED_EVENT_TYPE='session_revoked';
+/** The only envelope schema this receiver understands (session-revocation-event.ts, registry in outbox.ts). */
+const SESSION_REVOKED_SCHEMA_VERSION=1;
 const ID=/^[A-Za-z0-9:_-]{1,200}$/;
 
 /**
@@ -26,6 +29,8 @@ export function createSessionRevocationReceiver({product,organisationId,secret,k
   const consumer={consumer:`session-revoked:${product}`,organisationId,eventTypes:[SESSION_REVOKED_EVENT_TYPE],...(keys?{keys}:{secret}),...(now?{now}:{})};
 
   const effect=async(tx,envelope)=>{
+    // Runs after the signature and tenant checks, inside the transaction: a refusal rolls the idempotency key back.
+    if(envelope.schemaVersion!==SESSION_REVOKED_SCHEMA_VERSION)throw new OutboxError('unknown_schema_version','session_revoked schema version is not supported');
     const p=envelope.payload;
     if(p.applicationId!==applicationId)return; // same tenant, another application: nothing to end here
     if(typeof p.logtoSubject!=='string'||!ID.test(p.logtoSubject)||!Number.isSafeInteger(p.generation)||p.generation<1)throw new TypeError('invalid session_revoked payload');
