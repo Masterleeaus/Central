@@ -210,3 +210,79 @@ test('routes outside the two paths are not handled', async () => {
   const res = { headersSent: false, writeHead() {}, end() {} };
   assert.equal(await handler({ method: 'POST', url: '/api/other', headers: {}, socket: {} }, res), false);
 });
+
+test('unauthenticated pairing attempts do not use up the per-site limit of a real site', async () => {
+  const { store, call } = harness({ siteLimit: { limit: 2, windowMs: 60_000 } });
+  await provision(store);
+  const code = await mint(store);
+  for (let i = 0; i < 3; i += 1) {
+    const bad = await call({ body: pairBody(`stranger-code-${i}-0123456789`), ip: `198.51.100.${i + 1}`, headers: { 'x-tzfd-nonce': String(i).repeat(32) } });
+    assert.equal(bad.status, 403, `bad code ${i} is refused, not rate limited`);
+  }
+  const real = await call({ body: pairBody(code), headers: { 'x-tzfd-nonce': 'e'.repeat(32) } });
+  assert.equal(real.status, 200, 'the real site can still pair');
+});
+
+test('unauthenticated entitlement requests do not use up the per-site limit of a real site', async () => {
+  const { store, call } = harness({ siteLimit: { limit: 2, windowMs: 60_000 } });
+  const secret = await provision(store);
+  assert.equal((await call({ body: pairBody(await mint(store)) })).status, 200);
+  for (let i = 0; i < 3; i += 1) {
+    const bad = await call({ method: 'GET', url: ENTITLEMENTS_PATH, body: null, ip: `198.51.100.${i + 1}`,
+      headers: { authorization: `Bearer ${'0'.repeat(64)}`, 'x-tzfd-contract': 'tzfd-entitlements/1', 'x-tzfd-nonce': String(i + 1).repeat(32) } });
+    assert.equal(bad.status, 401, `wrong secret ${i} is refused, not rate limited`);
+  }
+  const real = await call({ method: 'GET', url: ENTITLEMENTS_PATH, body: null, headers: { authorization: `Bearer ${secret}`, 'x-tzfd-contract': 'tzfd-entitlements/1', 'x-tzfd-nonce': '9'.repeat(32) } });
+  assert.equal(real.status, 200, 'the real site still gets its entitlement');
+});
+
+test('the per-site limit still applies to authenticated requests for that site', async () => {
+  const { store, call } = harness({ siteLimit: { limit: 2, windowMs: 60_000 } });
+  const secret = await provision(store);
+  assert.equal((await call({ body: pairBody(await mint(store)), headers: { 'x-tzfd-nonce': 'a'.repeat(32) } })).status, 200);
+  const get = (nonce) => call({ method: 'GET', url: ENTITLEMENTS_PATH, body: null, headers: { authorization: `Bearer ${secret}`, 'x-tzfd-contract': 'tzfd-entitlements/1', 'x-tzfd-nonce': nonce } });
+  assert.equal((await get('b'.repeat(32))).status, 200);
+  assert.equal((await get('c'.repeat(32))).status, 429, 'third authenticated request in the window is limited');
+});
+
+test('the per-address limit still applies to unauthenticated entitlement requests', async () => {
+  const { store, call } = harness({ ipLimit: { limit: 2, windowMs: 60_000 } });
+  await provision(store);
+  const get = (nonce) => call({ method: 'GET', url: ENTITLEMENTS_PATH, body: null, headers: { authorization: `Bearer ${'0'.repeat(64)}`, 'x-tzfd-contract': 'tzfd-entitlements/1', 'x-tzfd-nonce': nonce } });
+  await get('1'.repeat(32));
+  await get('2'.repeat(32));
+  assert.equal((await get('3'.repeat(32))).status, 429);
+});
+
+test('a dot-only site id in the x-tzfd-site header is refused as invalid_site on both routes', async () => {
+  const { store, call } = harness();
+  await provision(store);
+  const code = await mint(store);
+  for (const site of ['.', '..', '...']) {
+    const pair = await call({ body: pairBody(code, site), headers: { 'x-tzfd-site': site, 'x-tzfd-nonce': '6'.repeat(32) } });
+    assert.equal(pair.status, 400, `pair refuses site ${site}`);
+    assert.equal(pair.json.reason, 'invalid_site');
+    const ent = await call({ method: 'GET', url: ENTITLEMENTS_PATH, body: null, headers: { 'x-tzfd-site': site, authorization: `Bearer ${'0'.repeat(64)}`, 'x-tzfd-contract': 'tzfd-entitlements/1', 'x-tzfd-nonce': '7'.repeat(32) } });
+    assert.equal(ent.status, 400, `entitlements refuses site ${site}`);
+    assert.equal(ent.json.reason, 'invalid_site');
+  }
+  assert.equal((await store.findPairingCode(sha(code))).consumed, false, 'the code is not spent by a refused request');
+});
+
+test('malformed x-tzfd header values are refused with 400 on both routes and nothing is recorded', async () => {
+  const { store, call } = harness({ ipLimit: { limit: 1000, windowMs: 60_000 } });
+  await provision(store);
+  const bad = [
+    { 'x-tzfd-site': 'site one' }, { 'x-tzfd-site': '' }, { 'x-tzfd-site': 'site-one, site-one' }, { 'x-tzfd-site': ['site-one', 'site-one'] },
+    { 'x-tzfd-timestamp': `+${TS}` }, { 'x-tzfd-timestamp': `${TS}0` }, { 'x-tzfd-timestamp': `${TS}.0` }, { 'x-tzfd-timestamp': '1.7e9' },
+    { 'x-tzfd-nonce': 'C'.repeat(32) }, { 'x-tzfd-nonce': 'c'.repeat(31) }, { 'x-tzfd-nonce': ['c'.repeat(32)] },
+    { 'x-tzfd-contract': 'central-pairing/1 ' }, { 'x-tzfd-contract': ['central-pairing/1'] },
+  ];
+  for (const headers of bad) {
+    const pair = await call({ body: pairBody(await mint(store), 'site-one'), headers });
+    assert.equal(pair.status, 400, `pair refuses ${JSON.stringify(headers)}`);
+    const ent = await call({ method: 'GET', url: ENTITLEMENTS_PATH, body: null, headers: { authorization: `Bearer ${'0'.repeat(64)}`, 'x-tzfd-contract': 'tzfd-entitlements/1', ...headers } });
+    assert.equal(ent.status, 400, `entitlements refuses ${JSON.stringify(headers)}`);
+  }
+  assert.equal((await store.findSite(SITE)).status, 'provisioned', 'no malformed request paired the site');
+});

@@ -48,10 +48,14 @@ async function readBody(req,limit){
  return Buffer.concat(chunks).toString('utf8');
 }
 
+/** The x-tzfd headers are not signed yet (see docs/audits/2026-12-10-security-review.md, item 2), so each one is
+ * treated as untrusted input. A site id made only of dots (".", "..") is refused: it is a path-like value, not a site. */
+const isStrictSiteHeader=value=>isSiteId(value)&&!/^\.+$/.test(value);
+
 /** Freshness and header checks shared by both routes. Returns an error reason or null. */
 function checkSignedHeaders(req,contract,now){
  if(header(req,'x-tzfd-contract')!==contract)return 'unsupported_contract';
- if(!isSiteId(header(req,'x-tzfd-site')))return 'invalid_site';
+ if(!isStrictSiteHeader(header(req,'x-tzfd-site')))return 'invalid_site';
  const timestamp=header(req,'x-tzfd-timestamp');
  if(!TIMESTAMP_RE.test(timestamp??'')||Math.abs(Number(timestamp)*1000-now)>FRESHNESS_MS)return 'stale_request';
  if(!NONCE_RE.test(header(req,'x-tzfd-nonce')??''))return 'invalid_nonce';
@@ -93,7 +97,6 @@ export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now
   if(body.contract!==PAIR_CONTRACT||body.site!==site||body.nonce!==header(req,'x-tzfd-nonce')||typeof body.code!=='string'||!CODE_RE.test(body.code)){
    respond(res,400,{error:'invalid_request',reason:'fields'});return;
   }
-  if(!siteRate.take(site).allowed){respond(res,429,{error:'rate_limited'},{'retry-after':'60'});return;}
   const nonce=header(req,'x-tzfd-nonce');
   const codeHash=sha256(body.code);
   const refused=()=>respond(res,403,{error:'pairing_refused'});
@@ -106,6 +109,8 @@ export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now
   if(!existing||existing.status==='revoked'||typeof existing.secretSha256!=='string'){
    logger('front_desk_pair',{outcome:'refused',reason:'not_provisioned'});refused();return;
   }
+  // The per-site limit counts only requests that reached a real site with a live code, so strangers cannot use it up.
+  if(!siteRate.take(site).allowed){respond(res,429,{error:'rate_limited'},{'retry-after':'60'});return;}
   // A provisioned site is bound to its company from the start, so a code for another company is a company change.
   const bound=existing.status==='provisioned'?'create':planSiteBinding({existing:{status:existing.status,companyId:existing.organisationId},companyId:code.organisationId});
   const decision=existing.status==='provisioned'&&existing.organisationId!==code.organisationId?'company_change_required':bound;
@@ -128,7 +133,7 @@ export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now
   const site=header(req,'x-tzfd-site');
   const reason=checkSignedHeaders(req,ENTITLEMENTS_CONTRACT,now);
   if(reason){respond(res,400,{error:'invalid_request',reason});return;}
-  if(!ipRate.take(req.socket?.remoteAddress??'unknown').allowed||!siteRate.take(site).allowed){
+  if(!ipRate.take(req.socket?.remoteAddress??'unknown').allowed){
    respond(res,429,{error:'rate_limited'},{'retry-after':'60'});return;
   }
   const match=BEARER_RE.exec(header(req,'authorization')??'');
@@ -137,6 +142,8 @@ export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now
   if(!match||!row||row.status!=='active'||typeof row.secretSha256!=='string'){unauthenticated();return;}
   const given=sha256Buffer(match[1]);
   if(!timingSafeEqual(given,Buffer.from(row.secretSha256,'hex'))){unauthenticated();return;}
+  // The per-site limit counts only authenticated requests for this site.
+  if(!siteRate.take(site).allowed){respond(res,429,{error:'rate_limited'},{'retry-after':'60'});return;}
   if(!(await store.recordNonce(`${site}|${header(req,'x-tzfd-nonce')}`,now+FRESHNESS_MS))){
    respond(res,409,{error:'replayed'});return;
   }
