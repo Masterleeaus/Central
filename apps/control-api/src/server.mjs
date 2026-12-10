@@ -12,6 +12,7 @@ import { FLAG_DECLARATIONS } from './config-declarations.mjs';
 import { FLAG_PRODUCTS, createFlagRegistry, createPostgresFlagStore } from '../../../packages/control-plane/dist/index.js';
 import { readServiceDecisionConfig } from './service-decision-config.mjs';
 import { createSkilledDecisionHandler } from './service-decision-handler.mjs';
+import { createAccessAuditEmitter } from './access-audit.mjs';
 import { readLinkKeySets } from './link-key-config.mjs';
 import { readScheduledSettings } from './scheduled-settings.mjs';
 import { createConfigDbRuntime } from './config-db-runtime.mjs';
@@ -92,7 +93,7 @@ export async function startCentralService({env=process.env, loadPg=()=>import('p
     registry:flagRegistry,store:flagStore,logger:auditLog,
   }) : undefined;
   const decisionConfig=readServiceDecisionConfig(env);
-  const serviceDecisionHandler=decisionConfig?createSkilledDecisionHandler({pool,...decisionConfig,logger:auditLog}):undefined;
+  const serviceDecisionHandler=decisionConfig?createSkilledDecisionHandler({pool,...decisionConfig,audit:createAccessAuditEmitter({write:(line)=>process.stderr.write(`${line}\n`)})}):undefined;
   let configEvaluationHandler, port;
   try {
     port=centralListenPort(env);
