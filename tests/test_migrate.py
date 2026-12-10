@@ -17,7 +17,7 @@ spec.loader.exec_module(migrate)
 RECORD_RE = re.compile(r"INSERT INTO public\.schema_migrations \(version, name, checksum\) VALUES \((\d+), '([^']+)', '([0-9a-f]+)'\);")
 MIGRATION_TEXT = "BEGIN;\nCREATE TABLE t_{n} (id int);\nCOMMIT;\n"
 # Real migrations on main: 0001-0028 and 0030. There is no 0029 file on main.
-REPO_MIGRATION_VERSIONS = list(range(1, 29)) + [30, 31, 32, 33]
+REPO_MIGRATION_VERSIONS = list(range(1, 29)) + [30, 31, 32, 33, 34, 35]
 # Numbers that are deliberately unused. 0029 was a file for the scheduled activity source that was renamed to 0030
 # before it was reviewed as final. It is recorded in database/README.md. Any other gap fails the sequence test.
 RETIRED_VERSIONS = {29}
