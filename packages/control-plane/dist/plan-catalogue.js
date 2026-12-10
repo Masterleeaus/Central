@@ -116,6 +116,8 @@ const DECLARED = {
         example_field_basic: { products: { field: ['session:open', 'clients:read', 'jobs:read', 'visits:read'] } },
         example_field_plus: { products: { field: ['session:open', 'clients:read', 'jobs:read', 'visits:read', 'team:read'] } },
         example_academy_basic: { products: { academy: ['session:open', 'courses:read', 'certificates:read'] } },
+        example_academy_plus: { products: { academy: ['session:open', 'courses:read', 'learners:read', 'certificates:read'] } },
+        example_desk_plan: { products: { desk: ['session:open', 'communications:read', 'agents:read'] } },
     },
     addOns: {
         example_desk_addon: { products: { desk: ['session:open', 'communications:read'] } },

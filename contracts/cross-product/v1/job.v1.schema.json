@@ -1,0 +1,78 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "titan-central.cross-product/job.v1",
+  "title": "Job event, version 1 (draft)",
+  "type": "object",
+  "required": [
+    "jobRef",
+    "changeKind",
+    "occurredAt"
+  ],
+  "properties": {
+    "jobRef": {
+      "$comment": "Draft: the Sorted owner has not confirmed this field or its shape. Do not depend on it yet.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_:.-]*$"
+    },
+    "customerRef": {
+      "$comment": "Draft: the Sorted owner has not confirmed this field or its shape. Do not depend on it yet.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_:.-]*$"
+    },
+    "propertyRef": {
+      "$comment": "Draft: the Sorted owner has not confirmed this field or its shape. Do not depend on it yet.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_:.-]*$"
+    },
+    "changeKind": {
+      "$comment": "Draft: the Sorted owner has not confirmed this field or its shape. Do not depend on it yet.",
+      "type": "string",
+      "enum": [
+        "created",
+        "updated",
+        "completed",
+        "cancelled"
+      ]
+    },
+    "occurredAt": {
+      "$comment": "Draft: the Sorted owner has not confirmed this field or its shape. Do not depend on it yet.",
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "x-contract": {
+    "entity": "job",
+    "owner": "sorted",
+    "ownerStatus": "to confirm",
+    "schemaVersion": 1,
+    "status": "draft",
+    "eventTypes": [
+      "job_upserted"
+    ],
+    "identifier": "jobRef",
+    "scope": "organisationId",
+    "syncDirection": "sorted-to-supercharged",
+    "forbiddenKeys": [
+      "email",
+      "phone",
+      "name",
+      "address",
+      "notes",
+      "description",
+      "organisationId",
+      "tenantId",
+      "account_id",
+      "password",
+      "token",
+      "secret",
+      "company_account_id",
+      "companyRef"
+    ]
+  }
+}

@@ -39,6 +39,25 @@ export function createProductAccountLinkWorkflow({
     throw Error('product account control not proven');
    return trustedProvisioning.apply(actor,context,{...command,assertion:proof});
   },
+  async relink(actor,context,command,proof){
+   if(!actorValid(actor,context)||command?.kind!=='link_relink'||
+    !UUID.test(command.id??'')||!UUID.test(command.identityId??'')||
+    !UUID.test(command.organisationId??'')||!APPS.has(command.applicationId)||
+    !SAFE.test(command.localUserId??'')||!SAFE.test(command.localAccountId??'')||
+    !Number.isSafeInteger(command.expectedRevision)||command.expectedRevision<1)
+    throw Error('invalid authorised account relink');
+   // The link being moved must be the one the operator reviewed: same identity, organisation and application,
+   // and the revision the caller saw. A link for another product or tenant is never moved.
+   const current=await resolveLink({id:command.id,organisationId:command.organisationId});
+   if(!current||current.id!==command.id||current.identityId!==command.identityId||
+    current.organisationId!==command.organisationId||current.applicationId!==command.applicationId||
+    current.revision!==command.expectedRevision||!['verified','revoked'].includes(current.status))
+    throw Error('account relink revision or scope conflict');
+   if(await authoriseLink(actor,context,command)!==true)throw Error('account relink not authorised');
+   if(await proofVerifier.verify({proof,command})!==true)
+    throw Error('product account control not proven');
+   return trustedProvisioning.apply(actor,context,{...command,assertion:proof});
+  },
   async unlink(actor,context,command){
    if(!actorValid(actor,context)||command?.kind!=='link_revoke'||
     !UUID.test(command.id??'')||!UUID.test(command.organisationId??'')||

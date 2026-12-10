@@ -6,7 +6,7 @@
 import {pruneExpired} from './oidc-state-pg.mjs';
 const MIN_INTERVAL_MS=60_000;
 const MAX_INTERVAL_MS=3_600_000;
-export const DEFAULT_OIDC_STATE_PRUNE_INTERVAL_MS=300_000;
+const DEFAULT_OIDC_STATE_PRUNE_INTERVAL_MS=300_000;
 export function startOidcStatePruning({pool,intervalMs=DEFAULT_OIDC_STATE_PRUNE_INTERVAL_MS,clock,onError=()=>{},onPruned=()=>{},prune=pruneExpired,schedule={setInterval,clearInterval}}={}) {
   if(typeof pool?.connect!=='function' || !Number.isSafeInteger(intervalMs) || intervalMs<MIN_INTERVAL_MS || intervalMs>MAX_INTERVAL_MS || typeof prune!=='function' || typeof schedule?.setInterval!=='function' || typeof schedule?.clearInterval!=='function')throw new TypeError('invalid OIDC state prune schedule');
   let running=false;

@@ -1,7 +1,8 @@
 # Support console read API (issue #39)
 
-Status: read-only API and tests. Not mounted by the default server, not a UI. Product health and provisioning
-progress are not available in this round and are reported as unavailable.
+Status: read-only API and tests. Mounted only when the operator plane is on AND both `TITAN_SUPPORT_ROLE_IDS` and
+`TITAN_SUPPORT_GRANT_KEY` are set (see `deploy/env.example`). Otherwise `/v1/support/` answers 404. Not a UI. Product
+health and provisioning progress are not available yet and are reported as unavailable.
 
 ## Routes
 
@@ -18,7 +19,8 @@ record of the call itself. Admin routes are unchanged and do not accept a suppor
 
 The support role is checked by the existing Logto operator authoriser (`createLogtoOperatorAuthoriser` in
 `apps/control-api/src/admin.mjs`), configured with a separate list of support role IDs. Role IDs come from operator
-configuration, not from code. Authority is checked on every request. Removing the role takes effect on the next read,
+configuration (`TITAN_SUPPORT_ROLE_IDS`, checked inside the operator organisation), not from code. Setting the
+support variables while the operator plane is off stops startup. Authority is checked on every request. Removing the role takes effect on the next read,
 even while a grant is still valid. An unreachable authoriser returns 503 and no data.
 
 Note: the Logto verifier caches a positive membership result for its configured TTL, so the authority decision can
@@ -38,7 +40,8 @@ Choice: a server-signed value (HMAC-SHA256), not a stored grant. This needs no m
   `grant_organisation_mismatch`.
 - Trade-off: a grant cannot be revoked before it expires. Its lifetime is the bound. Role removal is still caught on
   every read.
-- The signing key must be at least 32 bytes and is supplied by the operator. It is never logged or returned.
+- The signing key must be at least 32 bytes and is supplied by the operator (`TITAN_SUPPORT_GRANT_KEY`). It is never
+  logged or returned. A placeholder or short value stops startup, naming only the variable.
 
 ## Audit
 
@@ -66,6 +69,13 @@ Those attempts are written to the structured log only (`support_lookup_unmatched
 
 Product outages never block the grant, authority or audit checks, which run before the product calls.
 
+## Rate limit
+
+Every `/v1/support/` route is limited per operator (keyed by the verified Logto subject, so other operators are not
+affected). The default is 30 requests per 60 seconds per process (`SUPPORT_RATE_LIMIT` in `src/support.mjs`). A limited
+request gets 429 `rate_limited` with `Retry-After`, and it reads no data and writes no audit record. Requests without
+a valid token are not counted. The limit is in process, so the reverse proxy must enforce it too in production.
+
 ## Tenant scope
 
 Organisation reads run as `titan_trusted_reader` with `titan.organisation_id` set for the transaction, so the
@@ -75,9 +85,6 @@ Verified against PostgreSQL 16 (see the issue #39 report).
 
 ## Not in this round
 
-- Mounting in the server (`startCentralService`) and the environment variables for the support role IDs and the grant
-  key. The handler is injected, as the admin handler is.
-- Rate limiting for `/v1/support/` (the admin path has none either).
 - A product status provider and provisioning progress from the products (depends on #29 and the product APIs).
 - Any write path beyond audit records, and any exceptional-action permission (the issue asks for a separate
   permission and confirmation; none is designed here).

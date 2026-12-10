@@ -1,0 +1,103 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "titan-central.cross-product/booking.v1",
+  "title": "Booking event, version 1 (published, docs/EVENTS.md)",
+  "type": "object",
+  "required": [
+    "bookingId",
+    "companyId",
+    "occurredAt",
+    "serviceId",
+    "staffIds",
+    "startAt",
+    "endAt",
+    "timezone",
+    "status"
+  ],
+  "properties": {
+    "bookingId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "companyId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "serviceId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128
+    },
+    "staffIds": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1,
+        "maxLength": 128
+      },
+      "maxItems": 50
+    },
+    "startAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "endAt": {
+      "type": "string",
+      "format": "date-time"
+    },
+    "timezone": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "status": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 64
+    },
+    "customerRef": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_:.-]*$"
+    }
+  },
+  "x-contract": {
+    "entity": "booking",
+    "owner": "scheduled",
+    "ownerStatus": "confirmed",
+    "schemaVersion": 1,
+    "status": "published",
+    "eventTypes": [
+      "booking_created",
+      "booking_cancelled",
+      "booking_rescheduled"
+    ],
+    "identifier": "bookingId",
+    "scope": "organisationId",
+    "syncDirection": "scheduled-to-others",
+    "forbiddenKeys": [
+      "email",
+      "phone",
+      "name",
+      "address",
+      "customerName",
+      "customerEmail",
+      "customerPhone",
+      "organisationId",
+      "tenantId",
+      "account_id",
+      "password",
+      "token",
+      "secret",
+      "company_account_id",
+      "companyRef"
+    ]
+  }
+}

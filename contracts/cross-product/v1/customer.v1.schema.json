@@ -1,0 +1,65 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "titan-central.cross-product/customer.v1",
+  "title": "Customer event, version 1 (draft)",
+  "type": "object",
+  "required": [
+    "customerRef",
+    "changeKind",
+    "occurredAt"
+  ],
+  "properties": {
+    "customerRef": {
+      "$comment": "Draft: the Sorted owner has not confirmed this field or its shape. Do not depend on it yet.",
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 128,
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9_:.-]*$"
+    },
+    "changeKind": {
+      "$comment": "Draft: the Sorted owner has not confirmed this field or its shape. Do not depend on it yet.",
+      "type": "string",
+      "enum": [
+        "created",
+        "updated",
+        "archived"
+      ]
+    },
+    "occurredAt": {
+      "$comment": "Draft: the Sorted owner has not confirmed this field or its shape. Do not depend on it yet.",
+      "type": "string",
+      "format": "date-time"
+    }
+  },
+  "x-contract": {
+    "entity": "customer",
+    "owner": "sorted",
+    "ownerStatus": "to confirm",
+    "schemaVersion": 1,
+    "status": "draft",
+    "eventTypes": [
+      "customer_upserted"
+    ],
+    "identifier": "customerRef",
+    "scope": "organisationId",
+    "syncDirection": "sorted-to-supercharged-and-scheduled",
+    "forbiddenKeys": [
+      "email",
+      "phone",
+      "name",
+      "fullName",
+      "firstName",
+      "lastName",
+      "address",
+      "postcode",
+      "organisationId",
+      "tenantId",
+      "account_id",
+      "password",
+      "token",
+      "secret",
+      "company_account_id",
+      "companyRef"
+    ]
+  }
+}

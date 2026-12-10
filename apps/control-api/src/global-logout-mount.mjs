@@ -3,13 +3,14 @@
  * Both are built from config and injected dependencies only. Nothing here reads a session from the request.
  *
  * The caller must inject authenticateSession (an app-owned session lookup that returns the sealed ID token
- * and the caller's own scopes). This repository has no such loader yet, so server.mjs passes none. With the
- * gate on and no loader, startup fails on purpose instead of mounting a route that cannot sign anyone out. */
+ * and the caller's own scopes) and centralSessions (revokes every Central browser row for the subject, issue #6).
+ * server.mjs passes both when the gate is on. With the gate on and either one missing, startup fails on purpose
+ * instead of mounting a route that cannot sign anyone out. */
 import {createGlobalLogout,createGlobalLogoutHandler,createLogoutLandingHandler} from './oidc-global-logout.mjs';
 import {createPostgresSessionRevocations} from './session-revocation-pg.mjs';
 
-export const GLOBAL_LOGOUT_ENABLED_ENV = 'TITAN_GLOBAL_LOGOUT_ENABLED';
-export const GLOBAL_LOGOUT_POST_URI_ENV = 'TITAN_GLOBAL_LOGOUT_POST_URI';
+const GLOBAL_LOGOUT_ENABLED_ENV = 'TITAN_GLOBAL_LOGOUT_ENABLED';
+const GLOBAL_LOGOUT_POST_URI_ENV = 'TITAN_GLOBAL_LOGOUT_POST_URI';
 
 /** Reads the feature gate. Unset, empty or '0' is off. '1' is on. Anything else is a configuration error. */
 export function readGlobalLogoutGate(env = {}) {
@@ -25,14 +26,16 @@ export function readGlobalLogoutGate(env = {}) {
  * Allowed application origins come from the product registry settings (TITAN_FIELD_ORIGIN, TITAN_DESK_ORIGIN,
  * TITAN_ACADEMY_ORIGIN). Any missing or malformed origin makes createGlobalLogoutHandler throw.
  */
-export function createGlobalLogoutMount({env = {}, pool, authenticateSession, logger = () => {}} = {}) {
+export function createGlobalLogoutMount({env = {}, pool, authenticateSession, centralSessions = null, logger = () => {}} = {}) {
   if (!readGlobalLogoutGate(env)) return null;
   if (typeof authenticateSession !== 'function') throw new TypeError('global logout session authenticator required');
+  if (typeof centralSessions?.revokeSubjectSessions !== 'function') throw new TypeError('central session revocation required');
   const postLogoutRedirectUri = env[GLOBAL_LOGOUT_POST_URI_ENV];
   const globalLogout = createGlobalLogout({
     issuer: env.TITAN_OIDC_ISSUER,
     postLogoutRedirectUris: [postLogoutRedirectUri],
     revocations: createPostgresSessionRevocations({ pool }),
+    centralSessions,
   });
   const logoutHandler = createGlobalLogoutHandler({
     globalLogout,

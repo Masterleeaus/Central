@@ -6,3 +6,6 @@ titan.application_entitlements,Central,company,id,company_id,database/migrations
 titan.application_company_links,Central,company,id,company_id,database/migrations/0001_shared_company_core.sql,implemented
 titan.application_user_links,Central,company,id,company_id,database/migrations/0001_shared_company_core.sql,implemented
 titan.schema_migrations,Central,global,migration_id,,database/migrations/0001_shared_company_core.sql,implemented
+titan.central_legacy_company_links,Central,company,legacy_organisation_id,company_id,database/migrations/0003_legacy_central_company_links.sql,staged
+titan.staging_backfill_approvals,Central,company,approval_id,company_id,database/migrations/0005_staging_backfill_approvals.sql,staged
+titan.staging_backfill_audit,Central,company,event_id,company_id,database/migrations/0005_staging_backfill_approvals.sql,staged

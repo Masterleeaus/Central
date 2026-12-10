@@ -75,6 +75,44 @@ The publisher sends through the `PublishTransport` interface (`send(envelope, ta
 
 Event name in prose: `<eventType>.v<schemaVersion>`, for example `example.v1`.
 
+## Signing
+
+This is the one signing format for every cross-product event. Central's signer and verifier, and Scheduled's PHP
+verifier, use it. Other products must match it exactly (issue #187).
+
+Algorithm name: `HMAC-SHA256`. In code this is Node's `createHmac('sha256', ...)`.
+
+1. Take the envelope without its `signature` field.
+2. Canonical JSON of that object: every object's keys sorted by name (JavaScript default string order), recursively,
+   no whitespace, arrays kept in their order, strings escaped as `JSON.stringify` does. Encode as UTF-8. The signer
+   refuses values that are not JSON (`undefined`, functions, symbols, non-finite numbers) and nesting deeper than 16 levels.
+3. `signature` = lower-case hex of HMAC-SHA256 over those bytes, keyed with the route secret as its UTF-8 bytes.
+4. The envelope carries no key id and no separate header. The `signature` field is the only authentication.
+5. A verifier recomputes the value and compares it in constant time. It accepts only 64 lower-case hex characters.
+   Upper-case hex, a short value or a missing field is refused.
+
+Where the code lives:
+
+- Signer: `signEnvelope` in `packages/control-plane/src/outbox-publisher.ts`. The publisher signs with the current key
+  from `outbox-keys.ts` (`signingKeyAt`).
+- Verifiers: `verifyEnvelopeSignature` in `outbox-publisher.ts` (one secret) and `verifySignatureWithKeys` in
+  `outbox-keys.ts` (a route's keys, used by `handleInbound` in `outbox-consumer.ts`).
+- Header: none. The HTTP transport (`outbox-http-transport.ts`) sends only `content-type: application/json`.
+
+Shared test vector: `tests/conformance/events/signing-vector.json`. It holds a fixture secret (not a real credential),
+the unsigned envelope, its canonical string and its expected signature. Every product must reproduce `canonical` and
+`signature` from `unsigned` and the secret. `tests/conformance/events/signing-vector.test.mjs` checks Central's signer and
+verifier against it, and checks that altered fields, wrong secrets, upper-case hex and reordered arrays are refused.
+Run with `npm run test:conformance`.
+
+Not covered by this format: the webhook verifier (`webhook-verifier.ts`, which signs `<timestamp>.<body>` for inbound
+provider webhooks) and link assertions (EdDSA compact JWS with Ed25519 keys, `link-assertion.ts`). Those are separate contracts.
+
+Known drift outside this repository (not fixed here): the Sorted, Skilled and Supercharged code was reported as using
+their own schemes (`apps/web/lib/scheduled-bookings/envelope.ts`, `central-events.ts` in Skilled, and a header scheme in
+`server/infrastructure/central-sso/outbox-events.ts`). Those files are not in this repository, so they are not checked
+here. Each owning repository must run the shared vector and change to this format before its events are accepted.
+
 ## Writing an event
 
 1. Inside the transaction that changes the product's state, call `writer.enqueue(tx, input)`. Commit or roll back with
@@ -160,10 +198,12 @@ minutes between T0 and T1 so that clock skew between the publisher and consumer 
 
 ## Freshness
 
-A consumer checks `occurredAt` after the signature verifies and before any effect runs. It refuses an envelope with
-`stale` when `occurredAt` is more than 86400 seconds before its clock, and with `from_future` when `occurredAt` is more
-than 300 seconds after its clock. A refused envelope records no idempotency key, and its signed `occurredAt` cannot change, so a
-redelivery is refused the same way. Both limits match Scheduled's verifier. The window is an owner decision: see issue #146.
+Scope: the check runs only for envelopes with `sourceProduct` `scheduled`. Envelopes from any other source get no
+freshness check in the code today. A consumer checks `occurredAt` after the signature verifies and before any effect runs.
+For Scheduled envelopes it refuses `stale` when `occurredAt` is more than 86400 seconds before its clock, and
+`from_future` when `occurredAt` is more than 300 seconds after its clock. A refused envelope records no idempotency key, and
+its signed `occurredAt` cannot change, so a redelivery is refused the same way. Both limits match Scheduled's verifier.
+The window, and whether other sources get it, is an owner decision: see issue #146.
 
 ## Ordering
 
@@ -302,6 +342,7 @@ alerting on dead letters, and automated secret rotation (rotation is done by con
 
 - Written in the same transaction as each session generation bump (`titan.titan_session_revocations`). That covers membership suspend, demote, revoke, organisation suspend, link unlink and relink, and the RP-initiated global logout (`revokeAll`). A rolled-back bump publishes nothing. A failed event write rolls the bump back and confirms no revocation.
 - One event per (application, subject, organisation, generation). Idempotency key: `session_revoked:<organisation>:<application>:<subject>:<generation>`. A replayed request writes no second event.
-- Payload (exact keys): `applicationId` (`desk`, `field` or `academy`), `logtoSubject`, `generation`. No tokens, session IDs or profile data.
+- Payload (exact keys): `applicationId` (`desk`, `field`, `academy` or `scheduled`), `logtoSubject`, `generation` (integer, at least 1). Canonical product ids (`sorted`, `supercharged`, `lms`) are refused at write time. No tokens, session IDs or profile data.
+- Receiver contract (`apps/control-api/src/session-revocation-receiver.mjs`): refuses an unsigned or forged envelope, a wrong tenant and any `schemaVersion` other than 1. An event for another application in the same tenant is accepted and ends nothing.
 - Delivery uses the signed outbox like any other event. Routes decide which products receive it. Consumers must end local sessions for `logtoSubject` in `applicationId` whose generation is below `generation`, or end them when the event arrives.
 - Central defines the event only. Product consumers, and the publisher route entries that point them at this event, are not in this repository (see issue #102).

@@ -12,6 +12,8 @@ import {insecureLocalhostAllowed, isSecureEndpoint} from './endpoint-policy.mjs'
 export class TitanOidcLoginError extends Error {
   constructor(message='oidc_login_failed'){super(message);this.name='TitanOidcLoginError';}
 }
+/** Error code when the configured redirect URI is not the application's registered callback (issue #33). */
+export const REDIRECT_NOT_REGISTERED='redirect_uri_not_registered';
 const safeString = value => typeof value==='string' && value.length>0 && value.length<=4096 && !/[\r\n]/.test(value);
 const strictUrl=(value,allowLocal=false)=>{
   if(!safeString(value))throw new TypeError('missing OIDC URL');
@@ -58,10 +60,18 @@ async function readBoundedText(response,maxBytes){
 }
 
 /** The storage adapter must atomically delete and return pending state exactly once. */
-export function createOidcLogin({issuer,clientId,clientSecret,redirectUri,loginStore,verifyIdToken,fetcher=fetch,clock=()=>Date.now(),stateTtlMs=300_000,timeoutMs=5000,allowInsecureLocalhost=insecureLocalhostAllowed(),allowedEndpointOrigins=[],discoveryCacheTtlMs=300_000,maxDiscoveryBytes=65_536}={}) {
+/**
+ * redirectCheck(redirectUri) => {ok, reason}: required. Use redirectCheckFor(registry, application) from
+ * app-registration-config.mjs so the callback must be exactly the application's registered callback.
+ * Checked here at construction (fail closed at startup) and again before begin and complete.
+ */
+export function createOidcLogin({issuer,clientId,clientSecret,redirectUri,redirectCheck,loginStore,verifyIdToken,fetcher=fetch,clock=()=>Date.now(),stateTtlMs=300_000,timeoutMs=5000,allowInsecureLocalhost=insecureLocalhostAllowed(),allowedEndpointOrigins=[],discoveryCacheTtlMs=300_000,maxDiscoveryBytes=65_536}={}) {
   // http://localhost is accepted only when allowInsecureLocalhost is set (TITAN_ALLOW_INSECURE_LOCALHOST=1).
   const oidcIssuer=strictUrl(issuer,allowInsecureLocalhost);
   const redirect=strictUrl(redirectUri,allowInsecureLocalhost);
+  if(typeof redirectCheck!=='function')throw new TypeError('redirect URI check required');
+  if(redirectCheck(redirect.href)?.ok!==true)throw new TypeError('redirect URI not registered');
+  const requireRegisteredRedirect=()=>{if(redirectCheck(redirect.href)?.ok!==true)throw new TitanOidcLoginError(REDIRECT_NOT_REGISTERED);};
   if(!safeString(clientId)||!safeString(clientSecret)||!loginStore||typeof loginStore.save!=='function'||typeof loginStore.consume!=='function'||typeof verifyIdToken!=='function'||!Number.isInteger(stateTtlMs)||stateTtlMs<60_000||stateTtlMs>600_000||!Number.isInteger(timeoutMs)||timeoutMs<500||timeoutMs>15000||!Number.isInteger(discoveryCacheTtlMs)||discoveryCacheTtlMs<60_000||discoveryCacheTtlMs>3_600_000||!Number.isInteger(maxDiscoveryBytes)||maxDiscoveryBytes<4096||maxDiscoveryBytes>262_144||!Array.isArray(allowedEndpointOrigins))throw new TypeError('invalid OIDC login dependencies');
   if(redirect.origin!==oidcIssuer.origin&&redirect.protocol!=='https:')throw new TypeError('insecure cross-origin callback');
   const trustedOrigins=new Set([oidcIssuer.origin]);
@@ -121,6 +131,8 @@ export function createOidcLogin({issuer,clientId,clientSecret,redirectUri,loginS
       // Binding is a server-generated signed, HttpOnly, SameSite browser correlation token;
       // never accept this value from query parameters or request bodies.
       if(!safeString(browserBinding)||browserBinding.length<32)throw new TitanOidcLoginError('invalid_browser_binding');
+      // Refused before discovery or state storage: no authorization request leaves with an unregistered redirect.
+      requireRegisteredRedirect();
       const {authorizationEndpoint}=await resolveEndpoints();
       const state=random(),nonce=random(),verifier=random();
       const expiresAt=clock()+stateTtlMs;
@@ -131,6 +143,7 @@ export function createOidcLogin({issuer,clientId,clientSecret,redirectUri,loginS
     },
     async complete({state,code,browserBinding}={}) {
       if(!safeString(state)||state.length>256||!safeString(code)||!safeString(browserBinding)||browserBinding.length<32)throw new TitanOidcLoginError();
+      requireRegisteredRedirect();
       // No token exchange until state is atomically consumed and bound to the same browser.
       const transaction=await loginStore.consume(state);
       if(!transaction || !Number.isSafeInteger(transaction.expiresAt)||transaction.expiresAt<=clock() || transaction.bindingHash!==sha(browserBinding)||!safeString(transaction.nonce)||!safeString(transaction.verifier))throw new TitanOidcLoginError('state_expired_or_invalid');

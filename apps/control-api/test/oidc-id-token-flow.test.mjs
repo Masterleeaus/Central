@@ -47,7 +47,7 @@ test('oidc-login returns the verified raw ID token for the adapter to seal',asyn
   const loginStore={save:async(k,v)=>{pending.set(k,v)},consume:async k=>{const v=pending.get(k);pending.delete(k);return v}};
   const meta={issuer:ISSUER,authorization_endpoint:`${ISSUER}/oidc/auth`,token_endpoint:`${ISSUER}/oidc/token`};
   const fetcher=async(u)=>String(u).endsWith('/.well-known/openid-configuration')?{ok:true,redirected:false,json:async()=>meta,text:async()=>JSON.stringify(meta)}:{ok:true,json:async()=>({id_token:ID_TOKEN,access_token:'a'.repeat(20),token_type:'Bearer'})};
-  const login=createOidcLogin({issuer:ISSUER,clientId:'desk-client',clientSecret:'secret',redirectUri:'https://desk.titan.example/auth/titan/desk/callback',loginStore,fetcher,clock:()=>1_800_000_000_000,
+  const login=createOidcLogin({issuer:ISSUER,clientId:'desk-client',clientSecret:'secret',redirectUri:'https://desk.titan.example/auth/titan/desk/callback',redirectCheck:()=>({ok:true}),loginStore,fetcher,clock:()=>1_800_000_000_000,
     verifyIdToken:async()=>({iss:ISSUER,aud:'desk-client',sub:SUB,nonce,exp:1_800_000_060})});
   const u=new URL((await login.begin({browserBinding:binding})).authorizationUrl);nonce=u.searchParams.get('nonce');
   const out=await login.complete({state:u.searchParams.get('state'),code:'c',browserBinding:binding});
@@ -153,7 +153,7 @@ test('sign in to each app, then global logout from one app revokes all three and
   assert.equal(location.origin,'https://auth.titan.example');
   assert.equal(location.searchParams.get('id_token_hint'),ID_TOKEN);
   assert.equal(location.searchParams.get('post_logout_redirect_uri'),postLogoutUri('desk'));
-  assert.deepEqual(revoked.map(r=>r.applicationId).sort(),['academy','desk','field']);
+  assert.deepEqual(revoked.map(r=>r.applicationId).sort(),['academy','desk','field','scheduled']);
   assert.ok(revoked.every(r=>r.logtoSubject===SUB&&r.organisationId==='org-1'));
   // The state cookie set by the desk host is read back only by the desk landing.
   const stateCookie=cookiesOf(out).find(c=>c.startsWith('titan_global_logout_state='));

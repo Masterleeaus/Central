@@ -20,6 +20,8 @@ Status: **partial**. The registry is validated at Titan Central API startup and 
 
 The LMS repository is named `Skilled`. The repository name is identity only. Scheduled has no legacy application id, so its `legacyId` is `null`. It owns bookings.
 
+The two tables above are checked against the code by `packages/control-plane/test/product-registry-doc.test.mjs`.
+
 Declared capabilities (draft): all products declare `health`, `version` and `tenant-link:verify`. Sorted adds `jobs:read`, `visits:read`. Supercharged adds `communications:read`, `agents:read`. LMS adds `courses:read`, `certificates:read`. Scheduled adds `bookings:read`.
 
 ## Operator configuration (wired)

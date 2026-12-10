@@ -1,0 +1,26 @@
+{
+  "schema": "learner.v1.schema.json",
+  "valid": [
+    {
+      "name": "learner created",
+      "payload": { "learnerRef": "lrn-0001", "changeKind": "created", "occurredAt": "2026-11-15T12:00:00.000Z" }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "missing learner reference",
+      "reason": "learnerRef is required",
+      "payload": { "changeKind": "created", "occurredAt": "2026-11-15T12:00:00.000Z" }
+    },
+    {
+      "name": "birth date present",
+      "reason": "dateOfBirth is a forbidden key",
+      "payload": { "learnerRef": "lrn-0001", "changeKind": "created", "occurredAt": "2026-11-15T12:00:00.000Z", "dateOfBirth": "1990-01-01" }
+    },
+    {
+      "name": "time without offset",
+      "reason": "occurredAt must be a full date-time with a zone",
+      "payload": { "learnerRef": "lrn-0001", "changeKind": "created", "occurredAt": "2026-11-15 12:00" }
+    }
+  ]
+}

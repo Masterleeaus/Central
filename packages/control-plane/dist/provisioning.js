@@ -38,7 +38,7 @@ const assertionShape = (v) => typeof v === 'string' && v.length <= 4096 && /^[A-
 /** Role rank used only to detect demotion; higher is more privileged. */
 const ROLE_RANK = { learner: 0, member: 1, manager: 2, admin: 3, owner: 4 };
 /** Every application whose sessions must be revoked when a member's access is reduced. */
-const SESSION_APPS = ['desk', 'field', 'academy'];
+const SESSION_APPS = ['desk', 'field', 'academy', 'scheduled'];
 const validDate = (d) => !d || (Number.isFinite(Date.parse(d)) && new Date(d).toISOString() === d);
 const validFeatures = (f) => Array.isArray(f) && f.length <= 100 && f.every(x => nonempty(x, 100)) && new Set(f).size === f.length;
 const isoOrNull = (v) => { if (v === null || v === undefined)

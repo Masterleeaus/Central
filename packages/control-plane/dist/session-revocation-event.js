@@ -1,4 +1,4 @@
-import { createOutboxWriter, PRODUCTION_EVENT_REGISTRY } from './outbox.js';
+import { OutboxError, createOutboxWriter, PRODUCTION_EVENT_REGISTRY } from './outbox.js';
 /** Signed session revocation event (issue #6 and #102).
  * One event is written for every session generation bump, in the same transaction as the bump, so a rolled-back
  * revocation publishes nothing and a committed revocation cannot be lost. Delivery goes through the signed outbox
@@ -15,8 +15,18 @@ export const SESSION_REVOKED_EVENT = {
     sourceProduct: 'central',
     requiredPayloadFields: ['applicationId', 'logtoSubject', 'generation'],
 };
+/** Application ids a session_revoked payload may carry. Legacy ids for the three legacy products, plus scheduled.
+ * Canonical product ids (sorted, supercharged, lms) are refused: every receiver matches on these ids, so a canonical
+ * id would be accepted and silently end nothing. */
+export const SESSION_REVOKED_APPLICATION_IDS = ['field', 'desk', 'academy', 'scheduled'];
 /** Writes the revocation event on the caller's transaction. Throws OutboxError on invalid input, so the bump rolls back. */
 export async function enqueueSessionRevoked(tx, input, writer = createOutboxWriter(PRODUCTION_EVENT_REGISTRY)) {
+    if (!SESSION_REVOKED_APPLICATION_IDS.includes(input.applicationId)) {
+        throw new OutboxError('invalid_payload', 'session_revoked applicationId must be a legacy application id or scheduled');
+    }
+    if (!Number.isSafeInteger(input.generation) || input.generation < 1) {
+        throw new OutboxError('invalid_payload', 'session_revoked generation must be a positive integer');
+    }
     return writer.enqueue(tx, {
         organisationId: input.organisationId,
         sourceProduct: SESSION_REVOKED_EVENT.sourceProduct,

@@ -12,6 +12,7 @@ const env={
 };
 const pool={connect:async()=>({query:async()=>({rows:[]}),release(){}})};
 const authenticateSession=async()=>null;
+const centralSessions={revokeSubjectSessions:async()=>0};
 const res=()=>{const r={status:0,headers:{},body:'',writeHead(s,h){r.status=s;Object.assign(r.headers,h);},end(b=''){r.body+=b;}};return r;};
 
 test('gate is off when unset, empty or 0, and nothing is built',()=>{
@@ -27,17 +28,17 @@ test('any other gate value is a configuration error',()=>{
 });
 
 test('enabled gate without a session authenticator fails startup',()=>{
-  assert.throws(()=>createGlobalLogoutMount({env:{...env,TITAN_GLOBAL_LOGOUT_ENABLED:'1',TITAN_GLOBAL_LOGOUT_POST_URI:POST_URI},pool}),/session authenticator required/);
+  assert.throws(()=>createGlobalLogoutMount({env:{...env,TITAN_GLOBAL_LOGOUT_ENABLED:'1',TITAN_GLOBAL_LOGOUT_POST_URI:POST_URI},pool,centralSessions}),/session authenticator required/);
 });
 
 test('enabled gate requires an exact registered https post-logout URI',()=>{
   const on={...env,TITAN_GLOBAL_LOGOUT_ENABLED:'1'};
-  assert.throws(()=>createGlobalLogoutMount({env:on,pool,authenticateSession}),/registered post-logout URIs required/);
-  assert.throws(()=>createGlobalLogoutMount({env:{...on,TITAN_GLOBAL_LOGOUT_POST_URI:'http://central.titan.example/auth/titan/logged-out'},pool,authenticateSession}),/registered post-logout URIs required/);
+  assert.throws(()=>createGlobalLogoutMount({env:on,pool,authenticateSession,centralSessions}),/registered post-logout URIs required/);
+  assert.throws(()=>createGlobalLogoutMount({env:{...on,TITAN_GLOBAL_LOGOUT_POST_URI:'http://central.titan.example/auth/titan/logged-out'},pool,authenticateSession,centralSessions}),/registered post-logout URIs required/);
 });
 
 test('enabled gate with every origin mounts both routes, and the logout route still refuses GET',async()=>{
-  const mount=createGlobalLogoutMount({env:{...env,TITAN_GLOBAL_LOGOUT_ENABLED:'1',TITAN_GLOBAL_LOGOUT_POST_URI:POST_URI},pool,authenticateSession});
+  const mount=createGlobalLogoutMount({env:{...env,TITAN_GLOBAL_LOGOUT_ENABLED:'1',TITAN_GLOBAL_LOGOUT_POST_URI:POST_URI},pool,authenticateSession,centralSessions});
   assert.equal(typeof mount.logoutHandler,'function');
   assert.equal(typeof mount.landingHandler,'function');
   const r=res();
@@ -48,5 +49,5 @@ test('enabled gate with every origin mounts both routes, and the logout route st
 });
 
 test('enabled gate with a missing application origin fails startup',()=>{
-  assert.throws(()=>createGlobalLogoutMount({env:{...env,TITAN_ACADEMY_ORIGIN:undefined,TITAN_GLOBAL_LOGOUT_ENABLED:'1',TITAN_GLOBAL_LOGOUT_POST_URI:POST_URI},pool,authenticateSession}),/origins/);
+  assert.throws(()=>createGlobalLogoutMount({env:{...env,TITAN_ACADEMY_ORIGIN:undefined,TITAN_GLOBAL_LOGOUT_ENABLED:'1',TITAN_GLOBAL_LOGOUT_POST_URI:POST_URI},pool,authenticateSession,centralSessions}),/origins/);
 });

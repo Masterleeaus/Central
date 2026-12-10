@@ -506,3 +506,15 @@ operator from making a valid-looking commit before receipt capture.
 The signing key identity is only as trustworthy as the independently
 maintained public-key pin and custody procedure. There is no new
 production database write path or production cutover authorization.
+
+## Migration number 0029 (retired, decided 2026-12-09)
+
+Issue #188 asked whether 0029 was reserved, retired or lost. Findings from git history:
+
+- Commit `950d558` added `migrations/0029_activity_events_scheduled_source.sql` (the scheduled activity source widening).
+- Commit `ec48238` renamed that same file to `migrations/0030_activity_events_scheduled_source.sql` and left no file at 0029. Its message says 0029 was used by a superuser guard on another branch, but no such file exists in any branch or tag in this repository.
+- No file for 0029 exists on the current main, and none was ever applied from this repository in CI.
+
+Decision: 0029 is retired and stays unused. Applied migrations are not renumbered. `tests/test_migrate.py` fails on any gap or duplicate in `migrations/` other than the retired 0029.
+
+Owner check still needed: any shared environment where a 0029 row was written to `public.schema_migrations` from the `950d558` file. The runner refuses such a ledger (applied version without a file), so that environment needs a reviewed ledger repair. This repository cannot see those databases.

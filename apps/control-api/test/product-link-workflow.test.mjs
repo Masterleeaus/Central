@@ -95,3 +95,37 @@ test('required independent policy and storage integrations cannot be omitted',()
   assert.throws(()=>createProductAccountLinkWorkflow(valid),TypeError);
  }
 });
+
+const relink={...command,kind:'link_relink',expectedRevision:1,localAccountId:'account-3'};
+const relinkCurrent={...linked,identityId,applicationId:'field'};
+test('relink moves a reviewed link once the expected revision and proof match',async()=>{
+ const {w,calls}=harness({current:relinkCurrent});
+ assert.equal(await w.relink(actor,context,relink,proof),'created');
+ assert.deepEqual(calls.map(x=>x[0]),['resolve','authorize-link','proof','write']);
+ assert.equal(calls.at(-1)[1].assertion,proof);
+});
+test('relink with a stale revision, another identity, product or tenant changes nothing',async()=>{
+ for(const [current,cmd] of [
+  [relinkCurrent,{...relink,expectedRevision:2}],
+  [relinkCurrent,{...relink,identityId:'00000000-0000-4000-8000-000000000099'}],
+  [{...relinkCurrent,applicationId:'desk'},relink],
+  [{...relinkCurrent,organisationId:'00000000-0000-4000-8000-000000000099'},relink],
+  [{...relinkCurrent,status:'pending'},relink],
+  [null,relink]
+ ]){
+  const x=harness({current});
+  await assert.rejects(x.w.relink(actor,context,cmd,proof),/conflict|invalid/);
+  assert.equal(x.calls.some(z=>z[0]==='proof'||z[0]==='write'),false);
+ }
+});
+test('relink without operator authority or without a proven product account fails closed',async()=>{
+ const denied=harness({current:relinkCurrent,approval:false});
+ await assert.rejects(denied.w.relink(actor,context,relink,proof),/not authorised/);
+ assert.equal(denied.calls.some(z=>z[0]==='proof'||z[0]==='write'),false);
+ const unproven=harness({current:relinkCurrent,proofOk:false});
+ await assert.rejects(unproven.w.relink(actor,context,relink,proof),/not proven/);
+ assert.equal(unproven.calls.some(z=>z[0]==='write'),false);
+ const anon=harness({current:relinkCurrent});
+ await assert.rejects(anon.w.relink(null,context,relink,proof),/invalid authorised/);
+ assert.deepEqual(anon.calls,[]);
+});

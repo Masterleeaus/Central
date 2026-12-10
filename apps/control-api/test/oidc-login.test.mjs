@@ -12,7 +12,7 @@ const setup=(options={})=>{
  const fetcher=async(u,request)=>{if(String(u).endsWith(DISCOVERY)){return discoveryResponse();}calls++;observed={url:u,request};return {ok:true,json:async()=>({id_token:'jwt.token.signature',access_token:'abcdef',token_type:'Bearer'})}};
  let nonce;
  const verifyIdToken=async()=>({iss:issuer,aud:clientId,sub:'logto-user',nonce,exp:Math.floor(now/1000)+60});
- const login=createOidcLogin({issuer,clientId,clientSecret:'secret',redirectUri:'https://desk.titanzero.io/auth/callback',loginStore,fetcher,verifyIdToken,clock:()=>now,...options});
+ const login=createOidcLogin({issuer,clientId,clientSecret:'secret',redirectUri:'https://desk.titanzero.io/auth/callback',redirectCheck:()=>({ok:true}),loginStore,fetcher,verifyIdToken,clock:()=>now,...options});
  return {login,pending,get calls(){return calls},get observed(){return observed},setNow:(v)=>{now=v},setNonce:v=>{nonce=v}};
 };
 test('begin includes code S256, state, nonce and exact registered callback',async()=>{const s=setup();const a=await s.login.begin({browserBinding:binding});const u=new URL(a.authorizationUrl);assert.equal(u.pathname,'/oidc/auth');assert.equal(u.searchParams.get('code_challenge_method'),'S256');assert.equal(u.searchParams.get('redirect_uri'),'https://desk.titanzero.io/auth/callback');assert.equal(u.searchParams.get('response_type'),'code');assert.ok(u.searchParams.get('nonce'));assert.ok(u.searchParams.get('state'));assert.ok(u.searchParams.get('code_challenge'));assert.equal(s.pending.size,1);});

@@ -22,5 +22,9 @@ export interface SessionRevokedInput {
     logtoSubject: string;
     generation: number;
 }
+/** Application ids a session_revoked payload may carry. Legacy ids for the three legacy products, plus scheduled.
+ * Canonical product ids (sorted, supercharged, lms) are refused: every receiver matches on these ids, so a canonical
+ * id would be accepted and silently end nothing. */
+export declare const SESSION_REVOKED_APPLICATION_IDS: readonly string[];
 /** Writes the revocation event on the caller's transaction. Throws OutboxError on invalid input, so the bump rolls back. */
 export declare function enqueueSessionRevoked(tx: SqlClient, input: SessionRevokedInput, writer?: OutboxWriter): Promise<'inserted' | 'replayed'>;

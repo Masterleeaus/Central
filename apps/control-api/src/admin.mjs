@@ -4,6 +4,7 @@ import { LogtoAuthorityError } from '../../../packages/control-plane/dist/logto-
 import { ProvisioningForbiddenError } from '../../../packages/control-plane/dist/trusted-provisioning.js';
 import { FLAG_CHANGE_PATH, flagErrorStatus, parseFlagChange } from './config-admin.mjs';
 import { planLookup } from '../../../packages/control-plane/dist/product-registry.js';
+import { isObject } from './shared-helpers.mjs';
 
 const logtoId = v => typeof v==='string' && /^[A-Za-z0-9_-]{1,256}$/.test(v);
 /**
@@ -29,7 +30,6 @@ export function createLogtoOperatorAuthoriser({verifier,operatorOrganisationId,a
 const baseHeaders = Object.freeze({'cache-control':'no-store','content-type':'application/json; charset=utf-8','x-content-type-options':'nosniff'});
 const send = (res,status,body) => {res.writeHead(status,baseHeaders);res.end(JSON.stringify(body));};
 const bearer = req => {const h=req.headers.authorization;return typeof h==='string'&&/^Bearer [A-Za-z0-9_.-]+$/.test(h)?h.slice(7):undefined;};
-const isObject = v => v!==null&&typeof v==='object'&&!Array.isArray(v);
 const uuid = v => typeof v==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(v);
 const safeRequestId = v => uuid(v);
 const attrs = (value,allowed) => isObject(value)&&Object.keys(value).every(k=>allowed.includes(k));
@@ -101,9 +101,12 @@ function provisioningFailure(e){
  * Provision functions repeat their own checks. This handler is never installed by default in the server.
  */
 /** flagChange, when given, enables POST /v1/admin/flags/change: async (command, operatorSubject) => revision. Omitted means the route is not served. */
-export function createAdminHandler({verifyToken,authoriseOperator,provision,provisionTenant,readOrganisation,origins,productRegistry,logger=()=>{},flagChange}={}) {
+/** auditRead records an organisation read before its data is returned: async (principal, organisationId) => 'recorded' | 'not_found'.
+ * It is required whenever readOrganisation is given, so no operator read happens without an audit record (issue #34). */
+export function createAdminHandler({verifyToken,authoriseOperator,provision,provisionTenant,readOrganisation,auditRead,origins,productRegistry,logger=()=>{},flagChange}={}) {
  if(typeof verifyToken!=='function'||typeof authoriseOperator!=='function'||!origins)throw new Error('operator verification and fixed app origins required');
  if(flagChange!==undefined&&typeof flagChange!=='function')throw new Error('flagChange must be a function');
+ if(readOrganisation!==undefined&&typeof auditRead!=='function')throw new Error('organisation reads require an audit recorder');
  // Eager check, not user-controlled request origins.
  const plans=createTitanOidcRegistrationPlans(origins);
  // Canonical product id shown beside the legacy id. Origins still come from the validated plans, which the
@@ -133,6 +136,7 @@ export function createAdminHandler({verifyToken,authoriseOperator,provision,prov
    if(typeof provisionTenant!=='function'){send(res,503,{error:'provisioning_disabled'});return true;}
    const body=await readEnvelope(req,res);
    if(!body)return true;
+   if(!isObject(body.command)){send(res,400,{error:'invalid_command'});return true;}
    // Refused by kind before the command's own schema is checked, so no unpermitted command is ever parsed further.
    if(!TENANT_COMMANDS.includes(body.command.kind)){send(res,403,{error:'command_not_permitted'});return true;}
    if(!validCommand(body.command)){send(res,400,{error:'invalid_command'});return true;}
@@ -142,7 +146,7 @@ export function createAdminHandler({verifyToken,authoriseOperator,provision,prov
       {actorSubject:principal.logtoSubject,requestId:body.requestId,authorityReference:body.authorityReference},body.command);
     if(result!=='created'&&result!=='updated'&&result!=='replayed')throw Error('invalid provisioning result');
     send(res,result==='created'?201:200,{status:result,requestId:body.requestId});
-   }catch(e){logger('admin_tenant_provision_failed',e);const [status,payload]=provisioningFailure(e);send(res,status,payload);}
+   }catch(e){logger('admin_tenant_provision_failed',{error_class:e?.name});const [status,payload]=provisioningFailure(e);send(res,status,payload);}
    return true;
   }
   let operatorAuthorised;
@@ -169,11 +173,17 @@ export function createAdminHandler({verifyToken,authoriseOperator,provision,prov
   }
   if(access){
    if(typeof readOrganisation!=='function'){send(res,503,{error:'read_disabled'});return true;}
+   // Audit first: the read is refused, and no data returned, unless the access record is written (fails closed).
+   let recorded;
+   const organisationId=access[1].toLowerCase();
+   try{recorded=await auditRead(principal,organisationId);}
+   catch(e){logger('admin_read_audit_failed',{error_class:e?.name});send(res,503,{error:'audit_unavailable'});return true;}
+   if(recorded!=='recorded'){send(res,404,{error:'not_found'});return true;}
    try{
-    const found=await readOrganisation(access[1]);
+    const found=await readOrganisation(organisationId);
     if(found===undefined){send(res,404,{error:'not_found'});return true;}
     send(res,200,found);
-   }catch(e){logger('admin_read_failed',e);send(res,503,{error:'read_unavailable'});}
+   }catch(e){logger('admin_read_failed',{error_class:e?.name});send(res,503,{error:'read_unavailable'});}
    return true;
   }
   if(path.endsWith('/plans')){send(res,200,{applications:plans.map(planWithProduct),registrationStatus:'not_registered',note:'Operator-reviewed plans; no Logto registrations performed'});return true;}
@@ -192,7 +202,7 @@ export function createAdminHandler({verifyToken,authoriseOperator,provision,prov
    // 'updated' is a committed relink, revoke or review resolution; it was previously refused here by mistake.
    if(!['created','updated','replayed'].includes(result))throw Error('invalid provisioning result');
    send(res,result==='created'?201:200,{status:result,requestId:body.requestId});
-  }catch(e){logger('admin_provision_failed',e);const [status,payload]=provisioningFailure(e);send(res,status,payload);}
+  }catch(e){logger('admin_provision_failed',{error_class:e?.name});const [status,payload]=provisioningFailure(e);send(res,status,payload);}
   return true;
  };
 }
