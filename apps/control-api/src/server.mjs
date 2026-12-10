@@ -5,7 +5,8 @@ import { createOidcVerifier } from './oidc.mjs';
 import { createJsonLogger } from './structured-log.mjs';
 import { insecureLocalhostAllowed } from './endpoint-policy.mjs';
 import { createMetrics, pathnameOf, serveMetrics } from './metrics.mjs';
-import { createOperatorPlane, loadProductRegistry } from './operator-config.mjs';
+import { createOperatorPlane, loadProductRegistry, readOperatorConfig } from './operator-config.mjs';
+import { assertAppRegistrationStartup } from './app-registration-config.mjs';
 import { ORGANISATION_CLAIM, COHORT_CLAIM, createConfigReadHandler, createServiceIdentityVerifier, productAudience } from './config-read.mjs';
 import { FLAG_DECLARATIONS } from './config-declarations.mjs';
 import { FLAG_PRODUCTS, createFlagRegistry, createPostgresFlagStore } from '../../../packages/control-plane/dist/index.js';
@@ -52,6 +53,8 @@ export async function startCentralService({env=process.env, loadPg=()=>import('p
   readScheduledSettings(env);
   // Product registry: validated at every startup, so bad product origins stop startup even with the operator plane off.
   const productRegistry=loadProductRegistry(env);
+  // App registration mapping (issue #98): checked only when the operator plane is enabled; off means nothing is checked here.
+  if(readOperatorConfig(env)) assertAppRegistrationStartup(env);
   assertConfigStartup(env);
   const {Pool}=await loadPg();
   const pool=new Pool({connectionString:TITAN_CENTRAL_DATABASE_URL,max:5,connectionTimeoutMillis:3000,idleTimeoutMillis:10000,application_name:'titan-central-api'});

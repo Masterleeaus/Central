@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, sign as cryptoSign } from 'node:crypto';
-import { buildAppRegistration, checkRedirectUri, checkAppAudience, validateAppAudience } from '../src/app-registration-config.mjs';
+import { buildAppRegistration, checkRedirectUri, checkAppAudience, validateAppAudience, assertAppRegistrationStartup } from '../src/app-registration-config.mjs';
 import { createOidcVerifier } from '../src/oidc.mjs';
 import { productAudience } from '../src/config-read.mjs';
 
@@ -118,4 +118,30 @@ test('a real signed token for one application is rejected by another application
   await assert.rejects(fieldVerifier(deskToken));
   const ownToken = await fieldVerifier(mint(r.field.audience));
   assert.ok(ownToken);
+});
+
+test('startup check passes for a valid mapping and returns the registry', () => {
+  const r = assertAppRegistrationStartup(good());
+  assert.equal(r.desk.audience, 'aud-desk');
+  assert.deepEqual(r.field.redirectUris, ['https://field.example.com/auth/titan/field/callback']);
+});
+
+test('startup check fails when an application registers a redirect that is not its own callback', () => {
+  const build = () => {
+    const r = buildAppRegistration(good());
+    return { ...r, desk: { ...r.desk, redirectUris: ['https://desk.example.com/auth/titan/field/callback'] } };
+  };
+  assert.throws(() => assertAppRegistrationStartup(good(), { build }), /redirect URI mismatch for desk/);
+});
+
+test('startup check fails when one application accepts another application callback', () => {
+  const build = () => {
+    const r = buildAppRegistration(good());
+    return { ...r, desk: { ...r.desk, redirectUris: ['https://desk.example.com/auth/titan/desk/callback', 'https://field.example.com/auth/titan/field/callback'] } };
+  };
+  assert.throws(() => assertAppRegistrationStartup(good(), { build }), /redirect URI mismatch/);
+});
+
+test('startup check surfaces a bad mapping from the builder without echoing values', () => {
+  assert.throws(() => assertAppRegistrationStartup(good({ TITAN_DESK_AUDIENCE: 'aud-field' })), /audiences must be distinct/);
 });
