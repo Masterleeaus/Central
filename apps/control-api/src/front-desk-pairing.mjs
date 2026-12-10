@@ -1,12 +1,16 @@
 /** Front Desk pairing route and per-site entitlement endpoint (issue #189, contract central-pairing/1).
  * POST /api/tzfd/pair binds a provisioned site to a company with a single-use pairing code. It never returns a secret.
  * The operator provisions the per-site secret first (provisionSiteSecret). GET /api/tzfd/entitlements returns the plan
- * level of one site, authenticated with that secret.
+ * level of one site, authenticated with that secret. A successful pairing returns the eight signed fields
+ * (central-pairing/1) with X-TZFD-Timestamp, X-TZFD-Nonce and X-TZFD-Signature (front-desk-signature.mjs).
+ * Signing needs config: operations (a non-empty list) and secretForSite(siteId). Without both, pairing is refused
+ * before any code is consumed (fail closed).
  * Company identity rules: docs/integration/FRONT_DESK_COMPANY_IDENTITY_MAPPING.md (issue #186).
  * Not mounted by server.mjs: the store adapter, the feature endpoint and the owner's go-live steps are separate. */
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import {createRateLimiter} from './rate-limit.mjs';
 import {isCompanyUuid,isSiteId,planSiteBinding} from './front-desk-company-mapping.mjs';
+import {MAX_LIFETIME_SECONDS,signFrontDeskPairingResponse} from './front-desk-signature.mjs';
 
 export const PAIR_PATH='/api/tzfd/pair';
 export const ENTITLEMENTS_PATH='/api/tzfd/entitlements';
@@ -24,12 +28,27 @@ const TIMESTAMP_RE=/^\d{10}$/;
 const BEARER_RE=/^Bearer ([0-9a-f]{64})$/;
 
 const sha256=value=>createHash('sha256').update(value,'utf8').digest('hex');
+
+/** Signing config. Returns null when operations or secretForSite is missing, so the route refuses to sign. */
+function signingFrom(config){
+ if(!config||typeof config!=='object')return null;
+ const {operations,secretForSite,lifetimeSeconds=600}=config;
+ if(!Array.isArray(operations)||operations.length===0||typeof secretForSite!=='function')return null;
+ if(!Number.isSafeInteger(lifetimeSeconds)||lifetimeSeconds<1||lifetimeSeconds>MAX_LIFETIME_SECONDS)throw new TypeError('signing lifetime must be 1 to 3600 seconds');
+ return {operations:[...operations],secretForSite,lifetimeSeconds};
+}
 const sha256Buffer=value=>createHash('sha256').update(value,'utf8').digest();
 
 const respond=(res,status,body,extra={})=>{
  res.writeHead(status,{'cache-control':'no-store','content-type':'application/json; charset=utf-8',
   'x-content-type-options':'nosniff',...extra});
  res.end(JSON.stringify(body));
+};
+
+const sendSigned=(res,signed)=>{
+ res.writeHead(200,{'cache-control':'no-store','content-type':'application/json; charset=utf-8',
+  'x-content-type-options':'nosniff',...signed.headers});
+ res.end(signed.body);
 };
 
 function header(req,name){
@@ -65,13 +84,14 @@ function checkSignedHeaders(req,contract,now){
  *     atomically: marks the code consumed (only if unconsumed and unexpired), and creates or rotates the site row.
  *     Returns false when the code was used or expired by then, or the site is bound to another company.
  *  recordNonce(key, expiresAtMs) -> boolean  (true only the first time the key is seen) */
-export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now(),logger=()=>{},
+export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now(),logger=()=>{},signing:signingConfig,
  ipLimit={limit:20,windowMs:60_000},siteLimit={limit:60,windowMs:60_000}}={}){
  if(!store||typeof store.findPairingCode!=='function'||typeof store.completePairing!=='function'||
     typeof store.findSite!=='function'||typeof store.recordNonce!=='function')throw new TypeError('front desk store required');
  const endpoint=(()=>{try{return new URL(featureEndpoint);}catch{return null;}})();
  if(!endpoint||endpoint.protocol!=='https:'||endpoint.username||endpoint.password||endpoint.search||endpoint.hash)
   throw new TypeError('https feature endpoint required');
+ const signing=signingFrom(signingConfig);
  const ipRate=createRateLimiter({...ipLimit,clock});
  const siteRate=createRateLimiter({...siteLimit,clock});
 
@@ -113,6 +133,24 @@ export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now
    logger('front_desk_pair',{outcome:'refused',reason:'company_change_required'});
    respond(res,409,{error:'company_change_required'});return;
   }
+  // Fail closed: without operations and the site secret nothing is signed, and no code is consumed.
+  if(!signing){logger('front_desk_pair',{outcome:'refused',reason:'signing_not_configured'});
+   respond(res,503,{error:'unavailable',reason:'signing_not_configured'});return;}
+  const secret=await signing.secretForSite(site);
+  if(typeof secret!=='string'||sha256(secret)!==existing.secretSha256){
+   logger('front_desk_pair',{outcome:'refused',reason:'secret_unavailable'});
+   respond(res,503,{error:'unavailable',reason:'secret_unavailable'});return;
+  }
+  const issuedAt=Math.floor(now/1000);
+  let signed;
+  try{
+   signed=signFrontDeskPairingResponse({secret,timestamp:issuedAt,fields:{contract:PAIR_CONTRACT,site,
+    company_uuid:code.organisationId,operations:signing.operations,nonce,issued_at:issuedAt,
+    expires_at:issuedAt+signing.lifetimeSeconds,feature_endpoint:endpoint.href}});
+  }catch{
+   logger('front_desk_pair',{outcome:'refused',reason:'signing_failed'});
+   respond(res,503,{error:'unavailable',reason:'signing_failed'});return;
+  }
   if(!(await store.recordNonce(`${site}|${nonce}`,now+FRESHNESS_MS))){
    respond(res,409,{error:'replayed'});return;
   }
@@ -120,8 +158,7 @@ export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now
    secretSha256:existing.secretSha256,nowMs:now});
   if(!done){logger('front_desk_pair',{outcome:'refused',reason:'race'});refused();return;}
   logger('front_desk_pair',{outcome:'paired',decision});
-  respond(res,200,{contract:PAIR_CONTRACT,site,status:'paired',feature_endpoint:endpoint.href},
-   {'x-tzfd-nonce':nonce,'x-tzfd-timestamp':String(Math.floor(now/1000))});
+  sendSigned(res,signed);
  }
 
  async function entitlements(req,res,now){
