@@ -239,3 +239,36 @@ test('malformed identifiers are refused before any state is read', async () => {
  assert.equal((await o.approve({ organisationId: ORG, taskId: TASK, actorId: '' })).code, 'invalid_request');
  assert.equal((await o.approve({ organisationId: ORG, taskId: TASK, actorId: APPROVER, idempotencyKey: 'a b' })).code, 'invalid_request');
 });
+
+// Feature flag for issue #159. The declared default must be off, and the gate must refuse every command while it is off.
+import { FLAG_DECLARATIONS } from '../src/config-declarations.mjs';
+import { createFlagRegistry } from '../../../packages/control-plane/dist/index.js';
+
+const FLAG = { product: 'central', key: 'smart_task_orchestration' };
+
+test('the smart task flag is declared as a boolean with default off and an owner', () => {
+ const registry = createFlagRegistry(FLAG_DECLARATIONS);
+ const declared = registry.get(FLAG.product, FLAG.key);
+ assert.equal(declared.spec.type, 'boolean');
+ assert.equal(declared.default, false);
+ assert.ok(declared.owner.length > 0);
+});
+
+test('the orchestrator refuses to run while the declared flag is off, and runs once it is on', async () => {
+ const registry = createFlagRegistry(FLAG_DECLARATIONS);
+ const declaredDefault = registry.get(FLAG.product, FLAG.key).default;
+
+ const closedStore = createMemorySmartTaskStore();
+ const closed = createSmartTaskOrchestrator({ store: closedStore, isEnabled: async () => declaredDefault });
+ assert.deepEqual(
+  await closed.create({ organisationId: ORG, taskId: TASK, actorId: REQUESTER, policy: policy() }),
+  { ok: false, code: 'feature_disabled' },
+ );
+ assert.equal(await closedStore.get(TASK), null);
+
+ const openStore = createMemorySmartTaskStore();
+ const open = createSmartTaskOrchestrator({ store: openStore, isEnabled: async () => true });
+ const r = await open.create({ organisationId: ORG, taskId: TASK, actorId: REQUESTER, policy: policy() });
+ assert.equal(r.ok, true);
+ assert.equal(r.task.state, 'requested');
+});
