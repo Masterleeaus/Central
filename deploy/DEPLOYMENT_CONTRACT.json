@@ -1,6 +1,6 @@
 {
   "contract": "titan-deployment-contract",
-  "version": "0.1.0-draft",
+  "version": "0.2.0-draft",
   "issue_refs": [83, 179, 181, 182],
   "status": "draft; owner review of the dual-mode decision is still required",
   "products": {
@@ -39,7 +39,52 @@
       "lms": "companyRef",
       "scheduled": "account_id"
     },
-    "note": "Legacy keys are assumptions until the owning product verifies them."
+    "note": "Legacy keys are assumptions until the owning product verifies them.",
+    "mapping_table": "titan.application_company_links (company_id, application_id, local_company_id, status)",
+    "allowed_application_ids_in_0001": ["sorted", "lms", "supercharged"],
+    "scheduled_mapping_status": "0001 does not list scheduled; 0013 adds it. Not yet run against native PostgreSQL in CI (see open_blockers).",
+    "transition_rule": "company_id is generated once per company and never reused. A legacy key maps to one company only, enforced by UNIQUE (application_id, local_company_id). Revoked links stay as rows with status revoked so a legacy key is never silently re-bound."
+  },
+  "transitions": [
+    {
+      "id": "standalone-to-unified",
+      "steps": [
+        "Freeze writes in the standalone product and take a verified backup of its dedicated database.",
+        "Map every legacy tenant key to a titan.companies id through titan.application_company_links, creating rows only for verified keys.",
+        "Copy product tables into the shared database under the product schema, using the product's own reviewed migrations.",
+        "Compare per-company row counts and checksums before any cutover.",
+        "Run the product clean-install suite and the cross-product journey suite against the shared database.",
+        "Switch the product connection string, then keep the standalone database read-only for the agreed rollback window."
+      ],
+      "rollback": "Switch the connection string back to the standalone database and restore the pre-freeze backup if writes were taken on the shared database.",
+      "status": "not implemented; owner decision and acceptance evidence required"
+    },
+    {
+      "id": "unified-to-standalone",
+      "steps": [
+        "Freeze writes for the company or product being exported.",
+        "Export rows filtered by company_id into the standalone database, with the same migration chain version.",
+        "Create the product's own identity link (local or external OIDC) for each member; do not copy titan.identities rows across databases.",
+        "Verify counts and checksums, then switch the connection string."
+      ],
+      "rollback": "Switch back to the shared database; the shared rows are not deleted until the window closes.",
+      "status": "not implemented; owner decision required"
+    }
+  ],
+  "revocation": {
+    "membership_removed": "titan.company_memberships.status becomes revoked. Migration 0023 triggers invalidate titan.central_browser_sessions in the same transaction. Product sessions must be checked on each access decision.",
+    "entitlement_removed": "titan.application_entitlements.status is reduced. The product denies company-scoped access on its next access check. A product must not cache an allow decision longer than the owner-approved access-check lifetime (value not yet set).",
+    "company_link_revoked": "titan.application_company_links.status becomes revoked. The row is kept, so the legacy key cannot be re-bound to another company.",
+    "user_link_removed": "titan.application_user_links row is revoked or removed. The product treats the local account as unlinked and denies company-scoped access.",
+    "evidence": ["migrations/0023_central_session_access_revocation.sql", "database/migrations/0001_shared_company_core.sql"],
+    "status": "Central side has SQL evidence. Product-side enforcement is not verified in this repository."
+  },
+  "feature_negotiation": {
+    "source": "health and version probe plus capabilities each product declares (docs/PRODUCT_REGISTRY.md)",
+    "baseline_capabilities": ["health", "version", "tenant-link:verify"],
+    "unknown_capability": "Treated as absent. The caller takes its degraded path and does not fail startup.",
+    "version_rule": "Major versions must match for a capability to be used. Minor and patch differences are allowed. Callers must ignore unknown additive fields.",
+    "status": "contract only; owner review required"
   },
   "modes": {
     "unified": {
@@ -82,15 +127,21 @@
     }
   ],
   "migrations": {
-    "central_chain": "migrations/",
+    "canonical_chain": "database/migrations/ (tools/migrate_shared.py, ledger titan.schema_migrations, checksum recorded in each transaction)",
+    "legacy_chain": "migrations/ (tools/migrate.py, ledger public.schema_migrations, checksum guard refuses a changed applied file)",
+    "chains_must_not_share_a_database": true,
     "applied_files_checksum_locked": true,
     "checksum_guard": "tools/migrate.py refuses a changed applied file",
-    "scheduled_activity_source_allowed_since": "0030"
+    "scheduled_activity_source_allowed_since": "0030",
+    "standalone_rule": "Each standalone product keeps its own ordered, checksum-locked chain in its repository and records it in its own database. The rules match unified mode: no ORM schema push, one transaction per migration, serialised runner, fail on unknown or out-of-order versions.",
+    "unified_rule": "Central owns the ordered registry. Product repositories contribute reviewed SQL only."
   },
   "packaging": {
-    "secrets": "Environment files are templates only (deploy/env.example). Real values stay in the server secret store.",
-    "per_product_templates_present": ["central"],
-    "per_product_templates_missing": ["sorted", "scheduled", "lms", "supercharged"]
+    "secrets": "Environment files are templates only (deploy/env.example and deploy/templates/*.env.example). Real values stay in the server secret store.",
+    "templates_manifest": "deploy/templates/manifest.json",
+    "per_product_templates_present": ["central", "sorted", "scheduled", "lms", "supercharged"],
+    "per_product_templates_missing": [],
+    "template_status": "Templates are placeholders only and unverified. Each owning product must confirm its variable names, health paths and runtime start command."
   },
   "open_blockers": [
     {
@@ -101,7 +152,7 @@
     {
       "id": "adr-003-superseded",
       "owner": "owner review",
-      "summary": "ADR-003 still asks for separate databases. ADR-009 asks for one database. deploy/env.example still says separate titan_central database."
+      "summary": "ADR-003 is internally mixed: its first clause targets one shared database, while docs/UPSTREAM.md and deploy/env.example cite ADR-003 for separate databases. ADR-009 requires one physical database. deploy/env.example still says separate titan_central database. A reviewed superseding decision is needed; this contract does not edit ADR-003."
     },
     {
       "id": "scheduled-entitlement-check",
@@ -121,7 +172,7 @@
     {
       "id": "native-postgres-acceptance",
       "owner": "run in CI or staging against native PostgreSQL",
-      "summary": "No five-product clean-install or cross-product journey suite has been run."
+      "summary": "On 2026-12-11 the canonical chain (13 migrations) and the legacy chain (34 files, 0029 retired) applied on a scratch native PostgreSQL 16 cluster after the CI role prerequisite was created, with a clean re-run applying nothing. No five-product clean-install or cross-product journey suite has been run; those suites live in product repositories or are still to be written."
     }
   ]
 }

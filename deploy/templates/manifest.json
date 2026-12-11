@@ -1,0 +1,90 @@
+{
+  "manifest": "titan-deployment-templates",
+  "version": "0.1.0-draft",
+  "status": "draft placeholders. Nothing here is installed or verified. Each owning product must confirm its variable names, health paths and start command, and run its clean-install suite before use.",
+  "rules": {
+    "placeholders_only": true,
+    "secret_values_in_repository": false,
+    "database_role_shared_between_products": false,
+    "database_name_shared_between_products": false,
+    "health_probe_required_to_start": false
+  },
+  "targets": {
+    "unified": {
+      "mode": "unified",
+      "product_id": null,
+      "identity_authority": "central",
+      "service_unit": "deploy/central.service",
+      "env_template": "deploy/env.example",
+      "shared_env_template": "deploy/templates/unified.env.example",
+      "env_file": "/etc/titan-central/central.env",
+      "database": {"physical": "one shared PostgreSQL database", "schema": "titan", "ledger": "titan.schema_migrations"},
+      "roles": {"migrator": "titan_central_migrator", "products": ["titan_sorted_app", "titan_scheduled_app", "titan_lms_app", "titan_supercharged_app"], "central": "titan_central_app"},
+      "secrets": ["TITAN_UNIFIED_DATABASE_URL", "TITAN_SORTED_DATABASE_URL", "TITAN_SCHEDULED_DATABASE_URL", "TITAN_LMS_DATABASE_URL", "TITAN_SUPERCHARGED_DATABASE_URL", "TITAN_CENTRAL_DATABASE_URL", "TITAN_OIDC_STATE_KEY"],
+      "health": {"liveness": "/healthz", "readiness": "/healthz", "source": "deploy/OPERATIONS.md", "owner_verified": false},
+      "backups": {"method": "pg_dump --format=custom of the shared database by the backup role", "frequency": "daily", "retention_days": 14, "restore_drill": "monthly restore into a scratch database", "encryption": "at rest; key stored outside the repository"},
+      "observability": {"logs": "journald", "metrics": "not declared by the repository", "alerts": ["readiness failing for 3 consecutive checks", "newest backup older than 26 hours", "restore drill failed or overdue"]},
+      "optional_adapters": []
+    },
+    "sorted": {
+      "mode": "standalone",
+      "product_id": "sorted",
+      "identity_authority": "local or external OIDC",
+      "service_unit": "deploy/templates/sorted.service",
+      "env_template": "deploy/templates/sorted.env.example",
+      "env_file": "/etc/titan-sorted/sorted.env",
+      "database": {"physical": "dedicated PostgreSQL database", "suggested_name": "titan_sorted", "schema": "sorted", "ledger": "sorted.schema_migrations"},
+      "roles": {"app": "titan_sorted_app", "migrator": "titan_sorted_migrator", "backup": "titan_sorted_backup"},
+      "secrets": ["TITAN_SORTED_DATABASE_URL", "TITAN_SORTED_MIGRATOR_DATABASE_URL", "TITAN_SORTED_OIDC_CLIENT_SECRET", "TITAN_SORTED_SESSION_SECRET"],
+      "health": {"liveness": "/healthz", "readiness": "/readyz", "source": "assumed; owning product to confirm", "owner_verified": false},
+      "backups": {"method": "pg_dump --format=custom by the backup role", "frequency": "daily", "retention_days": 14, "restore_drill": "monthly restore into a scratch database", "encryption": "at rest; key stored outside the repository"},
+      "observability": {"logs": "journald", "metrics": "owning product to declare", "alerts": ["readiness failing for 3 consecutive checks", "newest backup older than 26 hours", "restore drill failed or overdue"]},
+      "optional_adapters": ["central health and version probe", "central activity event publish through the outbox"]
+    },
+    "scheduled": {
+      "mode": "standalone",
+      "product_id": "scheduled",
+      "identity_authority": "local or external OIDC",
+      "service_unit": "deploy/templates/scheduled.service",
+      "env_template": "deploy/templates/scheduled.env.example",
+      "env_file": "/etc/titan-scheduled/scheduled.env",
+      "database": {"physical": "dedicated PostgreSQL database", "suggested_name": "titan_scheduled", "schema": "scheduled", "ledger": "scheduled.schema_migrations"},
+      "roles": {"app": "titan_scheduled_app", "migrator": "titan_scheduled_migrator", "backup": "titan_scheduled_backup"},
+      "secrets": ["TITAN_SCHEDULED_DATABASE_URL", "TITAN_SCHEDULED_MIGRATOR_DATABASE_URL", "TITAN_SCHEDULED_OIDC_CLIENT_SECRET", "TITAN_SCHEDULED_SESSION_SECRET"],
+      "health": {"liveness": "/healthz", "readiness": "/readyz", "source": "assumed; owning product to confirm", "owner_verified": false},
+      "backups": {"method": "pg_dump --format=custom by the backup role", "frequency": "daily", "retention_days": 14, "restore_drill": "monthly restore into a scratch database", "encryption": "at rest; key stored outside the repository"},
+      "observability": {"logs": "journald", "metrics": "owning product to declare", "alerts": ["readiness failing for 3 consecutive checks", "newest backup older than 26 hours", "restore drill failed or overdue"]},
+      "optional_adapters": ["central health and version probe", "central activity event publish through the outbox"]
+    },
+    "lms": {
+      "mode": "standalone",
+      "product_id": "lms",
+      "identity_authority": "local or external OIDC",
+      "service_unit": "deploy/templates/lms.service",
+      "env_template": "deploy/templates/lms.env.example",
+      "env_file": "/etc/titan-lms/lms.env",
+      "database": {"physical": "dedicated PostgreSQL database", "suggested_name": "titan_lms", "schema": "lms", "ledger": "lms.schema_migrations"},
+      "roles": {"app": "titan_lms_app", "migrator": "titan_lms_migrator", "backup": "titan_lms_backup"},
+      "secrets": ["TITAN_LMS_DATABASE_URL", "TITAN_LMS_MIGRATOR_DATABASE_URL", "TITAN_LMS_OIDC_CLIENT_SECRET", "TITAN_LMS_SESSION_SECRET"],
+      "health": {"liveness": "/healthz", "readiness": "/readyz", "source": "assumed; owning product to confirm", "owner_verified": false},
+      "backups": {"method": "pg_dump --format=custom by the backup role", "frequency": "daily", "retention_days": 14, "restore_drill": "monthly restore into a scratch database", "encryption": "at rest; key stored outside the repository"},
+      "observability": {"logs": "journald", "metrics": "owning product to declare", "alerts": ["readiness failing for 3 consecutive checks", "newest backup older than 26 hours", "restore drill failed or overdue"]},
+      "optional_adapters": ["central health and version probe", "central activity event publish through the outbox"]
+    },
+    "supercharged": {
+      "mode": "standalone",
+      "product_id": "supercharged",
+      "identity_authority": "local or external OIDC",
+      "service_unit": "deploy/templates/supercharged.service",
+      "env_template": "deploy/templates/supercharged.env.example",
+      "env_file": "/etc/titan-supercharged/supercharged.env",
+      "database": {"physical": "dedicated PostgreSQL database", "suggested_name": "titan_supercharged", "schema": "supercharged", "ledger": "supercharged.schema_migrations"},
+      "roles": {"app": "titan_supercharged_app", "migrator": "titan_supercharged_migrator", "backup": "titan_supercharged_backup"},
+      "secrets": ["TITAN_SUPERCHARGED_DATABASE_URL", "TITAN_SUPERCHARGED_MIGRATOR_DATABASE_URL", "TITAN_SUPERCHARGED_OIDC_CLIENT_SECRET", "TITAN_SUPERCHARGED_SESSION_SECRET"],
+      "health": {"liveness": "/healthz", "readiness": "/readyz", "source": "assumed; owning product to confirm", "owner_verified": false},
+      "backups": {"method": "pg_dump --format=custom by the backup role", "frequency": "daily", "retention_days": 14, "restore_drill": "monthly restore into a scratch database", "encryption": "at rest; key stored outside the repository"},
+      "observability": {"logs": "journald", "metrics": "owning product to declare", "alerts": ["readiness failing for 3 consecutive checks", "newest backup older than 26 hours", "restore drill failed or overdue"]},
+      "optional_adapters": ["central health and version probe", "central activity event publish through the outbox"]
+    }
+  }
+}
