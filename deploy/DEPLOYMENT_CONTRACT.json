@@ -1,7 +1,12 @@
 {
   "contract": "titan-deployment-contract",
   "version": "0.1.0-draft",
-  "issue_refs": [83, 179, 181, 182],
+  "issue_refs": [
+    83,
+    179,
+    181,
+    182
+  ],
   "status": "draft; owner review of the dual-mode decision is still required",
   "products": {
     "central": {
@@ -89,8 +94,21 @@
   },
   "packaging": {
     "secrets": "Environment files are templates only (deploy/env.example). Real values stay in the server secret store.",
-    "per_product_templates_present": ["central"],
-    "per_product_templates_missing": ["sorted", "scheduled", "lms", "supercharged"]
+    "per_product_templates_present": [
+      "central",
+      "sorted",
+      "scheduled",
+      "lms",
+      "supercharged"
+    ],
+    "per_product_templates_missing": [],
+    "per_product_template_files": {
+      "central": "deploy/env.example",
+      "sorted": "deploy/sorted.env.example",
+      "scheduled": "deploy/scheduled.env.example",
+      "lms": "deploy/lms.env.example",
+      "supercharged": "deploy/supercharged.env.example"
+    }
   },
   "open_blockers": [
     {
