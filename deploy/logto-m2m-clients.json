@@ -1,0 +1,35 @@
+{
+  "issue": 99,
+  "description": "Logto machine-to-machine clients, one per product service. Names, audiences, scopes and secret reference names only. Client IDs and secret values are owner-only and never stored in this file. Each product stores its secret in its own secret store under the reference name.",
+  "audiencePattern": "urn:titan-central:product:<product>",
+  "products": {
+    "sorted": {
+      "label": "Sorted",
+      "clientName": "titan-sorted-m2m",
+      "audience": "urn:titan-central:product:sorted",
+      "scopes": ["config:read"],
+      "secretRef": "LOGTO_M2M_SORTED_CLIENT_SECRET"
+    },
+    "supercharged": {
+      "label": "Desk",
+      "clientName": "titan-desk-m2m",
+      "audience": "urn:titan-central:product:supercharged",
+      "scopes": ["config:read"],
+      "secretRef": "LOGTO_M2M_DESK_CLIENT_SECRET"
+    },
+    "lms": {
+      "label": "Academy",
+      "clientName": "titan-academy-m2m",
+      "audience": "urn:titan-central:product:lms",
+      "scopes": ["config:read"],
+      "secretRef": "LOGTO_M2M_ACADEMY_CLIENT_SECRET"
+    },
+    "scheduled": {
+      "label": "Scheduled",
+      "clientName": "titan-scheduled-m2m",
+      "audience": "urn:titan-central:product:scheduled",
+      "scopes": ["config:read"],
+      "secretRef": "LOGTO_M2M_SCHEDULED_CLIENT_SECRET"
+    }
+  }
+}
