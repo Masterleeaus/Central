@@ -13,6 +13,7 @@ import { FLAG_PRODUCTS, createFlagRegistry, createPostgresFlagStore } from '../.
 import { readServiceDecisionConfig } from './service-decision-config.mjs';
 import { createSkilledDecisionHandler } from './service-decision-handler.mjs';
 import { createAccessAuditEmitter } from './access-audit.mjs';
+import { readAccessAuditSalt } from './access-audit-salt.mjs';
 import { readLinkKeySets } from './link-key-config.mjs';
 import { readScheduledSettings } from './scheduled-settings.mjs';
 import { createConfigDbRuntime } from './config-db-runtime.mjs';
@@ -56,6 +57,8 @@ export async function startCentralService({env=process.env, loadPg=()=>import('p
   const linkKeySets=readLinkKeySets(env);
   // Scheduled operator settings (default off): a malformed origin or audience fails startup; unset means not configured.
   readScheduledSettings(env);
+  // Access-decision audit salt: a malformed value fails startup. Unset keeps the unsalted hash.
+  const accessAuditSalt=readAccessAuditSalt(env);
   // Product registry: validated at every startup, so bad product origins stop startup even with the operator plane off.
   const productRegistry=loadProductRegistry(env);
   // App registration mapping (issue #98): checked only when the operator plane is enabled; off means nothing is checked here.
@@ -93,7 +96,7 @@ export async function startCentralService({env=process.env, loadPg=()=>import('p
     registry:flagRegistry,store:flagStore,logger:auditLog,
   }) : undefined;
   const decisionConfig=readServiceDecisionConfig(env);
-  const serviceDecisionHandler=decisionConfig?createSkilledDecisionHandler({pool,...decisionConfig,audit:createAccessAuditEmitter({write:(line)=>process.stderr.write(`${line}\n`)})}):undefined;
+  const serviceDecisionHandler=decisionConfig?createSkilledDecisionHandler({pool,...decisionConfig,audit:createAccessAuditEmitter({write:(line)=>process.stderr.write(`${line}\n`),salt:accessAuditSalt})}):undefined;
   let configEvaluationHandler, port;
   try {
     port=centralListenPort(env);
