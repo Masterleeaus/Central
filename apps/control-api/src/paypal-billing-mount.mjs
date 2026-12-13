@@ -127,7 +127,7 @@ export function readPayPalBillingSettings(env = {}, catalogue = PLAN_CATALOGUE) 
 }
 
 /** Reads the client secret from its file: the whole file, less one trailing newline. Throws a message without the value. */
-async function readClientSecret(readFile, path) {
+export async function readClientSecret(readFile, path) {
   let text;
   try { text = await readFile(path, 'utf8'); } catch { throw new Error(`${CLIENT_SECRET_FILE_ENV} cannot be read`); }
   const secret = typeof text === 'string' ? text.replace(/\r?\n$/, '') : '';

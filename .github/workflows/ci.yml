@@ -80,6 +80,9 @@ jobs:
       # Session revocation outbox routes per company (tools/outbox-routes).
       - name: Outbox route command tests
         run: npm run test:outbox-routes
+      # Front Desk site operator command: provision, mint a pairing code, rotate, revoke (tools/front-desk-sites).
+      - name: Front Desk site command tests
+        run: npm run test:front-desk-sites
       # Every registry product is in every place Central needs it before go-live, and Front Desk pairing is set up.
       - name: Product integration consistency
         run: npm run test:products

@@ -149,7 +149,15 @@ Answers to the open items in Supercharged's notes, from this repository:
 
 Repository: [Titan-Zero-Trades-Front-Desk](https://github.com/Masterleeaus/Titan-Zero-Trades-Front-Desk). The plugin works on its own with no Central account. It joins Central by **pairing the site to a company**, not by a user sign-in, using contract `central-pairing/1` (its `docs/CENTRAL-COMPANY-PAIRING.md`).
 
-1. The Central operator provisions the site and its per-site secret (64 hex characters).
+1. The Central operator provisions the site and its per-site secret (64 hex characters) on the Central server:
+
+   ```sh
+   node tools/front-desk-sites/cli.mjs provision --env-file /etc/titan-central/central.env --site <site id> --company <company UUID> --site-url https://<WordPress address>
+   ```
+
+   It prints the two `wp-config.php` lines below once (the secret is stored only as a hash, and written to Central's
+   site secrets file), and refuses to print into a pipe. Server steps: [deploy/GO_LIVE.md](../deploy/GO_LIVE.md), Step 9,
+   "Front Desk sites".
 2. On the WordPress server, add to `wp-config.php` (never into the database or a post):
 
    ```php
@@ -160,8 +168,15 @@ Repository: [Titan-Zero-Trades-Front-Desk](https://github.com/Masterleeaus/Titan
    ```
 
    The plugin pairs at `TZSEM_CENTRAL_URL` + `/api/tzfd/pair`. `TZSEM_AI_PAIRING_ENDPOINT` still overrides the whole pairing address, for testing only. The older `TZFD_*` names are no longer read.
-3. The site owner creates a pairing code in SuperchargedAt.Work, then enters it on the plugin's **AI Services** page and taps **Connect**.
+3. The site owner gets a single-use pairing code (15 minutes). Today the operator mints it with
+   `node tools/front-desk-sites/cli.mjs mint-code --env-file /etc/titan-central/central.env --company <company UUID>`;
+   who mints codes later (an admin screen) is an owner decision. The site owner enters it on the plugin's **AI Services**
+   page and taps **Connect**.
 4. The status shows connected, the company and the expiry. Local bookings keep working if Central is offline.
+5. Later: `rotate` (new secret, printed once, old one stops at once; replace the `wp-config.php` line), `revoke`
+   (disconnect for good) and `set-site-url`, same command. The plugin reads its plan from `GET /api/tzfd/entitlements`
+   (`tzfd-entitlements/1` today; `/2` is signed and expires, for the plugin to move to) and, with checkout on, can start
+   a PayPal checkout at `POST /api/tzfd/checkout` (button still to be built in the plugin).
 
 **Central side:** `POST /api/tzfd/pair` (`front-desk-pairing.mjs`, merged in [#191](https://github.com/Masterleeaus/Central/pull/191)) speaks `central-pairing/1` and never returns a secret, which matches the plugin. The other version, [#190](https://github.com/Masterleeaus/Central/pull/190), was closed. The route is mounted by `server.mjs` only when `TITAN_FRONT_DESK_PAIRING_ENABLED=1` (off by default); settings are in [FRONT_DESK_PAIRING.md](integration/FRONT_DESK_PAIRING.md). Set `TITAN_FRONT_DESK_OPERATIONS=hosted.request`: that is the operation the plugin needs for hosted AI, and without it hosted AI stays off on every paired site.
 
@@ -200,6 +215,7 @@ Each app clears its own session, then sends the browser to Logto's end-session e
 | Scheduled, Synced and Solo in the access check route: built, on with `TITAN_BILLING_CANONICAL_GRANTS` and the product's audience | Central #100 |
 | Supercharged's inbound session revocation path | Supercharged |
 | Synced and Solo products built and deployed at their addresses | product owners |
-| Switch on the Front Desk pairing route | Central #189, #152 |
+| Switch on the Front Desk pairing route (operator command built; proxy location and a staging run left) | Central #189, #152 |
+| Front Desk plugin: ask for `tzfd-entitlements/2` and add the checkout button | Front Desk repository |
 | Each product's local account links | Sorted #38, Supercharged #193, Skilled #71 |
 | One real staging sign-in per app, then the go/no-go checklist | Central #141, #160 |

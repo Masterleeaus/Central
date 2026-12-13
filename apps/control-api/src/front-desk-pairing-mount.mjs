@@ -9,19 +9,27 @@
  * titan_front_desk_pairing role and reach the three tables (migrations 0031, 0032, 0037, 0044).
  * With TITAN_FRONT_DESK_BILLING_ENABLED=1 (needs TITAN_BILLING_PROVIDER=paypal) the entitlement read also recomputes the
  * site's level from the company's Front Desk subscriptions (front-desk-plan-levels.mjs); startup then checks the
- * titan_front_desk_billing role and the migration 0044 tables too. */
+ * titan_front_desk_billing role and the migration 0044 tables too.
+ * With TITAN_FRONT_DESK_CHECKOUT_ENABLED=1 (issue #157) POST /api/tzfd/checkout is mounted too. It needs
+ * TITAN_FRONT_DESK_BILLING_ENABLED=1 (so a paid plan reaches the site), the PayPal settings of paypal-billing-mount.mjs,
+ * and TITAN_FRONT_DESK_SITE_URLS_FILE, a JSON file {"<site id>": "https://<WordPress address>"} that
+ * tools/front-desk-sites/cli.mjs keeps. PayPal sends the payer back to <address>/wp-admin/... of that site only. */
 import { readFile as fsReadFile, stat as fsStat } from 'node:fs/promises';
 import { createFrontDeskHandler } from './front-desk-pairing.mjs';
 import { createFrontDeskPgStore } from './front-desk-pairing-pg.mjs';
 import { isSiteId } from './front-desk-company-mapping.mjs';
 import { readFrontDeskBillingGate } from './front-desk-plan-levels.mjs';
 import { createFrontDeskPlanLevelPgStore } from './front-desk-plan-levels-pg.mjs';
+import { readPayPalBillingSettings, checkClientSecretFile, readClientSecret, readBillingProviderGate } from './paypal-billing-mount.mjs';
+import { PayPalApiClient, PLAN_CATALOGUE, frontDeskPlanLevel } from '../../../packages/control-plane/dist/index.js';
 
 export const FRONT_DESK_PAIRING_ENABLED_ENV = 'TITAN_FRONT_DESK_PAIRING_ENABLED';
 const FEATURE_ENDPOINT_ENV = 'TITAN_FRONT_DESK_FEATURE_ENDPOINT';
 const OPERATIONS_ENV = 'TITAN_FRONT_DESK_OPERATIONS';
 const SECRETS_FILE_ENV = 'TITAN_FRONT_DESK_SITE_SECRETS_FILE';
 const LIFETIME_ENV = 'TITAN_FRONT_DESK_RESPONSE_LIFETIME_SECONDS';
+export const FRONT_DESK_CHECKOUT_ENABLED_ENV = 'TITAN_FRONT_DESK_CHECKOUT_ENABLED';
+export const SITE_URLS_FILE_ENV = 'TITAN_FRONT_DESK_SITE_URLS_FILE';
 const OPERATION_RE = /^[a-z][a-z0-9_.:-]{0,63}$/;
 const SECRET_RE = /^[0-9a-f]{64}$/;
 
@@ -31,6 +39,53 @@ export function readFrontDeskPairingGate(env = {}) {
   if (value === undefined || value === '' || value === '0') return false;
   if (value === '1') return true;
   throw new TypeError(`invalid ${FRONT_DESK_PAIRING_ENABLED_ENV}: use 1 or 0`);
+}
+
+/** Reads the checkout gate. Unset, empty or '0' is off. '1' is on. Anything else is a configuration error. */
+export function readFrontDeskCheckoutGate(env = {}) {
+  const value = env[FRONT_DESK_CHECKOUT_ENABLED_ENV];
+  if (value === undefined || value === '' || value === '0') return false;
+  if (value === '1') return true;
+  throw new TypeError(`invalid ${FRONT_DESK_CHECKOUT_ENABLED_ENV}: use 1 or 0`);
+}
+
+/** A site's WordPress address: https, no credentials, query or fragment, an optional path (WordPress in a folder).
+ * Returns it without a trailing slash, or null. */
+export function siteUrlOf(value) {
+  if (typeof value !== 'string' || value.length > 512) return null;
+  let url;
+  try { url = new URL(value); } catch { return null; }
+  if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || !url.hostname) return null;
+  if (!/^[A-Za-z0-9._~/-]*$/.test(url.pathname) || url.pathname.includes('..')) return null;
+  return `${url.origin}${url.pathname.replace(/\/+$/, '')}`;
+}
+
+/** Parses the site addresses file. Returns a Map of site id to address, or throws a message naming no value. */
+export function parseSiteUrls(text) {
+  let data;
+  try { data = JSON.parse(text); } catch { throw new Error('not valid JSON'); }
+  if (!data || typeof data !== 'object' || Array.isArray(data)) throw new Error('must be a JSON object of site id to https address');
+  const urls = new Map();
+  for (const [siteId, value] of Object.entries(data)) {
+    if (!isSiteId(siteId) || /^\.+$/.test(siteId)) throw new Error('holds an invalid site id');
+    const url = siteUrlOf(value);
+    if (!url) throw new Error('holds an address that is not https with no credentials, query or fragment');
+    urls.set(siteId, url);
+  }
+  return urls;
+}
+
+/** frontdesk_* catalogue plan -> the one PayPal plan id mapped to it. Throws when a Front Desk plan is mapped from more
+ * than one PayPal plan (checkout would not know which to sell) or when no Front Desk plan is mapped. */
+export function frontDeskCheckoutPlans(planMap, catalogue = PLAN_CATALOGUE) {
+  const plans = new Map();
+  for (const [paypalPlanId, planId] of Object.entries(planMap)) {
+    if (!planId.startsWith('frontdesk_') || frontDeskPlanLevel(catalogue, planId) === null) continue;
+    if (plans.has(planId)) throw new Error(`Front Desk checkout: ${planId} is mapped from more than one PayPal plan in TITAN_PAYPAL_PLAN_MAP; checkout needs exactly one`);
+    plans.set(planId, paypalPlanId);
+  }
+  if (plans.size === 0) throw new Error('Front Desk checkout: TITAN_PAYPAL_PLAN_MAP maps no frontdesk_* plan');
+  return plans;
 }
 
 const present = (value) => typeof value === 'string' && value.trim() !== '';
@@ -91,10 +146,29 @@ export function readFrontDeskPairingSettings(env = {}) {
 /** Returns the request handler when the gate is on, or null when it is off. Throws (fail closed) on any missing setting,
  * an unreadable or malformed secrets file, a secrets file other users can read, or a database that is not ready. */
 export async function createFrontDeskPairingMount({ env = {}, pool, logger = () => {}, readFile = fsReadFile, stat = fsStat,
-  createStore = createFrontDeskPgStore, createPlanLevels = createFrontDeskPlanLevelPgStore } = {}) {
-  if (!readFrontDeskPairingGate(env)) return null;
+  createStore = createFrontDeskPgStore, createPlanLevels = createFrontDeskPlanLevelPgStore, fetch = globalThis.fetch, clock,
+  catalogue = PLAN_CATALOGUE } = {}) {
+  if (!readFrontDeskPairingGate(env)) {
+    if (readFrontDeskCheckoutGate(env)) throw new Error(`${FRONT_DESK_CHECKOUT_ENABLED_ENV}=1 needs ${FRONT_DESK_PAIRING_ENABLED_ENV}=1`);
+    return null;
+  }
   const settings = readFrontDeskPairingSettings(env);
   const billingLevels = readFrontDeskBillingGate(env);
+  const checkoutOn = readFrontDeskCheckoutGate(env);
+  let checkoutSettings;
+  if (checkoutOn) {
+    const problems = [];
+    let paypal;
+    if (readBillingProviderGate(env) !== 'paypal') problems.push('TITAN_BILLING_PROVIDER=paypal');
+    else { try { paypal = readPayPalBillingSettings(env, catalogue); } catch (error) { problems.push(error.message); } }
+    if (!billingLevels) problems.push('TITAN_FRONT_DESK_BILLING_ENABLED=1 (without it a paid plan never reaches the site)');
+    const urlsFile = present(env[SITE_URLS_FILE_ENV]) ? env[SITE_URLS_FILE_ENV] : null;
+    if (!urlsFile) problems.push(`${SITE_URLS_FILE_ENV} (path to the site addresses JSON file)`);
+    if (problems.length) {
+      throw new Error(`Front Desk checkout is on (${FRONT_DESK_CHECKOUT_ENABLED_ENV}=1) but these are missing or invalid: ${problems.join('; ')}`);
+    }
+    checkoutSettings = { paypal, urlsFile, plans: frontDeskCheckoutPlans(paypal.planMap, catalogue) };
+  }
   if (typeof pool?.connect !== 'function' || typeof pool?.query !== 'function') {
     throw new Error('Front Desk pairing is on but no Central database pool is available (TITAN_CENTRAL_DATABASE_URL)');
   }
@@ -122,8 +196,29 @@ export async function createFrontDeskPairingMount({ env = {}, pool, logger = () 
   const secretForSite = async (siteId) => {
     try { return (await loadSecrets()).get(siteId) ?? null; } catch { return null; }
   };
+  let checkout;
+  if (checkoutSettings) {
+    const { paypal, urlsFile, plans } = checkoutSettings;
+    if (typeof fetch !== 'function') throw new Error('Front Desk checkout is on but no fetch function is available');
+    await checkClientSecretFile(paypal.clientSecretFile, { stat, readFile });
+    const loadUrls = async () => parseSiteUrls(await readFile(urlsFile, 'utf8'));
+    try { await loadUrls(); } catch (error) {
+      throw new Error(`Front Desk checkout: ${SITE_URLS_FILE_ENV} ${error?.code ? 'cannot be read' : error.message}`);
+    }
+    const api = new PayPalApiClient({
+      apiBase: paypal.apiBase, clientId: paypal.clientId, fetch, ...(clock ? { clock } : {}),
+      clientSecret: () => readClientSecret(readFile, paypal.clientSecretFile),
+    });
+    checkout = {
+      paypalPlanFor: (planId) => plans.get(planId) ?? null,
+      levelOfPlan: (planId) => (plans.has(planId) ? frontDeskPlanLevel(catalogue, planId) : null),
+      // Read on each checkout, so an address the operator adds needs no restart. A broken file gives no address (503).
+      siteUrlFor: async (siteId) => { try { return (await loadUrls()).get(siteId) ?? null; } catch { return null; } },
+      createSubscription: (request) => api.createSubscription(request),
+    };
+  }
   return createFrontDeskHandler({
-    store, featureEndpoint: settings.featureEndpoint, logger, ...(planLevels ? { planLevels } : {}),
+    store, featureEndpoint: settings.featureEndpoint, logger, ...(planLevels ? { planLevels } : {}), ...(checkout ? { checkout } : {}),
     signing: { operations: settings.operations, secretForSite, lifetimeSeconds: settings.lifetimeSeconds },
   });
 }

@@ -235,6 +235,50 @@ company to `TITAN_OUTBOX_ROUTES` as the comments in that file show, once each ap
 Never paste these files into chat, email, tickets or a repository. The per-app steps, including the Front Desk
 WordPress plugin, are in [Connect your apps](../docs/CONNECT_YOUR_APPS.md).
 
+### Front Desk sites [root] (optional)
+
+WordPress sites connect by site pairing, not by a Logto sign-in. Details:
+[FRONT_DESK_PAIRING.md](../docs/integration/FRONT_DESK_PAIRING.md). The nginx location for `/api/tzfd/` must be live
+first (separate proxy change).
+
+1. [root] Turn pairing on. The block makes the two files the service reads (owned by the service user, mode 600) and
+   opens central.env. In the editor, remove the `#` in front of these lines and set them, then save and close:
+   `TITAN_FRONT_DESK_PAIRING_ENABLED=1`, `TITAN_FRONT_DESK_FEATURE_ENDPOINT` (the hosted AI address),
+   `TITAN_FRONT_DESK_OPERATIONS=hosted.request`,
+   `TITAN_FRONT_DESK_SITE_SECRETS_FILE=/etc/titan-central-secrets/front-desk-site-secrets.json` and
+   `TITAN_FRONT_DESK_SITE_URLS_FILE=/etc/titan-central/front-desk-site-urls.json`.
+
+```sh
+install -d -o root -g titan-central -m 0750 /etc/titan-central-secrets
+for F in /etc/titan-central-secrets/front-desk-site-secrets.json /etc/titan-central/front-desk-site-urls.json; do
+  [ -s "$F" ] || ( umask 077; echo '{}' > "$F" ); chown titan-central:titan-central "$F"; chmod 0600 "$F"
+done
+nano /etc/titan-central/central.env
+systemctl restart titan-central.service
+sleep 3
+systemctl --no-pager status titan-central.service
+curl --fail http://127.0.0.1:3102/healthz
+```
+
+2. [root] For each site: put the site id, its company and its WordPress address in the first line, then run the block.
+   It provisions the site (the secret goes into the secrets file and is printed once as two `wp-config.php` lines) and
+   prints one pairing code (single use, 15 minutes). Run it in a terminal; it refuses to print a secret into a pipe.
+
+```sh
+SITE=REPLACE_SITE_ID COMPANY=REPLACE_COMPANY_UUID SITE_URL=https://REPLACE_WORDPRESS_ADDRESS
+cd /opt/titan-central/current
+node tools/front-desk-sites/cli.mjs provision --env-file /etc/titan-central/central.env --site "$SITE" --company "$COMPANY" --site-url "$SITE_URL"
+node tools/front-desk-sites/cli.mjs mint-code --env-file /etc/titan-central/central.env --company "$COMPANY"
+unset SITE COMPANY SITE_URL
+```
+
+3. [admin] Give the site owner the two `wp-config.php` lines over a private channel (never chat or email in the clear)
+   and the pairing code. They add the lines, then enter the code on the plugin's **AI Services** page and press
+   **Connect**.
+
+Later: `rotate` gives a site a new secret (print once, file updated, old secret stops at once), `revoke` disconnects it
+for good, and `mint-code` gives a new code. Same command, same options.
+
 ## Step 10: turn on PayPal billing
 
 Billing stays off until this step. Do it in the PayPal sandbox first (developer.paypal.com, **Sandbox**), then again with
@@ -314,9 +358,10 @@ If the service does not start, `journalctl -u titan-central.service --since "5 m
 missing or wrong (never its value). To turn billing off again, put the `#` back in front of `TITAN_BILLING_PROVIDER`
 and restart.
 
-5. [admin] Make a sandbox purchase through the checkout (it sets the subscription's `custom_id` to the organisation id),
-   then check in PayPal's **Webhook events** that each delivery got a 200 answer. The webhook simulator's sample events
-   are not signed for your webhook and are answered 401.
+5. [admin] Test a sandbox purchase. Central starts a checkout only for Front Desk plans (item 7, it sets the
+   subscription's `custom_id` to the company id). Other apps have no checkout yet, so their plans cannot be bought until
+   each app adds one that sets `custom_id` the same way. After a purchase, check in PayPal's **Webhook events** that each
+   delivery got a 200 answer. The webhook simulator's sample events are not signed for your webhook and are answered 401.
 6. [root] Optional: let Front Desk plans set the plan level of the company's paired sites. Needs billing on (4) and
    migration 0044, which Step 5 and 4 apply and which creates the database role `titan_front_desk_billing` for you. No
    new secret. The block adds the setting if it is missing, turns it on and restarts Central.
@@ -333,6 +378,23 @@ curl --fail http://127.0.0.1:3102/healthz
 
    To turn it off, set `TITAN_FRONT_DESK_BILLING_ENABLED=0` and restart. Levels already written stay until their paid
    end, after which the site reads `free`.
+7. [root] Optional: let a paired Front Desk site start a PayPal checkout (`POST /api/tzfd/checkout`,
+   [SUBSCRIPTIONS.md](../docs/SUBSCRIPTIONS.md#front-desk-checkout-issue-157)). Needs pairing on (Step 9, Front Desk
+   sites), item 6, every Front Desk plan you sell in `TITAN_PAYPAL_PLAN_MAP` once, and each site's WordPress address
+   (`--site-url` on provision, or `set-site-url`). The block turns it on and restarts Central. Central only hands back
+   PayPal's approve link; the plan changes when PayPal's signed webhook arrives, never on the customer's return.
+
+```sh
+grep -q '^#\? *TITAN_FRONT_DESK_CHECKOUT_ENABLED=' /etc/titan-central/central.env \
+  || echo '# TITAN_FRONT_DESK_CHECKOUT_ENABLED=0' >> /etc/titan-central/central.env
+sed -i 's/^#\? *TITAN_FRONT_DESK_CHECKOUT_ENABLED=.*/TITAN_FRONT_DESK_CHECKOUT_ENABLED=1/' /etc/titan-central/central.env
+systemctl restart titan-central.service
+sleep 3
+systemctl --no-pager status titan-central.service
+curl --fail http://127.0.0.1:3102/healthz
+```
+
+   To turn it off, set `TITAN_FRONT_DESK_CHECKOUT_ENABLED=0` and restart. Subscriptions already started are unaffected.
 
 ## Changing an app secret later (issue #99)
 

@@ -21,6 +21,21 @@ export interface PayPalApiRequestInit {
     signal: AbortSignal;
 }
 export type PayPalApiFetch = (url: string, init: PayPalApiRequestInit) => Promise<PayPalApiResponse>;
+export interface CreateSubscriptionRequest {
+    /** The PayPal plan id (from TITAN_PAYPAL_PLAN_MAP). */
+    readonly planId: string;
+    /** Central organisation id (lower-case UUID); the webhook reads it back as the subscribing organisation. */
+    readonly customId: string;
+    /** https addresses PayPal sends the payer back to. A return is never proof of payment. */
+    readonly returnUrl: string;
+    readonly cancelUrl: string;
+    /** PayPal-Request-Id: the same id gives the same subscription, so a retried call does not create a second one. */
+    readonly requestId: string;
+}
+/** PayPal refused the request itself (4xx other than 401), for example an inactive or unknown plan. Not an outage. */
+export declare class PayPalRequestRefusedError extends Error {
+    constructor();
+}
 /** PayPal answered that the subscription does not exist. */
 export declare class PayPalSubscriptionNotFoundError extends Error {
     constructor();
@@ -54,6 +69,14 @@ export declare class PayPalApiClient {
     /** Fetches one subscription. Throws PayPalSubscriptionNotFoundError on 404, ProviderUnavailableError on any other
      * failure, and TypeError for an id that is not a PayPal subscription id (no request is made). */
     getSubscription(subscriptionId: string): Promise<Record<string, unknown>>;
+    /** Creates a subscription that waits for the payer's approval, and returns its id and approve link. The approve link
+     * must be an https address on PayPal's web host for this API base (www.paypal.com or www.sandbox.paypal.com).
+     * Throws TypeError for bad input (no request is made), PayPalRequestRefusedError for a 4xx answer, and
+     * ProviderUnavailableError for any other failure. */
+    createSubscription(request: CreateSubscriptionRequest): Promise<{
+        id: string;
+        approveUrl: string;
+    }>;
     private dropToken;
     private accessToken;
     private requestToken;
