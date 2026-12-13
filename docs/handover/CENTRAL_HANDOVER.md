@@ -131,7 +131,7 @@ Both deny `/metrics`, `/internal/` and `/v1/admin` (exact and sub-paths) with 40
 
 ## 8. Database (target)
 
-- One physical PostgreSQL database for all sites, with per-product schemas and one migration ledger (issue #140). Owner direction: all sites use the same database.
+- One physical PostgreSQL database for all sites, with per-product schemas and one migration ledger (issue #140). Owner direction (2026-11-18, repeated 2026-12-10): all apps use the same database; no app gets a separate one. Still open: whether Logto keeps its own database.
 - Current state: Logto's data is in the Docker PostgreSQL 17 container. Titan Desk and AI FSM each have their own database on host PostgreSQL 13 (`titan_desk`, `ai_fsm`). OPEN: which instance hosts the single database, and how the Titan Desk and AI FSM data moves into it.
 - Migrations: apply in order, each in its own transaction. Current repo chain 0001–0036 (0029 retired).
 - Migration 0031 (front desk sites), 0032 (provisioned state), 0033 (session revocation scheduled), 0034 (privacy ledger), 0035 (central session sealed ID token), 0036 (purge of pre-seal login-state rows, issue #11).
