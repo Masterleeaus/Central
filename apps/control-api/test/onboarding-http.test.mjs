@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
 import { createOnboardingHandler, readOnboardingGate } from '../src/onboarding-http.mjs';
-import { createOperatorPlane, ONBOARDING_COMMAND_KINDS } from '../src/operator-config.mjs';
+import { createOperatorPlane, ONBOARDING_COMMAND_KINDS, readOnboardingProductGates, onboardingStuckLogger } from '../src/operator-config.mjs';
 import { createCentralHandler } from '../src/app.mjs';
 import { createMetrics } from '../src/metrics.mjs';
 import { OnboardingService, OnboardingError } from '../../../packages/control-plane/dist/index.js';
@@ -171,7 +171,7 @@ test('authentication, method, query, media type and size are checked before the 
 
 test('service errors map to fixed codes; unexpected errors are 503 with no detail', async () => {
   const cases = [['invalid_request', 400], ['unauthenticated', 401], ['owner_proof_rejected', 403], ['not_found', 404], ['idempotency_conflict', 409],
-    ['invalid_state', 409], ['rolled_back', 409], ['stale_revision', 409], ['duplicate', 409]];
+    ['invalid_state', 409], ['rolled_back', 409], ['stale_revision', 409], ['duplicate', 409], ['retry_limit', 409]];
   for (const [code, status] of cases) {
     const { h } = handler({ service: fakeService({ start: new OnboardingError(code, 'secret detail') }) });
     const r = await call(h, 'POST', '/v1/onboarding', { token: 'owner-token', body: REQUEST });
@@ -210,4 +210,24 @@ test('end to end with the real service: another owner cannot read or prove the o
   assert.equal((await call(h, 'POST', `/v1/onboarding/${id}/owner-proof`, { token: 'owner-token', body: { evidence: 'bad' } })).status, 403);
   const proved = await call(h, 'POST', `/v1/onboarding/${id}/owner-proof`, { token: 'owner-token', body: { evidence: 'good' } });
   assert.equal(proved.json.onboarding.state, 'verified');
+});
+
+test('optional onboarding products are off by default and on only when origin and audience are both set', () => {
+  assert.deepEqual({ ...readOnboardingProductGates({}) }, { scheduledEnabled: false, syncedEnabled: false, soloEnabled: false });
+  const synced = { TITAN_SYNCED_ORIGIN: 'https://synced.example.test', TITAN_SYNCED_AUDIENCE: 'urn:titan-central:app:synced' };
+  const solo = { TITAN_SOLO_ORIGIN: 'https://solo.example.test', TITAN_SOLO_AUDIENCE: 'urn:titan-central:app:solo' };
+  assert.deepEqual({ ...readOnboardingProductGates(synced) }, { scheduledEnabled: false, syncedEnabled: true, soloEnabled: false });
+  assert.deepEqual({ ...readOnboardingProductGates(solo) }, { scheduledEnabled: false, syncedEnabled: false, soloEnabled: true });
+  assert.equal(readOnboardingProductGates({ TITAN_SYNCED_ORIGIN: synced.TITAN_SYNCED_ORIGIN }).syncedEnabled, false, 'origin alone');
+  assert.equal(readOnboardingProductGates({ TITAN_SOLO_AUDIENCE: solo.TITAN_SOLO_AUDIENCE }).soloEnabled, false, 'audience alone');
+  assert.equal(readOnboardingProductGates({ TITAN_SYNCED_ORIGIN: '', TITAN_SYNCED_AUDIENCE: '' }).syncedEnabled, false, 'empty');
+  const scheduled = { TITAN_SCHEDULED_ORIGIN: 'https://scheduled.example.test', TITAN_SCHEDULED_AUDIENCE: 'urn:titan-central:app:scheduled', TITAN_PRODUCT_TRUSTED_ORIGINS: 'https://scheduled.example.test' };
+  assert.equal(readOnboardingProductGates(scheduled).scheduledEnabled, true);
+});
+
+test('the stuck onboarding log line carries ids, products, attempts and codes only', () => {
+  const logs = [];
+  onboardingStuckLogger((event, fields) => logs.push([event, fields]))({ onboardingId: ID, organisationId: ORG, maxProductAttempts: 5,
+    products: [{ application: 'field', attempts: 5, failureCode: 'provisioning_unavailable' }, { application: 'solo', attempts: 6, failureCode: null }] });
+  assert.deepEqual(logs, [['onboarding_stuck_failed', { onboarding_id: ID, organisation_id: ORG, max_attempts: 5, products: 'field:5:provisioning_unavailable,solo:6:none' }]]);
 });

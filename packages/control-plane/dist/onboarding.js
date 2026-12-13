@@ -17,14 +17,19 @@
  * email: there is no email field, and the request is refused if one is supplied. A pre-existing product account
  * is linked only with a product-signed assertion, verified by the same path as issue #37.
  *
- * Scheduled. 'scheduled' is an optional fourth product, as elsewhere in Central. It is refused unless the service is
- * built with { scheduledEnabled: true }, which the API does only when Scheduled is configured (TITAN_SCHEDULED_ORIGIN).
+ * Scheduled, Synced and Solo. Optional products, as elsewhere in Central. Each is refused unless the service is built
+ * with { scheduledEnabled: true }, { syncedEnabled: true } or { soloEnabled: true }, which the API does only when that
+ * product is configured (its origin and audience). Synced and Solo need migration 0046 (and 0045 for their entitlements).
+ *
+ * Retry cap. A failed onboarding resumes only while every unfinished product has had fewer than maxProductAttempts
+ * attempts (default 5). At the cap, provision refuses with retry_limit and reports the onboarding through onStuck; the
+ * operator then rolls it back or fixes the cause and starts a new onboarding.
  */
 import { createHash } from 'node:crypto';
 import { LinkReviewRequired } from './provisioning.js';
 export const ONBOARDING_STATES = ['pending', 'verified', 'provisioned', 'failed'];
-/** Products an onboarding can select. 'scheduled' is accepted only when the service enables Scheduled. */
-export const ONBOARDING_APPLICATIONS = ['desk', 'field', 'academy', 'scheduled'];
+/** Products an onboarding can select. 'scheduled', 'synced' and 'solo' are accepted only when the service enables them. */
+export const ONBOARDING_APPLICATIONS = ['desk', 'field', 'academy', 'scheduled', 'synced', 'solo'];
 const LEGACY_ONBOARDING_APPLICATIONS = ['desk', 'field', 'academy'];
 const ALLOWED = {
     pending: ['verified', 'failed'],
@@ -49,6 +54,7 @@ export class OnboardingError extends Error {
         this.name = 'OnboardingError';
     }
 }
+export const DEFAULT_MAX_PRODUCT_ATTEMPTS = 5;
 const KEYS = new Set(['idempotencyKey', 'logtoOrganisationId', 'organisationName', 'products', 'existingAccounts']);
 const CONTROL = /[\x00-\x1f\x7f]/;
 const JWS = /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
@@ -144,9 +150,30 @@ function assertOwner(owner) {
 export class OnboardingService {
     deps;
     allowed;
+    maxAttempts;
     constructor(deps) {
         this.deps = deps;
-        this.allowed = deps.scheduledEnabled === true ? ONBOARDING_APPLICATIONS : LEGACY_ONBOARDING_APPLICATIONS;
+        const optional = {
+            scheduled: deps.scheduledEnabled === true, synced: deps.syncedEnabled === true, solo: deps.soloEnabled === true,
+        };
+        this.allowed = ONBOARDING_APPLICATIONS.filter((app) => LEGACY_ONBOARDING_APPLICATIONS.includes(app) || optional[app] === true);
+        const max = deps.maxProductAttempts ?? DEFAULT_MAX_PRODUCT_ATTEMPTS;
+        if (!Number.isSafeInteger(max) || max < 1 || max > 100)
+            throw new TypeError('maxProductAttempts must be a whole number from 1 to 100');
+        this.maxAttempts = max;
+    }
+    /** Products of a failed onboarding that reached the retry cap without succeeding. */
+    exhausted(row, results) {
+        return [...results].filter((p) => row.products.includes(p.application) && p.outcome !== 'succeeded' && p.attempts >= this.maxAttempts);
+    }
+    reportStuck(row, products) {
+        try {
+            this.deps.onStuck?.({
+                onboardingId: row.id, organisationId: row.organisationId, maxProductAttempts: this.maxAttempts,
+                products: products.map((p) => ({ application: p.application, attempts: p.attempts, failureCode: p.failureCode ?? null })),
+            });
+        }
+        catch { /* reporting never changes the outcome */ }
     }
     /** Starts an onboarding. Calling it again with the same key and request returns the same record and writes nothing. */
     async start(owner, input) {
@@ -214,6 +241,13 @@ export class OnboardingService {
             return row;
         if (row.state === 'pending')
             throw new OnboardingError('invalid_state', 'owner identity proof is required before provisioning');
+        if (row.state === 'failed') {
+            const stuck = this.exhausted(row, await this.deps.store.products(row.id));
+            if (stuck.length > 0) {
+                this.reportStuck(row, stuck);
+                throw new OnboardingError('retry_limit', 'a product reached the retry limit; roll the onboarding back');
+            }
+        }
         const resumeCtx = { actorSubject: operator.logtoSubject, requestId: derivedUuid('request', row.id, 'resume', String(row.revision)) };
         if (row.state === 'failed')
             row = await this.transition(row, { to: 'verified' }, resumeCtx);
@@ -232,8 +266,13 @@ export class OnboardingService {
         }
         const allSucceeded = row.products.every((app) => prior.get(app)?.outcome === 'succeeded');
         const ctxFinal = { actorSubject: operator.logtoSubject, requestId: derivedUuid('request', row.id, 'final', String(row.revision)) };
-        if (!allSucceeded)
-            return this.transition(row, { to: 'failed', failureCode: 'product_provisioning_failed' }, ctxFinal);
+        if (!allSucceeded) {
+            const failed = await this.transition(row, { to: 'failed', failureCode: 'product_provisioning_failed' }, ctxFinal);
+            const stuck = this.exhausted(failed, prior.values());
+            if (stuck.length > 0)
+                this.reportStuck(failed, stuck);
+            return failed;
+        }
         return this.transition(row, { to: 'provisioned' }, ctxFinal);
     }
     /** Revokes what this onboarding granted and marks it rolled back. Only a failed onboarding can be rolled back, and it cannot resume after. */
@@ -277,6 +316,17 @@ export class OnboardingService {
         if (row.organisationId !== organisationId)
             throw new OnboardingError('not_found', 'onboarding not found');
         return { ...row, productResults: await this.deps.store.products(row.id) };
+    }
+    /** The onboarding of an organisation with its per-product results, or undefined when it has none. Read-only; used by
+     * the support console (issue #39), which shows it as Central's recorded status. Never returns another organisation's record. */
+    async progressForOrganisationId(organisationId) {
+        const find = this.deps.store.findByOrganisation;
+        if (typeof find !== 'function')
+            throw new TypeError('onboarding store cannot look up by organisation');
+        const row = await find.call(this.deps.store, organisationId);
+        if (!row)
+            return undefined;
+        return this.progressForOrganisation(organisationId, row.id);
     }
     async requireById(id) {
         const row = await this.deps.store.findById(id);

@@ -22,9 +22,13 @@ Operator routes need the same operator authority as `/v1/admin`. Errors are fixe
 
 The owner proves control by sending a product-signed link assertion, checked by the existing LinkAssertionVerifier (no new crypto). Evidence is JSON with exactly `applicationId`, `localUserId`, `localAccountId` and `assertion`. The assertion's subject and organisation must be the onboarding's own. Its nonce is spent, so an assertion works once. The stored digest covers the onboarding, the product's key set, the nonce and the assertion hash.
 
-## Scheduled
+## Scheduled, Synced and Solo
 
-Scheduled is a fourth product. It is off unless `TITAN_SCHEDULED_ORIGIN` and `TITAN_SCHEDULED_AUDIENCE` are set (the same gate as `scheduled-settings.mjs`). When off, start and provision refuse it and the provisioner refuses Scheduled commands. Migration 0039 lets the database accept `scheduled` in onboarding, entitlement, link and link review rows. Central sign-in eligibility still counts only Field, Desk and Academy entitlements.
+Scheduled, Synced and Solo are optional products. Each is off unless its origin and audience are both set: `TITAN_SCHEDULED_ORIGIN` and `TITAN_SCHEDULED_AUDIENCE` (validated by `scheduled-settings.mjs`), `TITAN_SYNCED_ORIGIN` and `TITAN_SYNCED_AUDIENCE`, `TITAN_SOLO_ORIGIN` and `TITAN_SOLO_AUDIENCE` (`readOnboardingProductGates` in operator-config.mjs). When off, start and provision refuse it and the provisioner refuses its commands. Migration 0039 lets the database accept `scheduled`; migration 0045 accepts `synced` and `solo` entitlements and links, and migration 0046 accepts them as onboarding products (up to six). Central sign-in (discovery and the selected-company recheck) accepts an active or trialing entitlement for any of the six products, so a company whose only plan is Scheduled, Synced or Solo can sign in.
+
+## Retry cap
+
+A failed onboarding resumes only while every unfinished product has had fewer than 5 attempts (`DEFAULT_MAX_PRODUCT_ATTEMPTS`, option `maxProductAttempts`). At the cap, provision answers 409 `retry_limit` and makes no provisioning call. When a product reaches the cap, and on each refused retry, Central logs `onboarding_stuck_failed` with the onboarding id, company id, and each stuck product's name, attempt count and failure code. The way out is rollback, then a new onboarding once the cause is fixed. There is no backoff and no automatic alert; the log line is what to alert on.
 
 ## Steps (as designed in code)
 
@@ -75,9 +79,11 @@ Lower-level provisioning in apps/control-api/src (admin.mjs, operator-config.mjs
 3. Done: composition in operator-config.mjs (OnboardingService, Postgres store, TrustedProvisioningService, CentralProvisioner, Logto checks), limited to the command kinds onboarding needs.
 4. No product-side reporting. The per-product result is produced by the central provisioner. Nothing lets a product report its own success or failure.
 5. Done: owner progress over HTTP (`GET /v1/onboarding/{id}`).
-6. No retry policy beyond manual resume. No limit on attempts, no backoff, no alert on a stuck failed onboarding.
+6. Partly done: a retry cap (5 attempts per product) and the `onboarding_stuck_failed` log line. Still missing: backoff, and an alert wired to that log line (an operations task).
 7. No end-to-end test. No test runs the full flow from start to provisioned through real routes, with a real database and Logto.
-8. No support or operator process for rollback in the runbook.
+8. Partly done: deploy/GO_LIVE.md "Optional: turn on onboarding" says how to find a stuck onboarding and roll it back. No fuller support runbook.
+9. Done: Synced and Solo as onboarding products (migration 0046), gated like Scheduled. Done: sign-in recheck accepts every product's entitlement, matching discovery.
+10. Onboarding grants each product an entitlement with no features. The plan (billing) grants the features, including `session:open`; onboarding alone does not open a session.
 
 ## Owner decisions needed
 
@@ -85,9 +91,9 @@ These change behaviour. Each one has a default in the code or in this note, so w
 
 1. Owner proof evidence. What counts as proof that the owner controls the identity: a fresh Logto login, a one-time code sent to a verified address, or an operator check? The code leaves this open. Default in code now: a product-signed link assertion for the owner's own product account, recorded as a digest. A fresh Logto session alone is not accepted.
 2. Who can start an onboarding. The operator only, or the customer through self-serve? Default in code: the owner can start and prove, the operator alone can provision and roll back.
-3. Products in the first release. Code allows desk, field and academy, and Scheduled when Scheduled is configured. Confirm which are in scope.
+3. Products in the first release. Code allows desk, field and academy, and Scheduled, Synced and Solo when each is configured. Confirm which are in scope.
 4. Existing account linking. Include it in the first release, or defer? It needs a product-signed assertion from each product. Default in this note: defer, so the first flow creates new accounts only.
-5. Rollback policy. Only an operator can roll back, and only once, from failed. Confirm this, and say what happens to a customer who never resolves a failed onboarding.
+5. Rollback policy. Only an operator can roll back, and only once, from failed. Confirm this, and say what happens to a customer who never resolves a failed onboarding. The retry cap (5) is a default; confirm it.
 6. Required business fields. Code accepts only the organisation name and the Logto organisation ID. Confirm no other field (for example country or billing contact) is needed now.
 7. Audit retention. How long titan.onboarding_events is kept.
 

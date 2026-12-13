@@ -200,7 +200,7 @@ test('plans are per app: one subscription never revokes an application another s
   await h.send(ev('s2', 'active', { subscription: 'sub_super', plan: 'supercharged_unlimited_ai', periodEndsAt: '2026-12-10T00:00:00.000Z', occurred: '2026-11-02T00:00:00Z' }));
   assert.equal(h.field().state, 'active');
   assert.equal(h.desk().state, 'active');
-  assert.deepEqual([...h.desk().features].sort(), ['agents:read', 'communications:read', 'session:open']);
+  assert.deepEqual([...h.desk().features].sort(), ['agents:read', 'communications:read', 'session:continue', 'session:open']);
   const fieldRevision = h.field().revision;
   // Cancelling the Supercharged subscription now revokes desk only; Sorted keeps its access and its sessions.
   const out = await h.send(ev('s3', 'cancelled', { subscription: 'sub_super', plan: 'supercharged_unlimited_ai', occurred: '2026-11-03T00:00:00Z' }));
@@ -237,7 +237,7 @@ test('with canonicalGrants, Scheduled, Synced and Solo plans grant through the p
   });
   const send = (body) => lc.handle(deliver(body));
   const row = (app) => db.state.entitlements.find(e => e.application_id === app);
-  const granted = { scheduled: ['bookings:read', 'session:open'], synced: ['session:open'], solo: ['session:open'] };
+  const granted = { scheduled: ['bookings:read', 'session:continue', 'session:open'], synced: ['session:continue', 'session:open'], solo: ['session:continue', 'session:open'] };
   for (const [app, plan] of [['scheduled', 'scheduled_standard_ai'], ['synced', 'synced_byo_keys'], ['solo', 'solo_unlimited_ai']]) {
     const out = await send(ev(`g-${app}`, 'active', { subscription: `sub_${app}`, plan, periodEndsAt: '2026-12-01T00:00:00.000Z', occurred: '2026-11-01T00:00:00Z' }));
     assert.deepEqual(out, { status: 'applied', mutations: 1 }, app);

@@ -263,6 +263,55 @@ Check it [admin]: sign in as a company administrator, open "Company admin" on th
 address and confirm the email arrives. The person shows as Invited until they first sign in at Central, then Active.
 To turn the page off, change the line to `TITAN_CENTRAL_ADMIN_ENABLED=0` and restart.
 
+## Optional [root]: turn on onboarding
+
+Onboarding (`/v1/onboarding`) lets a new company start, prove its owner, and have the operator create its access to
+the apps it chose. It stays off until you turn it on. It needs the operator settings (`TITAN_OPERATOR_*`,
+`TITAN_LOGTO_*`), link keys (`TITAN_LINK_KEYS_FILE` or `TITAN_LINK_KEYS_JSON`) and migrations 0017, 0039, 0045 and
+0046 (Step 5 applies them). Scheduled, Synced and Solo are offered only when that app's origin and audience are both
+set. Central refuses to start with onboarding on if the operator settings, database or link keys are missing.
+
+```sh
+sed -i 's|^#\? \?TITAN_ONBOARDING_ENABLED=.*|TITAN_ONBOARDING_ENABLED=1|' /etc/titan-central/central.env
+grep -q '^TITAN_ONBOARDING_ENABLED=1$' /etc/titan-central/central.env || echo 'TITAN_ONBOARDING_ENABLED=1' >> /etc/titan-central/central.env
+systemctl restart titan-central.service
+sleep 3
+systemctl --no-pager status titan-central.service
+curl --fail http://127.0.0.1:3102/healthz
+```
+
+A product that fails 5 times stops retrying. The log then shows `onboarding_stuck_failed` with the onboarding and
+company ids; roll that onboarding back (`POST /v1/onboarding/{id}/rollback`) and start again once the cause is fixed.
+To check for it: `journalctl -u titan-central.service --since today | grep onboarding_stuck_failed`. To turn
+onboarding off, change the line to `TITAN_ONBOARDING_ENABLED=0` and restart.
+
+## Optional [root]: turn on the support console
+
+The support console (`/v1/support/`) lets support staff look up a company and see its apps, entitlements, setup
+progress and recent activity, for 10 minutes per grant. Support staff can only look; changes happen on the company
+admin page or by the operator. It needs the operator settings and a Logto role for support staff [admin]: in the
+operator organisation, create a role (for example "Support"), give it to support staff, and copy its role id.
+
+Then [root], generate the grant key on the server and set both values. Replace `ROLE_ID` with the copied id (several
+ids are separated by commas):
+
+```sh
+KEY="$(openssl rand -hex 32)"
+sed -i "s|^#\? \?TITAN_SUPPORT_ROLE_IDS=.*|TITAN_SUPPORT_ROLE_IDS=ROLE_ID|" /etc/titan-central/central.env
+sed -i "s|^#\? \?TITAN_SUPPORT_GRANT_KEY=.*|TITAN_SUPPORT_GRANT_KEY=$KEY|" /etc/titan-central/central.env
+unset KEY
+grep -q '^TITAN_SUPPORT_ROLE_IDS=' /etc/titan-central/central.env || echo 'missing TITAN_SUPPORT_ROLE_IDS line: add it'
+grep -q '^TITAN_SUPPORT_GRANT_KEY=' /etc/titan-central/central.env || echo 'missing TITAN_SUPPORT_GRANT_KEY line: add it'
+systemctl restart titan-central.service
+sleep 3
+systemctl --no-pager status titan-central.service
+curl --fail http://127.0.0.1:3102/healthz
+```
+
+Optional: set `TITAN_SUPPORT_PRODUCT_PROBES=1` the same way to show each app's live health. Without it, app health
+shows as not integrated. Setup progress always comes from Central's own onboarding record and is marked "cached". To
+turn the console off, comment out both support lines and restart. Details: [SUPPORT_CONSOLE.md](../docs/SUPPORT_CONSOLE.md).
+
 ## Step 9 [root]: hand each app its settings
 
 Each product file in `/etc/titan-central/logto/` belongs to one app: `supercharged.env`, `sorted.env`, `lms.env`,
@@ -352,7 +401,7 @@ prices are the owner's decision of 2026-12-13 ([plans and prices](../docs/SUBSCR
    | `solo_unlimited_ai` | 149 | | |
 
    Know before you sell: Sorted, Supercharged and Skilled plans grant access in Central. Scheduled, Synced and Solo
-   plans grant access (session:open, and bookings:read for Scheduled) only for the apps listed in
+   plans grant access (session:open and session:continue, and bookings:read for Scheduled) only for the apps listed in
    `TITAN_BILLING_CANONICAL_GRANTS` in central.env, for example `TITAN_BILLING_CANONICAL_GRANTS=scheduled,synced,solo`.
    Unset, they are recorded and grant nothing. It needs migrations 0039 and 0045 (Step 5); Central refuses to start
    if the database does not allow a listed app. Front Desk plans change the site's plan level only after

@@ -11,7 +11,7 @@ import { createOnboardingHandler, readOnboardingGate } from './onboarding-http.m
 import { readScheduledSettings } from './scheduled-settings.mjs';
 import { randomUUID } from 'node:crypto';
 import { createAdminHandler, createLogtoOperatorAuthoriser, OPERATOR_COMMAND_KINDS } from './admin.mjs';
-import { createSupportHandler, createPostgresSupportStore } from './support.mjs';
+import { createSupportHandler, createPostgresSupportStore, createSupportOnboardingProgress } from './support.mjs';
 import { createProbeProductStatus } from './support-product-status.mjs';
 import { findOrganisationById, recordActivityInOwnTransaction } from '../../../packages/control-plane/dist/index.js';
 import { readOrganisationAccess, createTenantAdministrationAuthorizer, createPostgresTenantAdministrationStore } from '../../../packages/control-plane/dist/administration.js';
@@ -184,20 +184,45 @@ function createOperatorProvisioning({ pool, logto, linkKeySets }) {
  * links existing accounts and, on rollback, revokes them. Nothing else. */
 export const ONBOARDING_COMMAND_KINDS = Object.freeze(['identity', 'organisation', 'membership', 'entitlement', 'link', 'entitlement_update', 'link_revoke']);
 
+/** Optional onboarding products (issue #41), each off unless that product is configured on Central:
+ *   scheduled  TITAN_SCHEDULED_ORIGIN and TITAN_SCHEDULED_AUDIENCE (validated by readScheduledSettings)
+ *   synced     TITAN_SYNCED_ORIGIN and TITAN_SYNCED_AUDIENCE
+ *   solo       TITAN_SOLO_ORIGIN and TITAN_SOLO_AUDIENCE
+ * The Synced and Solo values are validated at startup by the product registry (origins) and the access check
+ * (audiences). Onboarding them needs migrations 0045 and 0046. */
+export function readOnboardingProductGates(env) {
+  return Object.freeze({
+    scheduledEnabled: readScheduledSettings(env) !== null,
+    syncedEnabled: present(env.TITAN_SYNCED_ORIGIN) && present(env.TITAN_SYNCED_AUDIENCE),
+    soloEnabled: present(env.TITAN_SOLO_ORIGIN) && present(env.TITAN_SOLO_AUDIENCE),
+  });
+}
+
 /** Onboarding service (issue #41) on the trusted provisioning path. The owner proof and account links are both
  * checked by the link assertion verifier, so a proof is a product-signed assertion and its nonce is spent once.
- * Scheduled is accepted only when Scheduled is configured (TITAN_SCHEDULED_ORIGIN and TITAN_SCHEDULED_AUDIENCE). */
+ * Scheduled, Synced and Solo are accepted only when configured (readOnboardingProductGates). An onboarding that reaches
+ * the retry cap is logged as onboarding_stuck_failed (ids, products, attempts and failure codes only). */
 function createOnboarding({ env, pool, logto, linkKeySets, verifyToken, authoriseOperator, logger }) {
-  const scheduledEnabled = readScheduledSettings(env) !== null;
+  const gates = readOnboardingProductGates(env);
   const assertionVerifier = new LinkAssertionVerifier(linkKeySets, createPostgresLinkNonceStore(pool));
   const authorize = async (actor, command) => actor?.operatorAuthorityVerified === true && ONBOARDING_COMMAND_KINDS.includes(command?.kind);
   const provisioner = new TrustedProvisioningService(
-    new CentralProvisioner(pool, { scheduled: scheduledEnabled }), logto, authorize, createPostgresCanonicalResolver(pool), verifyLinkCommand(assertionVerifier),
+    new CentralProvisioner(pool, { scheduled: gates.scheduledEnabled, synced: gates.syncedEnabled, solo: gates.soloEnabled }),
+    logto, authorize, createPostgresCanonicalResolver(pool), verifyLinkCommand(assertionVerifier),
   );
   const service = new OnboardingService({
-    store: new PostgresOnboardingStore(pool), provisioner, ownerProof: createLinkAssertionOwnerProofVerifier(assertionVerifier), scheduledEnabled,
+    store: new PostgresOnboardingStore(pool), provisioner, ownerProof: createLinkAssertionOwnerProofVerifier(assertionVerifier), ...gates,
+    onStuck: onboardingStuckLogger(logger),
   });
   return createOnboardingHandler({ verifyToken, authoriseOperator, service, logger });
+}
+
+/** The "onboarding stuck in failed" log line. Carries no names, subjects or error text. */
+export function onboardingStuckLogger(logger) {
+  return (report) => logger('onboarding_stuck_failed', {
+    onboarding_id: report.onboardingId, organisation_id: report.organisationId, max_attempts: report.maxProductAttempts,
+    products: report.products.map((p) => `${p.application}:${p.attempts}:${p.failureCode ?? 'none'}`).join(','),
+  });
 }
 
 /** Tenant mutation path (POST /v1/admin/tenant/provision): membership and membership_update only. The authority is
@@ -279,6 +304,8 @@ export function createOperatorPlane({ env, verifyToken, metrics, logger = () => 
     // Off unless TITAN_SUPPORT_PRODUCT_PROBES=1. Probes go only to origins in the validated registry. They use plain
     // fetch, not timedFetch, so they are not counted as Logto calls.
     productStatus: support.productProbes ? createProbeProductStatus({ registry: productRegistry, fetch: fetcher ?? fetch }) : undefined,
+    // Central's recorded onboarding progress per product (issue #39), shown as cached. Read-only.
+    onboardingProgress: createSupportOnboardingProgress(pool),
   }) : null;
   const adminHandler = createAdminHandler({
     verifyToken, authoriseOperator, provision, provisionTenant, readOrganisation,

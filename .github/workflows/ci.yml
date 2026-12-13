@@ -256,9 +256,12 @@ jobs:
       - name: Smart Task usage counters and plan lookup (SQL, migration 0044)
         run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/smart_task_limits_0044.sql "$TITAN_CI_DATABASE_URL"
 
-      # Synced and Solo ids (migration 0045). Widening only; onboarding stays as it was. One transaction that rolls back.
+      # Synced and Solo ids (migration 0045). Widening only; onboarding is widened by 0046. One transaction that rolls back.
       - name: Synced and Solo entitlements, links, revocations and activity (SQL, migration 0045)
         run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/canonical_products_0045.sql "$TITAN_CI_DATABASE_URL"
+      # Synced and Solo as onboarding products (migration 0046, issue #41). One transaction that rolls back.
+      - name: Onboarding Synced and Solo products (SQL, migration 0046)
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/onboarding_synced_solo_0046.sql "$TITAN_CI_DATABASE_URL"
 
       - name: Central browser session access-reduction revocation
         run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/central_session_access_revocation.sql "$TITAN_CI_DATABASE_URL"
