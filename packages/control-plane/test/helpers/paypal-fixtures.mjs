@@ -47,3 +47,39 @@ export function subscriptionEvent({
   if (createTime !== null) event.create_time = createTime;
   return event;
 }
+
+/** A PAYMENT.SALE.COMPLETED event body (a renewal payment). Only billing_agreement_id is read by the adapter. */
+export function saleCompletedEvent({
+  eventId = `WH-${randomUUID().slice(0, 8).toUpperCase()}`, createTime = '2026-12-01T10:00:05Z', subscriptionId = 'I-BW452GLLEP1G',
+} = {}) {
+  const resource = { id: '80021663DE681814L', state: 'completed', amount: { total: '29.00', currency: 'AUD' } };
+  if (subscriptionId !== null) resource.billing_agreement_id = subscriptionId;
+  const event = { id: eventId, event_type: 'PAYMENT.SALE.COMPLETED', resource_type: 'sale', resource };
+  if (createTime !== null) event.create_time = createTime;
+  return event;
+}
+
+/** A fake PayPal REST API on an injected fetch: the token endpoint and GET /v1/billing/subscriptions/{id}.
+ * `subscriptions` maps a subscription id to the resource returned; a missing id answers 404. Records every call. */
+export function fakePayPalApi({ subscriptions = {}, base = 'https://api-m.sandbox.paypal.com', expiresIn = 32400, failToken = false, failRead = false, certificate } = {}) {
+  const calls = [];
+  let issued = 0;
+  const response = (status, body) => ({ ok: status >= 200 && status < 300, status, headers: { get: () => null }, text: async () => (typeof body === 'string' ? body : JSON.stringify(body)) });
+  const fetch = async (url, init = {}) => {
+    calls.push({ url, method: init.method ?? 'GET', redirect: init.redirect, hasSignal: init.signal instanceof AbortSignal, authorization: init.headers?.authorization, body: init.body });
+    if (certificate && url.includes('/v1/notifications/certs/')) return response(200, certificate);
+    if (url === `${base}/v1/oauth2/token`) {
+      if (failToken) throw new Error('network down');
+      issued++;
+      return response(200, { access_token: `A21AAtoken${issued}`, token_type: 'Bearer', expires_in: expiresIn });
+    }
+    const prefix = `${base}/v1/billing/subscriptions/`;
+    if (url.startsWith(prefix)) {
+      if (failRead) throw new Error('network down');
+      const id = url.slice(prefix.length);
+      return Object.prototype.hasOwnProperty.call(subscriptions, id) ? response(200, subscriptions[id]) : response(404, { name: 'RESOURCE_NOT_FOUND' });
+    }
+    return response(404, {});
+  };
+  return { fetch, calls, apiCalls: () => calls.filter((c) => c.url.startsWith(base)), set: (id, sub) => { subscriptions[id] = sub; } };
+}

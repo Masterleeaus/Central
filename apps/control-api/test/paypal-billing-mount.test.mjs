@@ -5,20 +5,43 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
+import { readFile } from 'node:fs/promises';
 import {
-  createPayPalBillingMount, readBillingProviderGate, readPayPalBillingSettings, verifyBillingTablesReady, PAYPAL_WEBHOOK_PATH,
+  createPayPalBillingMount, readBillingProviderGate, readPayPalBillingSettings, verifyBillingTablesReady, checkClientSecretFile, PAYPAL_WEBHOOK_PATH,
 } from '../src/paypal-billing-mount.mjs';
 import { startCentralService } from '../src/server.mjs';
 import { SubscriptionLifecycle } from '../../../packages/control-plane/dist/index.js';
-import { paypalSigner, subscriptionEvent, WEBHOOK_ID, CERT_URL, PAYPAL_PLAN, ORG } from '../../../packages/control-plane/test/helpers/paypal-fixtures.mjs';
+import {
+  paypalSigner, subscriptionEvent, saleCompletedEvent, fakePayPalApi, WEBHOOK_ID, CERT_URL, PAYPAL_PLAN, ORG,
+} from '../../../packages/control-plane/test/helpers/paypal-fixtures.mjs';
 import { memoryLedger } from '../../../packages/control-plane/test/helpers/memory-billing-ledger.mjs';
 import { fakeControlDb } from '../../../packages/control-plane/test/helpers/fake-control-db.mjs';
 
+const SECRET_PATH = '/etc/titan-central/paypal-client-secret';
+const CLIENT_SECRET = 'EGnHDxD_qRPdaLdZz8iCr8N7_MzF-test-only';
 const ON = {
   TITAN_BILLING_PROVIDER: 'paypal',
   TITAN_PAYPAL_WEBHOOK_ID: WEBHOOK_ID,
   TITAN_PAYPAL_PLAN_MAP: JSON.stringify({ [PAYPAL_PLAN]: 'example_field_plus' }),
+  TITAN_PAYPAL_CLIENT_ID: 'AYSq3RDGsmBLJE-test-only',
+  TITAN_PAYPAL_CLIENT_SECRET_FILE: SECRET_PATH,
 };
+/** A fake secret file: stat and readFile for SECRET_PATH only. */
+function secretFs({ mode = 0o100600, content = `${CLIENT_SECRET}\n`, missing = false, directory = false } = {}) {
+  const reads = [];
+  return {
+    reads,
+    stat: async (path) => {
+      if (missing || path !== SECRET_PATH) { const e = new Error(`ENOENT ${path}`); e.code = 'ENOENT'; throw e; }
+      return { mode, isFile: () => !directory };
+    },
+    readFile: async (path) => {
+      reads.push(path);
+      if (missing || path !== SECRET_PATH) { const e = new Error('ENOENT'); e.code = 'ENOENT'; throw e; }
+      return content;
+    },
+  };
+}
 const signer = paypalSigner();
 const fakePool = () => ({ query: async () => ({ rows: [] }), connect: async () => ({ query: async () => ({ rows: [] }), release() {} }) });
 
@@ -45,6 +68,9 @@ test('when on, one error names every missing or invalid setting and never a valu
     assert.match(error.message, /TITAN_PAYPAL_WEBHOOK_ID/);
     assert.match(error.message, /TITAN_PAYPAL_PLAN_MAP/);
     assert.doesNotMatch(error.message, /TITAN_PAYPAL_GRACE_DAYS/);
+    assert.match(error.message, /TITAN_PAYPAL_CLIENT_ID/);
+    assert.match(error.message, /TITAN_PAYPAL_CLIENT_SECRET_FILE/);
+    assert.doesNotMatch(error.message, /TITAN_PAYPAL_API_BASE/, 'the API base defaults to live');
     return true;
   });
   for (const map of ['not json', '[]', '{}', '{"P-1":"no_such_plan"}', '{"P 1":"example_field_plus"}', '{"P-1":7}']) {
@@ -55,7 +81,10 @@ test('when on, one error names every missing or invalid setting and never a valu
   }
   assert.throws(() => readPayPalBillingSettings({ ...ON, TITAN_PAYPAL_WEBHOOK_ID: 'has spaces in it' }), (error) => !error.message.includes('has spaces'));
   const ok = readPayPalBillingSettings({ ...ON, TITAN_PAYPAL_GRACE_DAYS: '14' });
-  assert.deepEqual(ok, { webhookId: WEBHOOK_ID, planMap: { [PAYPAL_PLAN]: 'example_field_plus' }, gracePeriodDays: 14 });
+  assert.deepEqual(ok, {
+    webhookId: WEBHOOK_ID, planMap: { [PAYPAL_PLAN]: 'example_field_plus' }, gracePeriodDays: 14,
+    apiBase: 'https://api-m.paypal.com', clientId: ON.TITAN_PAYPAL_CLIENT_ID, clientSecretFile: SECRET_PATH,
+  });
   assert.equal(readPayPalBillingSettings(ON).gracePeriodDays, 7);
 });
 
@@ -70,7 +99,7 @@ test('off by default: nothing is checked, fetched or built and no route is mount
 
 test('when on, startup fails closed without a pool, or when the billing tables are not ready', async () => {
   await assert.rejects(createPayPalBillingMount({ env: ON, pool: undefined, verifyReady: async () => {} }), /no Central database pool/);
-  await assert.rejects(createPayPalBillingMount({ env: ON, pool: fakePool(), verifyReady: async () => { throw new Error('permission denied'); } }),
+  await assert.rejects(createPayPalBillingMount({ env: ON, pool: fakePool(), ...secretFs(), verifyReady: async () => { throw new Error('permission denied'); } }),
     /database not ready \(apply migration 0015/);
   await assert.rejects(createPayPalBillingMount({ env: { ...ON, TITAN_PAYPAL_WEBHOOK_ID: '' }, pool: fakePool(), verifyReady: async () => {} }), /TITAN_PAYPAL_WEBHOOK_ID/);
 });
@@ -90,13 +119,13 @@ test('the readiness check reads both billing tables as titan_trusted_writer and 
 });
 
 /** An enabled route on a local HTTP server, with the lifecycle on fakes: in-memory ledger, fake control database. */
-async function enabledRoute({ fetchOptions, lifecycle, clock = () => new Date() } = {}) {
+async function enabledRoute({ fetchOptions, lifecycle, clock = () => new Date(), fetch: fetchOverride, env = ON } = {}) {
   const db = fakeControlDb({ memberships: [{ logto_subject: 'usr_1', organisation_id: ORG }], entitlements: [] });
   const ledger = memoryLedger();
   const logs = [];
-  const f = certFetch(fetchOptions);
+  const f = fetchOverride ?? certFetch(fetchOptions);
   const handler = await createPayPalBillingMount({
-    env: ON, pool: db.pool, fetch: f.fetch, clock, verifyReady: async () => {}, logger: (event, fields) => logs.push({ event, ...fields }),
+    env, pool: db.pool, fetch: f.fetch, clock, verifyReady: async () => {}, logger: (event, fields) => logs.push({ event, ...fields }), ...secretFs(),
     createLifecycle: lifecycle ?? ((options) => new SubscriptionLifecycle({ ...options, ledger })),
   });
   const server = createHttpServer(async (req, res) => { if (!(await handler(req, res))) { res.writeHead(404); res.end(); } });
@@ -185,6 +214,96 @@ test('enabled route: a certificate fetch failure is 503 so PayPal retries; a lif
   } finally { await broken.close(); }
 });
 
+test('startup refuses a bad API base, a missing, loose or empty secret file, and a REPLACE placeholder in the plan map', async () => {
+  for (const base of ['https://api.paypal.com', 'http://api-m.paypal.com', 'https://api-m.paypal.com/', 'https://evil.example']) {
+    assert.throws(() => readPayPalBillingSettings({ ...ON, TITAN_PAYPAL_API_BASE: base }), (e) => /TITAN_PAYPAL_API_BASE/.test(e.message) && !e.message.includes(base), base);
+  }
+  assert.equal(readPayPalBillingSettings({ ...ON, TITAN_PAYPAL_API_BASE: 'https://api-m.sandbox.paypal.com' }).apiBase, 'https://api-m.sandbox.paypal.com');
+  assert.throws(() => readPayPalBillingSettings({ ...ON, TITAN_PAYPAL_CLIENT_ID: 'id with spaces' }), (e) => /TITAN_PAYPAL_CLIENT_ID/.test(e.message) && !e.message.includes('id with spaces'));
+  assert.throws(() => readPayPalBillingSettings({ ...ON, TITAN_PAYPAL_CLIENT_SECRET_FILE: 'relative/secret' }), /TITAN_PAYPAL_CLIENT_SECRET_FILE/);
+
+  // The commented placeholder in deploy/env.example is refused as it stands.
+  const template = await readFile(new URL('../../../deploy/env.example', import.meta.url), 'utf8');
+  const placeholder = template.match(/^# TITAN_PAYPAL_PLAN_MAP=(.*)$/m)[1];
+  assert.match(placeholder, /REPLACE/);
+  assert.throws(() => readPayPalBillingSettings({ ...ON, TITAN_PAYPAL_PLAN_MAP: placeholder }), (e) => /TITAN_PAYPAL_PLAN_MAP/.test(e.message) && /REPLACE/.test(e.message) && !e.message.includes('ASSISTANT'));
+  assert.throws(() => readPayPalBillingSettings({ ...ON, TITAN_PAYPAL_PLAN_MAP: JSON.stringify({ [PAYPAL_PLAN]: 'example_field_plus', 'P-replace_me': 'example_desk_plan' }) }), /still contains REPLACE/);
+
+  const mount = (fs) => createPayPalBillingMount({ env: ON, pool: fakePool(), verifyReady: async () => {}, fetch: certFetch().fetch, ...fs });
+  const refused = [
+    [secretFs({ missing: true }), /TITAN_PAYPAL_CLIENT_SECRET_FILE cannot be read/],
+    [secretFs({ directory: true }), /TITAN_PAYPAL_CLIENT_SECRET_FILE is not a file/],
+    [secretFs({ mode: 0o100644 }), /chmod 600/],
+    [secretFs({ mode: 0o100640 }), /chmod 600/],
+    [secretFs({ mode: 0o100602 }), /chmod 600/],
+    [secretFs({ content: '' }), /does not hold a PayPal client secret/],
+    [secretFs({ content: 'two words\n' }), /does not hold a PayPal client secret/],
+  ];
+  for (const [fs, pattern] of refused) {
+    await assert.rejects(mount(fs), (e) => pattern.test(e.message) && !e.message.includes(CLIENT_SECRET) && !e.message.includes(SECRET_PATH), String(pattern));
+  }
+  await checkClientSecretFile(SECRET_PATH, secretFs({ mode: 0o100400 }));
+  await checkClientSecretFile(SECRET_PATH, secretFs({ content: CLIENT_SECRET }));
+});
+
+/** Route with PayPal's API faked: certificate, token and subscription reads all come from one fake fetch. */
+async function renewalRoute(apiOptions = {}) {
+  const api = fakePayPalApi({ base: 'https://api-m.paypal.com', certificate: signer.certificatePem, ...apiOptions });
+  const route = await enabledRoute({ fetch: api });
+  return { ...route, api };
+}
+
+test('enabled route: a verified renewal fetches the subscription and extends access; a replay is a duplicate', async () => {
+  const resource = subscriptionEvent({ nextBillingTime: '2027-01-01T10:00:00Z' }).resource;
+  const r = await renewalRoute({ subscriptions: { 'I-BW452GLLEP1G': resource } });
+  try {
+    let res = await r.post(signer.deliver(subscriptionEvent({ eventId: 'WH-ACT' })));
+    assert.deepEqual([res.status, await res.json()], [200, { status: 'applied' }]);
+    const field = () => r.db.state.entitlements.find((e) => e.application_id === 'field');
+    assert.equal(field().expires_at, '2026-12-01T10:00:00.000Z');
+    const renewal = signer.deliver(saleCompletedEvent({ eventId: 'WH-REN', createTime: '2026-12-01T10:00:05Z' }));
+    res = await r.post(renewal);
+    assert.deepEqual([res.status, await res.json()], [200, { status: 'applied' }]);
+    assert.equal(field().expires_at, '2027-01-01T10:00:00.000Z', 'periodEndsAt moved to the new next_billing_time');
+    res = await r.post(renewal);
+    assert.deepEqual([res.status, await res.json()], [200, { status: 'duplicate' }]);
+    const calls = r.api.apiCalls();
+    assert.equal(calls.filter((c) => c.url === 'https://api-m.paypal.com/v1/oauth2/token').length, 1, 'one token, cached');
+    assert.equal(calls.filter((c) => c.url === 'https://api-m.paypal.com/v1/billing/subscriptions/I-BW452GLLEP1G').length, 2);
+    const text = JSON.stringify(r.logs);
+    for (const secretish of ['A21AAtoken', CLIENT_SECRET, ON.TITAN_PAYPAL_CLIENT_ID, 'I-BW452GLLEP1G', ORG]) assert.ok(!text.includes(secretish), secretish);
+  } finally { await r.close(); }
+});
+
+test('enabled route: renewal fetch failure is 503 with retry-after, unknown subscription 400, unverified 401 with no fetch', async () => {
+  const down = await renewalRoute({ failRead: true });
+  try {
+    const res = await down.post(signer.deliver(saleCompletedEvent({ eventId: 'WH-DOWN' })));
+    assert.equal(res.status, 503);
+    assert.equal(res.headers.get('retry-after'), '60');
+    assert.deepEqual(await res.json(), { error: 'temporarily_unavailable' });
+    assert.equal(down.ledger.events.size, 0, 'nothing recorded');
+    assert.deepEqual(down.logs.at(-1), { event: 'billing_webhook', provider: 'paypal', outcome: 'unavailable', code: 'paypal_unreachable' });
+  } finally { await down.close(); }
+  const noToken = await renewalRoute({ failToken: true });
+  try {
+    const res = await noToken.post(signer.deliver(saleCompletedEvent()));
+    assert.equal(res.status, 503); await res.text();
+  } finally { await noToken.close(); }
+  const r = await renewalRoute({ subscriptions: {} });
+  try {
+    let res = await r.post(signer.deliver(saleCompletedEvent({ eventId: 'WH-UNK' })));
+    assert.deepEqual([res.status, await res.json()], [400, { error: 'rejected', code: 'invalid_payload' }]);
+    const before = r.api.apiCalls().length;
+    const good = signer.deliver(saleCompletedEvent({ eventId: 'WH-FORGED' }));
+    res = await r.post({ ...good, rawBody: good.rawBody.replace('I-BW452GLLEP1G', 'I-OTHERSUB1') });
+    assert.deepEqual([res.status, (await res.json()).code], [401, 'bad_signature']);
+    res = await r.post({ rawBody: good.rawBody, headers: {} });
+    assert.equal(res.status, 401); await res.text();
+    assert.equal(r.api.apiCalls().length, before, 'no token request and no subscription read for an unverified delivery');
+  } finally { await r.close(); }
+});
+
 // Server wiring.
 const SERVICE_ENV = {
   TITAN_CENTRAL_DATABASE_URL: 'postgresql://unit-test.example/central',
@@ -235,7 +354,7 @@ test('server: provider on with every setting mounts the webhook before the other
   const port = await availablePort();
   const service = await startCentralService({
     env: { ...SERVICE_ENV, ...ON, TITAN_CENTRAL_PORT: String(port) }, loadPg: db.loadPg, verifyToken: async () => ({}),
-    billingMountOptions: { fetch: certFetch().fetch, createLifecycle: (options) => new SubscriptionLifecycle({ ...options, ledger: memoryLedger() }) },
+    billingMountOptions: { fetch: certFetch().fetch, ...secretFs(), createLifecycle: (options) => new SubscriptionLifecycle({ ...options, ledger: memoryLedger() }) },
   });
   try {
     const res = await fetch(`http://127.0.0.1:${port}${PAYPAL_WEBHOOK_PATH}`, { method: 'POST', body: '{}' });

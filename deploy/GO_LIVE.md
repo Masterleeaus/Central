@@ -178,6 +178,65 @@ scp /etc/titan-central/logto/supercharged.env root@SUPERCHARGED_SERVER:/root/cen
 Never paste these files into chat, email, tickets or a repository. The per-app steps, including the Front Desk
 WordPress plugin, are in [Connect your apps](../docs/CONNECT_YOUR_APPS.md).
 
+## Step 10: turn on PayPal billing
+
+Billing stays off until this step. Do it in the PayPal sandbox first (developer.paypal.com, **Sandbox**), then again with
+the **Live** app. Details and every setting are in [SUBSCRIPTIONS.md](../docs/SUBSCRIPTIONS.md#paypal). Before you start,
+the plan catalogue needs real plans for Assistant and Agent Team (an open owner decision; today it holds only `example_*`
+placeholders), because `TITAN_PAYPAL_PLAN_MAP` can only point at plans the catalogue has.
+
+1. [admin] In PayPal, create the two subscription plans: Assistant (A$29 a month) and Agent Team (A$99 a month). Note
+   each plan id (it starts `P-`).
+2. [admin] Under **Webhooks**, add `https://titanzero.pro/billing/paypal/webhook` with these events:
+   `BILLING.SUBSCRIPTION.ACTIVATED`, `BILLING.SUBSCRIPTION.UPDATED`, `BILLING.SUBSCRIPTION.RE-ACTIVATED`,
+   `BILLING.SUBSCRIPTION.SUSPENDED`, `BILLING.SUBSCRIPTION.CANCELLED`, `BILLING.SUBSCRIPTION.EXPIRED`,
+   `BILLING.SUBSCRIPTION.PAYMENT.FAILED` and `PAYMENT.SALE.COMPLETED`. Note the webhook id.
+3. [admin] Under **Apps & Credentials**, create a REST app (or open the existing one). Note its client id; keep the
+   secret page open for the next step. Never paste the secret into chat, email or a ticket.
+4. [root] Run this block. It asks for the secret without showing it, stores it in a file only the service user can
+   read (mode 600), opens the settings file, then backs up the database, applies migration 0015 if it is not applied
+   yet (it asks first), and restarts Central.
+
+In the editor that the block opens, remove the `#` in front of the PayPal lines and set them, then save and close it:
+
+| Setting | Value |
+|---|---|
+| `TITAN_BILLING_PROVIDER` | `paypal` |
+| `TITAN_PAYPAL_WEBHOOK_ID` | The webhook id from 2 |
+| `TITAN_PAYPAL_PLAN_MAP` | `{"<Assistant plan id>":"<catalogue plan>","<Agent Team plan id>":"<catalogue plan>"}`. A plan id still containing `REPLACE` stops Central on purpose. |
+| `TITAN_PAYPAL_CLIENT_ID` | The client id from 3 |
+| `TITAN_PAYPAL_CLIENT_SECRET_FILE` | `/etc/titan-central-secrets/paypal-client-secret` |
+| `TITAN_PAYPAL_API_BASE` | `https://api-m.sandbox.paypal.com` while testing with the sandbox app; delete the line for live |
+
+```sh
+APP=/opt/titan-central/current
+install -d -o root -g titan-central -m 0750 /etc/titan-central-secrets
+read -r -s -p "PayPal REST app secret (not shown): " PP_SECRET; echo
+( umask 077; printf '%s\n' "$PP_SECRET" > /etc/titan-central-secrets/paypal-client-secret )
+unset PP_SECRET
+chown titan-central:titan-central /etc/titan-central-secrets/paypal-client-secret
+chmod 0600 /etc/titan-central-secrets/paypal-client-secret
+nano /etc/titan-central/central.env
+DB="$(sed -n 's/^TITAN_CENTRAL_DATABASE_URL=//p' /etc/titan-central/central.env)"
+pg_dump --format=custom --file="/root/titan-central-$(date +%Y%m%d%H%M).dump" "$DB"
+python3 "$APP/tools/migrate.py" --database-url "$DB" --migrations-dir "$APP/migrations" --dry-run
+read -r -p "Apply these migrations? Type yes (or no if the list is empty): " OK
+[ "$OK" = yes ] && python3 "$APP/tools/migrate.py" --database-url "$DB" --migrations-dir "$APP/migrations"
+unset DB OK
+systemctl restart titan-central.service
+sleep 3
+systemctl --no-pager status titan-central.service
+curl --fail http://127.0.0.1:3102/healthz
+```
+
+If the service does not start, `journalctl -u titan-central.service --since "5 min ago"` names the setting that is
+missing or wrong (never its value). To turn billing off again, put the `#` back in front of `TITAN_BILLING_PROVIDER`
+and restart.
+
+5. [admin] Make a sandbox purchase through the checkout (it sets the subscription's `custom_id` to the organisation id),
+   then check in PayPal's **Webhook events** that each delivery got a 200 answer. The webhook simulator's sample events
+   are not signed for your webhook and are answered 401.
+
 ## Changing an app secret later (issue #99)
 
 Every sign-in app and service client has a secret that Logto keeps. Change one when a person who had it leaves, when it

@@ -7,10 +7,16 @@
  * (paypal-certificate-cache.ts). A missing certificate is a rejection. The `secret` argument is the PayPal webhook id.
  *
  * parse: BILLING.SUBSCRIPTION.* events whose resource is a PayPal subscription. Nothing about the payer, card or
- * payment source is read. Mapping rules are in docs/SUBSCRIPTIONS.md ("Billing provider: PayPal").
+ * payment source is read. Mapping rules are in docs/SUBSCRIPTIONS.md ("PayPal").
+ *
+ * resolve: the lifecycle calls this (after verify) instead of parse. A PAYMENT.SALE.COMPLETED event (a renewal) carries
+ * only the subscription id in resource.billing_agreement_id, so the subscription is fetched from PayPal's API through the
+ * injected `api` and mapped like a subscription event. Every other event goes to parse unchanged. Without `api`, a
+ * renewal is an invalid payload, as before.
  */
 import { createPublicKey, verify as cryptoVerify } from 'node:crypto';
-import { AdapterParseError } from './billing-adapter.js';
+import { AdapterParseError, ProviderUnavailableError } from './billing-adapter.js';
+import { PAYPAL_SUBSCRIPTION_ID, PayPalSubscriptionNotFoundError } from './paypal-api-client.js';
 import { WEBHOOK_TOLERANCE_SECONDS } from './webhook-verifier.js';
 export const PAYPAL_PROVIDER = 'paypal';
 export const PAYPAL_AUTH_ALGORITHM = 'SHA256withRSA';
@@ -77,6 +83,8 @@ function toPlanMap(input) {
     for (const [paypalPlanId, planId] of entries) {
         if (!SAFE_ID.test(paypalPlanId))
             throw new Error('PayPal plan map holds an invalid PayPal plan id');
+        if (/REPLACE/i.test(paypalPlanId))
+            throw new Error('PayPal plan map still holds a placeholder PayPal plan id');
         if (typeof planId !== 'string' || !/^[a-z][a-z0-9_]{0,63}$/.test(planId))
             throw new Error('PayPal plan map holds an invalid catalogue plan id');
         map.set(paypalPlanId, planId);
@@ -171,12 +179,18 @@ export function snapshotFromSubscription(subscription, options) {
 }
 const SUBSCRIPTION_EVENT = /^BILLING\.SUBSCRIPTION\.[A-Z_.-]{1,64}$/;
 const PAYMENT_FAILED = 'BILLING.SUBSCRIPTION.PAYMENT.FAILED';
+export const PAYPAL_RENEWAL_EVENT = 'PAYMENT.SALE.COMPLETED';
+/** The later of two optional ISO times, or undefined when both are missing. */
+function laterOf(...values) {
+    return values.filter((v) => v !== undefined).sort().at(-1);
+}
 export class PayPalBillingAdapter {
     name = PAYPAL_PROVIDER;
     planMap;
     gracePeriodDays;
     tolerance;
     certificateFor;
+    api;
     constructor(options) {
         if (typeof options?.certificateFor !== 'function')
             throw new Error('a PayPal certificate lookup is required');
@@ -185,6 +199,9 @@ export class PayPalBillingAdapter {
         this.gracePeriodDays = options.gracePeriodDays ?? PAYPAL_DEFAULT_GRACE_DAYS;
         gracePeriodMs(this.gracePeriodDays);
         this.tolerance = options.toleranceSeconds ?? WEBHOOK_TOLERANCE_SECONDS;
+        if (options.api !== undefined && typeof options.api?.getSubscription !== 'function')
+            throw new Error('PayPal api must have getSubscription');
+        this.api = options.api;
     }
     verify(request, secret, now) {
         if (typeof secret !== 'string' || !SAFE_ID.test(secret))
@@ -264,12 +281,64 @@ export class PayPalBillingAdapter {
         // move status_update_time for a failed payment or a plan change, so the event time is needed to order those.
         const statusAt = isoOrUndefined(resource['status_update_time'], 'status_update_time');
         const createdAt = isoOrUndefined(body['create_time'], 'create_time');
-        const occurredAt = [statusAt, createdAt].filter((v) => v !== undefined).sort().at(-1);
+        const occurredAt = laterOf(statusAt, createdAt);
         if (!occurredAt)
             throw new AdapterParseError('event has no time');
         const snapshot = snapshotFromSubscription(resource, {
             planMap: this.planMap, occurredAt, paymentFailed: eventType === PAYMENT_FAILED, gracePeriodDays: this.gracePeriodDays,
         });
+        return { provider: PAYPAL_PROVIDER, providerEventId: eventId, subscriptionId, organisationId: customId.toLowerCase(), occurredAt, snapshot };
+    }
+    /** parse, plus renewals. For PAYMENT.SALE.COMPLETED: fetch the subscription named by resource.billing_agreement_id
+     * and map it. providerEventId is the webhook event id; occurredAt is the later of the event's create_time and the
+     * subscription's status_update_time. A subscription PayPal does not know, or one whose custom_id or plan is not
+     * usable, is an AdapterParseError. Any fetch failure is a ProviderUnavailableError (the route answers 503). */
+    async resolve(rawBody) {
+        let body;
+        try {
+            body = record(JSON.parse(rawBody));
+        }
+        catch {
+            throw new AdapterParseError('body is not JSON');
+        }
+        if (body?.['event_type'] !== PAYPAL_RENEWAL_EVENT)
+            return this.parse(rawBody);
+        if (!this.api)
+            throw new AdapterParseError('renewal events need the PayPal API client');
+        const eventId = body['id'];
+        if (typeof eventId !== 'string' || !SAFE_ID.test(eventId))
+            throw new AdapterParseError('event id is missing or invalid');
+        const resource = record(body['resource']);
+        if (!resource)
+            throw new AdapterParseError('resource is missing');
+        const subscriptionId = resource['billing_agreement_id'];
+        if (typeof subscriptionId !== 'string' || !PAYPAL_SUBSCRIPTION_ID.test(subscriptionId))
+            throw new AdapterParseError('billing_agreement_id is not a subscription id');
+        const createdAt = isoOrUndefined(body['create_time'], 'create_time');
+        let subscription;
+        try {
+            subscription = await this.api.getSubscription(subscriptionId);
+        }
+        catch (error) {
+            if (error instanceof PayPalSubscriptionNotFoundError)
+                throw new AdapterParseError('PayPal does not know this subscription');
+            if (error instanceof ProviderUnavailableError)
+                throw error;
+            throw new ProviderUnavailableError('paypal_api_failed');
+        }
+        const fetched = record(subscription);
+        if (!fetched)
+            throw new ProviderUnavailableError('paypal_api_failed');
+        if (fetched['id'] !== subscriptionId)
+            throw new AdapterParseError('fetched subscription id does not match');
+        const customId = fetched['custom_id'];
+        if (typeof customId !== 'string' || !UUID.test(customId))
+            throw new AdapterParseError('custom_id is not an organisation id');
+        const statusAt = isoOrUndefined(fetched['status_update_time'], 'status_update_time');
+        const occurredAt = laterOf(statusAt, createdAt);
+        if (!occurredAt)
+            throw new AdapterParseError('event has no time');
+        const snapshot = snapshotFromSubscription(fetched, { planMap: this.planMap, occurredAt, gracePeriodDays: this.gracePeriodDays });
         return { provider: PAYPAL_PROVIDER, providerEventId: eventId, subscriptionId, organisationId: customId.toLowerCase(), occurredAt, snapshot };
     }
 }

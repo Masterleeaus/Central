@@ -55,14 +55,25 @@ export interface PayPalAdapterOptions {
     /** Grace after a failed payment or a suspension. Default 7 days. */
     readonly gracePeriodDays?: number;
     readonly toleranceSeconds?: number;
+    /** PayPal API reader for renewals, usually PayPalApiClient. Without it PAYMENT.SALE.COMPLETED is an invalid payload. */
+    readonly api?: {
+        getSubscription(subscriptionId: string): Promise<PayPalSubscriptionResource>;
+    };
 }
+export declare const PAYPAL_RENEWAL_EVENT = "PAYMENT.SALE.COMPLETED";
 export declare class PayPalBillingAdapter implements BillingProviderAdapter {
     readonly name = "paypal";
     private readonly planMap;
     private readonly gracePeriodDays;
     private readonly tolerance;
     private readonly certificateFor;
+    private readonly api;
     constructor(options: PayPalAdapterOptions);
     verify(request: ProviderRequest, secret: string, now: Date): WebhookVerification;
     parse(rawBody: string): ProviderEvent;
+    /** parse, plus renewals. For PAYMENT.SALE.COMPLETED: fetch the subscription named by resource.billing_agreement_id
+     * and map it. providerEventId is the webhook event id; occurredAt is the later of the event's create_time and the
+     * subscription's status_update_time. A subscription PayPal does not know, or one whose custom_id or plan is not
+     * usable, is an AdapterParseError. Any fetch failure is a ProviderUnavailableError (the route answers 503). */
+    resolve(rawBody: string): Promise<ProviderEvent>;
 }

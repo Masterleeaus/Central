@@ -28,6 +28,7 @@ Billing provider: PayPal (owner decision, 2026-12-13). Items marked
 | `billing-ledger-pg.ts` | PostgreSQL ledger (migration 0015) and entitlement reader (through the organisation-scoped read snapshot). |
 | `paypal-billing-adapter.ts` | PayPal adapter: offline signature check, CRC32, and the PayPal subscription to snapshot mapping. |
 | `paypal-certificate-cache.ts` | Fetches and caches PayPal's signing certificate for an allowed URL, through an injected fetch. |
+| `paypal-api-client.ts` | Reads one subscription from PayPal's REST API for a renewal (client-credentials token, cached). |
 | `provisioning.ts` | `entitlement_update` now also accepts `features` and `expiresAt`, and revokes sessions on any reduction. |
 
 ## State model
@@ -134,7 +135,8 @@ return before any parsing or storage. They are not recorded in the database. **T
 
 ## PayPal
 
-Code: `paypal-billing-adapter.ts`, `paypal-certificate-cache.ts`, and the route in `apps/control-api/src/paypal-billing-mount.mjs`.
+Code: `paypal-billing-adapter.ts`, `paypal-certificate-cache.ts`, `paypal-api-client.ts`, and the route in
+`apps/control-api/src/paypal-billing-mount.mjs`.
 
 **Signature.** PayPal signs `<transmission id>|<transmission time>|<webhook id>|<CRC32 of the raw body, unsigned decimal>`
 with RSA-SHA256. Only `paypal-auth-algo: SHA256withRSA` is accepted. The certificate URL must be https, with no credentials,
@@ -144,8 +146,9 @@ only if it parses as an X.509 certificate with an RSA key that is valid now, and
 first, then the transmission time (300 seconds either way). Extra reject codes: `unsupported_algorithm`,
 `certificate_url_not_allowed`, `certificate_unavailable`.
 
-**Mapping** (`snapshotFromSubscription`, also usable on a subscription fetched from PayPal's API). Only `BILLING.SUBSCRIPTION.*`
-events are read. `custom_id` must be our organisation id (a UUID). PayPal plan ids map to catalogue plan ids through
+**Mapping** (`snapshotFromSubscription`, used both for webhook resources and for a subscription fetched from PayPal's API).
+`BILLING.SUBSCRIPTION.*` events (including `UPDATED` and `RE-ACTIVATED`) are read from their own resource, and
+`PAYMENT.SALE.COMPLETED` is a renewal (below). `custom_id` must be our organisation id (a UUID). PayPal plan ids map to catalogue plan ids through
 `TITAN_PAYPAL_PLAN_MAP`; an unmapped plan is `invalid_payload`. The ordering time is the later of the subscription's
 `status_update_time` and the event's `create_time`, because PayPal does not move `status_update_time` for a failed payment
 or a plan change.
@@ -159,10 +162,24 @@ or a plan change.
 | EXPIRED | `expired` |
 | APPROVAL_PENDING, APPROVED, any other status or event type | `invalid_payload` |
 
+**Renewals.** PayPal sends `PAYMENT.SALE.COMPLETED` for each paid billing cycle, with only the subscription id in
+`resource.billing_agreement_id` (`I-` form). After the signature check passes (never before), the adapter's `resolve` step
+fetches `GET /v1/billing/subscriptions/{id}` and applies it as a normal event: event id = the webhook event id, organisation
+= the fetched `custom_id`, snapshot from `snapshotFromSubscription`, ordering time = the later of the webhook `create_time`
+and the subscription's `status_update_time`. An ACTIVE subscription moves `periodEndsAt` (and the entitlement expiry) to
+the new `next_billing_time`. Replay, ordering and transition rules are unchanged: a replayed renewal is `duplicate`, an
+older one is ignored, and a renewal for an expired or refunded subscription is `transition_not_allowed`, so it cannot
+re-enable access. The API client: OAuth2 client credentials, token cached until 5 minutes before it expires, a 401
+refreshes it once; 5 second timeout, redirects refused, 64 KiB response cap; the id must match `^I-[A-Za-z0-9]{1,64}$`
+before any URL is built; API base only `https://api-m.paypal.com` or `https://api-m.sandbox.paypal.com`. A fetch or token
+failure records nothing and answers 503 with `retry-after: 60`, so PayPal redelivers. A subscription PayPal does not know
+(404), or a fetched one whose `custom_id` is not a UUID or whose plan is not mapped, is `invalid_payload` (400). A replayed
+renewal still reads the subscription once before the ledger answers `duplicate`.
+
 **Responses.** 200 for applied, duplicate and ignored (out of order). 400 for `invalid_payload`, `transition_not_allowed`,
 `organisation_mismatch` and `mapping_invalid`. 401 for any signature or certificate failure. 413 over 64 KiB. 503 when the
-certificate cannot be fetched, and 500 when processing fails (the event stays pending). PayPal retries any non-2xx answer.
-Logs carry the outcome code only, never the body or headers.
+certificate cannot be fetched or PayPal's API cannot be read for a renewal, and 500 when processing fails (the event stays
+pending). PayPal retries any non-2xx answer. Logs carry the outcome code only, never the body, headers, tokens or secrets.
 
 **Wiring.** `SubscriptionLifecycle` with `PostgresBillingLedger`, `PostgresEntitlementReader` and `CentralProvisioner` on the
 main Central pool, actor `billing:paypal`. Startup checks that the service login can read both billing tables as
@@ -175,8 +192,14 @@ Settings (startup stops with a message naming any that are missing or invalid):
 - `TITAN_BILLING_PROVIDER=paypal`
 - `TITAN_PAYPAL_WEBHOOK_ID`: the webhook id from the PayPal dashboard.
 - `TITAN_PAYPAL_PLAN_MAP`: JSON object, PayPal plan id to catalogue plan id, e.g. `{"P-...": "example_field_plus"}`. Every
-  value must be a plan in `plan-catalogue.ts`, so the real plans must replace the placeholders first.
+  value must be a plan in `plan-catalogue.ts`, so the real plans must replace the placeholders first. A PayPal plan id
+  still containing `REPLACE` (the `deploy/env.example` placeholder) stops startup.
 - `TITAN_PAYPAL_GRACE_DAYS`: optional, 1 to 90, default 7.
+- `TITAN_PAYPAL_API_BASE`: optional, `https://api-m.paypal.com` (default) or `https://api-m.sandbox.paypal.com`.
+- `TITAN_PAYPAL_CLIENT_ID`: the REST app's client id.
+- `TITAN_PAYPAL_CLIENT_SECRET_FILE`: absolute path to a file holding only the REST app's secret, readable by the service
+  user only (chmod 600; startup refuses group or other access). It is read again for each new token, so a rotation
+  needs no restart.
 
 PayPal dashboard (developer.paypal.com, the live or sandbox app):
 
@@ -184,19 +207,19 @@ PayPal dashboard (developer.paypal.com, the live or sandbox app):
 2. Make checkout set the subscription's `custom_id` to the organisation id.
 3. Add a webhook pointing at `https://titanzero.pro/billing/paypal/webhook` for `BILLING.SUBSCRIPTION.ACTIVATED`,
    `BILLING.SUBSCRIPTION.UPDATED`, `BILLING.SUBSCRIPTION.RE-ACTIVATED`, `BILLING.SUBSCRIPTION.SUSPENDED`,
-   `BILLING.SUBSCRIPTION.CANCELLED`, `BILLING.SUBSCRIPTION.EXPIRED` and `BILLING.SUBSCRIPTION.PAYMENT.FAILED`. Leave out
-   `BILLING.SUBSCRIPTION.CREATED`: it carries APPROVAL_PENDING, which is answered 400 and retried.
-4. Copy the webhook id into `TITAN_PAYPAL_WEBHOOK_ID`, and restart the service.
+   `BILLING.SUBSCRIPTION.CANCELLED`, `BILLING.SUBSCRIPTION.EXPIRED`, `BILLING.SUBSCRIPTION.PAYMENT.FAILED` and
+   `PAYMENT.SALE.COMPLETED`. Leave out `BILLING.SUBSCRIPTION.CREATED`: it carries APPROVAL_PENDING, which is answered
+   400 and retried.
+4. Copy the webhook id into `TITAN_PAYPAL_WEBHOOK_ID`, the REST app's client id into `TITAN_PAYPAL_CLIENT_ID` and its
+   secret into the secret file, and restart the service. Server steps: [deploy/GO_LIVE.md](../deploy/GO_LIVE.md).
 
 Notes:
 
 - A refund alone does not revoke access. Cancelling the subscription in PayPal does.
-- Renewals arrive as payment events (`PAYMENT.SALE.COMPLETED`), which this first version does not process. Until then a
-  renewal moves `next_billing_time` forward only when a later subscription event arrives.
-
-Follow-up (not built): on `PAYMENT.SALE.COMPLETED`, fetch the subscription from PayPal's API and apply it with
-`snapshotFromSubscription`, so each renewal moves `periodEndsAt` forward. This needs PayPal API credentials in the
-secret store.
+- Each paid renewal (`PAYMENT.SALE.COMPLETED`) moves access to the subscription's new `next_billing_time`, see "Renewals" above.
+- The catalogue has no `assistant` or `agent_team` plan yet: their per-application features are not defined anywhere
+  (Front Desk's `plan_level` is not an entitlement). Until the owner defines them, the plan map can only point at the
+  `example_*` placeholders.
 
 ## Processing one verified event
 
@@ -259,8 +282,11 @@ sessions), `entitlement-reduction.test.mjs` (what counts as a reduction, atomic 
 `billing-ledger-pg.test.mjs` (the ledger statements, lock, and transaction role). PayPal: `paypal-billing-adapter.test.mjs` (CRC32 vectors,
 certificate URL rules, valid, wrong key, tampered body, wrong webhook id, stale and future time, bad certificate host,
 missing certificate, each status mapping, unmapped plan, non-UUID `custom_id`, one run through the lifecycle),
-`paypal-certificate-cache.test.mjs`, and `apps/control-api/test/paypal-billing-mount.test.mjs` (off by default, startup
-checks, every response code, server wiring). Keys and certificates are generated inside the tests; none is committed.
+`paypal-certificate-cache.test.mjs`, `paypal-api-client.test.mjs` (api base and id checks, token caching and expiry, 401
+refresh, failures, size cap), `paypal-renewal.test.mjs` (renewal extends access, replay, cancelled then expired, out of
+order, fetch failure, unknown subscription, unverified delivery makes no call, UPDATED and RE-ACTIVATED), and
+`apps/control-api/test/paypal-billing-mount.test.mjs` (off by default, startup checks including API base, secret file
+mode and plan-map placeholders, every response code including renewal 503 and 400, server wiring). Keys and certificates are generated inside the tests; none is committed.
 
 The lifecycle tests run the real `CentralProvisioner` and `PostgresEntitlementReader` against a fake database that routes
 their SQL (`test/helpers/fake-control-db.mjs`). The fake provider and the in-memory ledger are test-only.
@@ -289,5 +315,5 @@ The TypeScript ledger has not been run against a real database; it has only the 
     alerting.
 12. Partial refunds, disputes and chargebacks. Currently only a full refund (`refunded`) is modelled.
 13. Webhook secret rotation policy (which secret is current, and how long the old one stays valid).
-14. Provider: PayPal (owner decision, 2026-12-13). The adapter and route exist and are off by default. Renewal processing
-    (`PAYMENT.SALE.COMPLETED`) is the open follow-up, see "PayPal".
+14. Provider: PayPal (owner decision, 2026-12-13). The adapter and route exist and are off by default, renewals included.
+    Open: catalogue plans `assistant` and `agent_team` need their features defined before the plan map can name them.
