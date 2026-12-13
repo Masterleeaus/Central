@@ -93,6 +93,11 @@ Central publishes events to Scheduled with one HMAC secret per route. Scheduled 
    {"consumer":"scheduled","organisationId":"<tenant uuid>","eventTypes":["<approved event type>"],"url":"https://<scheduled-host>/<approved inbound path>","secretEnv":"TITAN_OUTBOX_SECRET_SCHEDULED"}
    ```
 
+   For `session_revoked` the inbound path is now known (`/api/central/events`, behind Scheduled's `CENTRAL_EVENTS_ENABLED`)
+   and the route is generated rather than written: `node tools/outbox-routes/cli.mjs --product scheduled --company <tenant uuid>`
+   (docs/CONNECT_YOUR_APPS.md, "Ending sessions when access ends"). It uses the secret variable
+   `TITAN_OUTBOX_SECRET_SESSION_REVOKED_SCHEDULED` that `tools/logto-provision` writes.
+
    Use exactly one of `secretEnv` or `keys` per route. Do not use both. Do not put the secret inline.
 4. **OPERATOR ONLY.** Set `CENTRAL_EVENTS_HMAC_SECRET` in Scheduled's server environment to the same value. Each route
    has its own secret. Do not reuse a secret across routes.

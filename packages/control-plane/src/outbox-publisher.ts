@@ -64,6 +64,12 @@ export interface PublisherOptions {
   actor?: string;
   /** Clock in epoch milliseconds, used to choose the signing key. Injected for tests. */
   now?: () => number;
+  /** Off by default: one route per tenant and event type, as before. On (TITAN_OUTBOX_FAN_OUT=1 in the worker): a tenant
+   * may have one route per product for the same event type, for example session_revoked to Sorted and to Scheduled.
+   * Each attempt then sends the event to every matching route, in configuration order, each signed with its own key.
+   * The event is published only when every route accepted it; one failure retries the whole event, so a route that
+   * already accepted it can receive it again (at-least-once, consumers dedupe by idempotency key). */
+  fanOut?: boolean;
 }
 
 export interface PublishReport {
@@ -130,6 +136,8 @@ export function createPublisher(options: PublisherOptions) {
   if (!Number.isInteger(batchSize) || batchSize < 1 || batchSize > 500) throw new OutboxError('invalid_field', 'batchSize out of range');
   if (!(base > 0) || !(cap >= base) || !(lease > 0)) throw new OutboxError('invalid_field', 'backoff or lease out of range');
 
+  if (options.fanOut !== undefined && typeof options.fanOut !== 'boolean') throw new OutboxError('invalid_field', 'fanOut must be a boolean');
+  const fanOut = options.fanOut === true;
   const seen = new Set<string>();
   const routes: { route: ConsumerRoute; keys: ResolvedKey[] }[] = [];
   for (const route of options.routes) {
@@ -138,13 +146,14 @@ export function createPublisher(options: PublisherOptions) {
     routes.push({ route, keys: resolveRouteKeys(route) });
     for (const type of route.eventTypes) {
       const key = `${route.organisationId.toLowerCase()}|${type}`;
-      if (seen.has(key)) throw new OutboxError('invalid_field', `more than one consumer for ${type} in one tenant`);
+      if (seen.has(key) && !fanOut) throw new OutboxError('invalid_field', `more than one consumer for ${type} in one tenant`);
       seen.add(key);
     }
   }
 
-  function routeFor(row: ClaimedRow): { route: ConsumerRoute; keys: ResolvedKey[] } | undefined {
-    return routes.find((r) => r.route.organisationId.toLowerCase() === row.organisationId && r.route.eventTypes.includes(row.eventType));
+  function routesFor(row: ClaimedRow): { route: ConsumerRoute; keys: ResolvedKey[] }[] {
+    const matching = routes.filter((r) => r.route.organisationId.toLowerCase() === row.organisationId && r.route.eventTypes.includes(row.eventType));
+    return fanOut ? matching : matching.slice(0, 1);
   }
 
   async function claim(conn: SqlClient): Promise<ClaimedRow[]> {
@@ -251,9 +260,12 @@ export function createPublisher(options: PublisherOptions) {
   }
 
   async function deliver(row: ClaimedRow): Promise<void> {
-    const entry = routeFor(row);
-    if (!entry) throw new OutboxError('route_mismatch', 'no consumer route for this tenant and event type');
-    const { route, keys } = entry;
+    const entries = routesFor(row);
+    if (entries.length === 0) throw new OutboxError('route_mismatch', 'no consumer route for this tenant and event type');
+    for (const entry of entries) await deliverTo(row, entry);
+  }
+
+  async function deliverTo(row: ClaimedRow, { route, keys }: { route: ConsumerRoute; keys: ResolvedKey[] }): Promise<void> {
     assertSameTenant(row.organisationId, route);
     // Signs with the current key. Fails (and is retried with backoff) when no key is valid at this moment.
     const signingKey = signingKeyAt(keys, now());

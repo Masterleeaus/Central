@@ -1,21 +1,25 @@
-import { CentralAccessService, withCentralReadSnapshot, recordActivityInOwnTransaction } from '../../../packages/control-plane/dist/index.js';
+import { CentralAccessService, acceptsApplication, withCentralReadSnapshot, recordActivityInOwnTransaction } from '../../../packages/control-plane/dist/index.js';
 import { randomUUID } from 'node:crypto';
 import { createRateLimiter } from './rate-limit.mjs';
 import { createConcurrencyLimiter } from './concurrency-limit.mjs';
 import { withTimeout, respond } from './shared-helpers.mjs';
 
-const apps=new Set(['field','desk','academy']);
 function bearer(req) {const h=req.headers.authorization;if(typeof h!=='string'||!/^Bearer [A-Za-z0-9_\-.]+$/.test(h)) return;return h.slice(7);}
 /** Per-process defaults. Production limits must ALSO be enforced at the reverse proxy (Apache or nginx on the DirectAdmin host):
  * this in-process limiter is per instance and resets on restart. Behind a proxy the socket address is the proxy's,
  * so supply `clientIp` that reads the address set by a proxy you trust; never trust a client-sent X-Forwarded-For. */
 const DEFAULT_RATE_LIMITS = Object.freeze({ ip:{limit:600,windowMs:60_000}, subject:{limit:300,windowMs:60_000} });
-/** One distinct audience per application (ADR-005). A shared audience would let a token issued for one app pass for another, so there is no single-audience fallback. */
-function perApplicationAudiences(audiences) {
+const CANONICAL_ACCESS_APPLICATIONS=Object.freeze(['scheduled','synced','solo']);
+/** One distinct audience per application (ADR-005). A shared audience would let a token issued for one app pass for another, so there is no single-audience fallback.
+ * field, desk and academy are required. scheduled, synced and solo are optional: the access check accepts one only when its
+ * audience is given here (server.mjs gives it only when TITAN_BILLING_CANONICAL_GRANTS lists it; access-check-applications.mjs). */
+export function perApplicationAudiences(audiences) {
   if (!audiences || typeof audiences!=='object') throw new Error('per-application audiences required');
+  if (Object.keys(audiences).some(k=>!['field','desk','academy',...CANONICAL_ACCESS_APPLICATIONS].includes(k))) throw new Error('per-application audiences required');
   const map={field:audiences.field,desk:audiences.desk,academy:audiences.academy};
+  for (const id of CANONICAL_ACCESS_APPLICATIONS) if (audiences[id]!==undefined) map[id]=audiences[id];
   const values=Object.values(map);
-  if (values.some(v=>typeof v!=='string'||v.length===0||v.length>256) || new Set(values).size!==3) throw new Error('per-application audiences required');
+  if (values.some(v=>typeof v!=='string'||v.length===0||v.length>256) || new Set(values).size!==values.length) throw new Error('per-application audiences required');
   return Object.freeze(map);
 }
 /** Access decisions in the activity history (issue #16, on the #36 recorder).
@@ -126,7 +130,7 @@ export function createCentralHandler({ pool, verifyToken, issuer, audiences, adm
     const organisationId=url.searchParams.get('organisation_id');
     const applicationId=url.searchParams.get('application');
     const action=url.searchParams.get('action');
-    if (!organisationId || !/^[a-f0-9-]{36}$/i.test(organisationId) || !apps.has(applicationId) || !action || !/^[a-z][a-z0-9:_-]{0,79}$/.test(action)) return respond(res,400,{error:'invalid_parameters'});
+    if (!organisationId || !/^[a-f0-9-]{36}$/i.test(organisationId) || !acceptsApplication(trust,applicationId) || !action || !/^[a-z][a-z0-9:_-]{0,79}$/.test(action)) return respond(res,400,{error:'invalid_parameters'});
     try {
       const decision=await withCentralReadSnapshot(pool, organisationId, repo=>new CentralAccessService(repo,trust).authorise({principal,organisationId,applicationId,action}));
       if (!decision.allowed) {

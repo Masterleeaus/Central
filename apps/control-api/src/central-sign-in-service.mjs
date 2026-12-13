@@ -12,7 +12,7 @@ import {createPostgresCompanySelectionStore} from './central-selection-pg.mjs';
 
 export function createCentralSignInService({pool,sessions,issuer,clientId,clientSecret,redirectUri,redirectCheck,
   verifyIdToken,listEligibleCompanies,recheckCompany,listOrganisations,getCompanyName,fetcher,stateStore,selectionStore,sealer,clock,
-  enableCompanySelection=false,lastChoiceStore=null,
+  enableCompanySelection=false,lastChoiceStore=null,handback=null,
   allowInsecureLocalhost=false,logger,activityRecorder=null,acceptInvitations=null}={}){
   const customAuthority=typeof listEligibleCompanies==='function'&&typeof recheckCompany==='function';
   const builtinAuthority=listEligibleCompanies==null&&recheckCompany==null&&typeof getCompanyName==='function';
@@ -35,11 +35,11 @@ export function createCentralSignInService({pool,sessions,issuer,clientId,client
   const selectionFlow=enableCompanySelection?createCentralSelectionHttp({
     selectionStore:selectionStore??createPostgresCompanySelectionStore({pool,...(sealer?{sealer}:{}),...(clock?{clock}:{})}),
     listOrganisations:names,recheckCompany:recheckCompany??authority.recheckCompany,
-    sessions,origin:redirect.origin,
+    sessions,origin:redirect.origin,...(handback?{handback}:{}),
     // Optional memory of the last chosen company (owner decision 2026-12-13); never blocks sign-in.
     ...(lastChoiceStore?{lastChoiceStore}:{}),...(logger?{logger}:{})
   }):null;
-  const handler=createCentralOidcBrowserHandler({oidcLogin,sessions,selectionFlow,
+  const handler=createCentralOidcBrowserHandler({oidcLogin,sessions,selectionFlow,...(handback?{handback}:{}),
     listEligibleCompanies:listEligibleCompanies??authority.listEligibleCompanies,
     recheckCompany:recheckCompany??authority.recheckCompany,allowInsecureLocalhost,
     ...(logger?{logger}:{}),activityRecorder,acceptInvitations});

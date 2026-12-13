@@ -1,6 +1,6 @@
 /** Front Desk pairing response signer (contract central-pairing/1).
  * Builds the exact body and X-TZFD-* headers that the plugin verifies in
- * TZFD_Central_Tenant::verify_assertion() (titan-zero-trades-front-desk/includes/class-tzfd-central-tenant.php).
+ * TZSEM_Central_Tenant::verify_assertion() (titan-zero-trades-front-desk/titan-zero-scheduling-enquiries-manager/includes/class-tzsem-central-tenant.php).
  * Signature: sha256=<hex> of HMAC-SHA256 over "<timestamp>.<nonce>.<raw body>" with the per-site secret.
  * The caller supplies the eight response fields, including operations. Nothing is defaulted or invented here,
  * except the signing timestamp when the caller does not pass one.
@@ -10,7 +10,7 @@ import {createHmac} from 'node:crypto';
 export const PAIRING_CONTRACT='central-pairing/1';
 export const SIGNED_FIELDS=Object.freeze(['contract','site','company_uuid','operations','nonce','issued_at','expires_at','feature_endpoint']);
 export const SIGNATURE_HEADERS=Object.freeze({timestamp:'X-TZFD-Timestamp',nonce:'X-TZFD-Nonce',signature:'X-TZFD-Signature'});
-/** Plugin limits: TZFD_Central_Tenant::MIN_SECRET (characters), MAX_BODY_BYTES, MAX_LIFETIME. */
+/** Plugin limits: TZSEM_Central_Tenant::MIN_SECRET (characters), MAX_BODY_BYTES, MAX_LIFETIME. */
 export const MIN_SECRET_LENGTH=32;
 export const MAX_BODY_BYTES=8192;
 export const MAX_LIFETIME_SECONDS=3600;
@@ -59,7 +59,7 @@ export function encodePairingBody(fields){
   return body;
 }
 
-/** sha256=<hex> over "<timestamp>.<nonce>.<body>", as TZFD_Central_Tenant::sign() computes it. */
+/** sha256=<hex> over "<timestamp>.<nonce>.<body>", as TZSEM_Central_Tenant::sign() computes it. */
 export function signPairingBody({secret,timestamp,nonce,body}){
   if(typeof secret!=='string'||Buffer.byteLength(secret,'utf8')<MIN_SECRET_LENGTH) throw new RangeError('per-site secret must be at least 32 bytes');
   if(!/^[0-9]{1,11}$/.test(String(timestamp))) throw new RangeError('timestamp must be whole seconds');

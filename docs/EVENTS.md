@@ -242,10 +242,18 @@ Environment variables (names only; values are set on the server):
   that holds each route secret.
 - Optional: `TITAN_OUTBOX_POLL_INTERVAL_MS` (default 1000), `TITAN_OUTBOX_BATCH_SIZE` (20), `TITAN_OUTBOX_MAX_ATTEMPTS` (8),
   `TITAN_OUTBOX_REQUEST_TIMEOUT_MS` (10000), `TITAN_OUTBOX_SHUTDOWN_TIMEOUT_MS` (30000).
+- Optional: `TITAN_OUTBOX_FAN_OUT=1` lets several routes share one tenant and event type, so one company's `session_revoked`
+  goes to each of its products. Each route is signed with its own key, and the event counts as sent only when every route
+  accepted it (a failure retries all of them; products deduplicate by idempotency key). Unset or `0` keeps the rule of one
+  route per tenant and event type.
 - Development only: `TITAN_ALLOW_INSECURE_LOCALHOST=1`.
 
 `TITAN_OUTBOX_ROUTES` is a JSON array. A route names the variable that holds its secret (`secretEnv`), or lists `keys`, each
 with its own `secretEnv`. A secret value never appears in the JSON.
+
+For `session_revoked`, generate the routes with `node tools/outbox-routes/cli.mjs` from each product's inbound path recorded in
+`packages/control-plane/src/product-endpoints.ts` (docs/CONNECT_YOUR_APPS.md, "Ending sessions when access ends"). Consumer
+names are `session-revoked-<product>-<company id>`.
 
 Behaviour:
 

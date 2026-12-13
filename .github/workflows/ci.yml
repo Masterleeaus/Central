@@ -77,6 +77,9 @@ jobs:
       # The Logto setup tool that the go-live runbook uses (deploy/GO_LIVE.md).
       - name: Logto provisioning tool tests
         run: npm run test:logto-provision
+      # Session revocation outbox routes per company (tools/outbox-routes).
+      - name: Outbox route command tests
+        run: npm run test:outbox-routes
       # Every registry product is in every place Central needs it before go-live, and Front Desk pairing is set up.
       - name: Product integration consistency
         run: npm run test:products

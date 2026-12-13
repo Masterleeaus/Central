@@ -1,7 +1,8 @@
 /** Titan-owned contracts. Logto remains authoritative for identity and OIDC authentication. */
 export type ApplicationId = 'field' | 'desk' | 'academy';
 /** Products that never had a legacy application id. They use their canonical product id as application id
- * (entitlements, account links, session revocation, OIDC paths). They are not accepted by the access check route yet. */
+ * (entitlements, account links, session revocation, OIDC paths). The access check route accepts one only when the
+ * operator turns it on (TITAN_BILLING_CANONICAL_GRANTS lists it and its audience is set; docs/CONNECT_YOUR_APPS.md). */
 export type CanonicalApplicationId = 'scheduled' | 'synced' | 'solo';
 /** Every application id a plan may grant and an entitlement row may carry (migrations 0039 and 0045). */
 export type GrantApplicationId = ApplicationId | CanonicalApplicationId;
@@ -32,7 +33,7 @@ export interface Membership {
 export interface AppEntitlement {
     id: string;
     organisationId: OrganisationId;
-    applicationId: ApplicationId;
+    applicationId: GrantApplicationId;
     status: EntitlementStatus;
     features: readonly string[];
     expiresAt?: string;
@@ -42,7 +43,7 @@ export interface LocalAccountLink {
     id: string;
     identityId: IdentityId;
     organisationId: OrganisationId;
-    applicationId: ApplicationId;
+    applicationId: GrantApplicationId;
     localUserId: string;
     localAccountId: string;
     status: 'verified' | 'revoked';
@@ -60,7 +61,7 @@ export interface VerifiedPrincipal {
 export interface AccessRequest {
     principal: VerifiedPrincipal;
     organisationId: OrganisationId;
-    applicationId: ApplicationId;
+    applicationId: GrantApplicationId;
     action: string;
     now?: string;
 }
@@ -68,7 +69,7 @@ export type AccessDecision = {
     allowed: true;
     identityId: string;
     organisationId: string;
-    applicationId: ApplicationId;
+    applicationId: GrantApplicationId;
     localUserId: string;
     localAccountId: string;
     role: MembershipRole;
@@ -84,6 +85,6 @@ export interface CentralRepository {
     identityBySubject(subject: string): Promise<Identity | undefined>;
     organisation(id: string): Promise<Organisation | undefined>;
     memberships(identityId: string, organisationId: string): Promise<readonly Membership[]>;
-    entitlements(organisationId: string, applicationId: ApplicationId): Promise<readonly AppEntitlement[]>;
-    localLinks(identityId: string, organisationId: string, applicationId: ApplicationId): Promise<readonly LocalAccountLink[]>;
+    entitlements(organisationId: string, applicationId: GrantApplicationId): Promise<readonly AppEntitlement[]>;
+    localLinks(identityId: string, organisationId: string, applicationId: GrantApplicationId): Promise<readonly LocalAccountLink[]>;
 }

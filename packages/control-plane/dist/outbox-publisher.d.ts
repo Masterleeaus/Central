@@ -58,6 +58,12 @@ export interface PublisherOptions {
     actor?: string;
     /** Clock in epoch milliseconds, used to choose the signing key. Injected for tests. */
     now?: () => number;
+    /** Off by default: one route per tenant and event type, as before. On (TITAN_OUTBOX_FAN_OUT=1 in the worker): a tenant
+     * may have one route per product for the same event type, for example session_revoked to Sorted and to Scheduled.
+     * Each attempt then sends the event to every matching route, in configuration order, each signed with its own key.
+     * The event is published only when every route accepted it; one failure retries the whole event, so a route that
+     * already accepted it can receive it again (at-least-once, consumers dedupe by idempotency key). */
+    fanOut?: boolean;
 }
 export interface PublishReport {
     claimed: number;
