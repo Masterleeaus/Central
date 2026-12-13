@@ -120,3 +120,11 @@ test('GET /metrics on the running service exposes counters with no tenant or sub
   assert.ok(!text.includes(SUBJECT),'subject must not appear in metrics');
  }finally{await service.close();}
 });
+
+test('login-state prune failures are counted for alerting (issue #11)', ()=>{
+ const m=createMetrics();
+ assert.equal(metricLine(m.render(),'titan_oidc_state_prune_failures_total'),'titan_oidc_state_prune_failures_total 0');
+ m.observeLog('oidc_state_prune_failed',{error_class:'Error',sqlstate:'57P01'});
+ m.observeLog('oidc_state_prune_failed',{});
+ assert.equal(metricLine(m.render(),'titan_oidc_state_prune_failures_total'),'titan_oidc_state_prune_failures_total 2');
+});

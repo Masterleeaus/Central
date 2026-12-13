@@ -94,6 +94,26 @@ CHECK on `titan.entitlements` allows only `desk`, `field` and `academy`.
 **TO DECIDE**: real plans, add-ons, feature sets and the provider price-id mapping. Price ids map to catalogue ids in
 the adapter, never the other way round.
 
+## Front Desk hosted plans and retired Pro controls (issue #153)
+
+The Front Desk WordPress plugin (shown to customers as Scheduling & Enquiries Manager) has one free local plugin and two
+paid hosted services: **Assistant** and **Agent Team**. Central records which one a site has in
+`titan.front_desk_sites.plan_level` (`free`, `assistant` or `agent_team`, migration `0031`), and the plugin reads it from
+`GET /api/tzfd/entitlements` ([FRONT_DESK_PAIRING.md](integration/FRONT_DESK_PAIRING.md)).
+
+Retired, by the owner's one-plugin policy of 2026-11-15. Central has none of these and must not add them:
+
+- a paid Pro extension, its download, its update channel or its licence key;
+- hosted AI sold as a fourth plan beside Free, Assistant and Agent Team;
+- any control that switches off or limits the local Free booking features in WordPress.
+
+Still required for the two hosted plans: signed billing events (the webhook rules below), the site binding from pairing,
+consent, and an audit row for every change. Cancelling, a grace period running out or a refund changes `plan_level`
+back to `free` and never stops the plugin itself.
+
+**TO DECIDE** (owner): the prices. No amounts are approved; the A$29 and A$99 figures in the issue are for discussion
+only and are not in any file here. Checkout and the dashboard upgrade button are in the plugin and the website repos.
+
 ## Webhook verification
 
 Header: `t=<unix seconds>,v1=<hex HMAC-SHA256 of "<t>.<raw body>">`. One or more `v1` values are accepted (for secret rotation).

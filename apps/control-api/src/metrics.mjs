@@ -16,7 +16,7 @@ export function createMetrics() {
   const denied = new Map();
   const rateLimited = { ip: 0, subject: 0 };
   const logto = { ok: 0, error: 0, latencyCount: 0, latencySum: 0, buckets: LATENCY_BUCKETS_S.map(() => 0) };
-  const counts = { unauthenticated: 0, accessErrors: 0, adminProvisionFailed: 0, healthzDbUnavailable: 0, status5xx: 0 };
+  const counts = { unauthenticated: 0, accessErrors: 0, adminProvisionFailed: 0, healthzDbUnavailable: 0, status5xx: 0, oidcStatePruneFailed: 0 };
 
   return {
     /** Receives the same (event, fields) pairs as the structured log. Unknown events are ignored. */
@@ -37,6 +37,7 @@ export function createMetrics() {
         case 'access_error': counts.accessErrors++; break;
         case 'admin_provision_failed': counts.adminProvisionFailed++; break;
         case 'healthz_database_unavailable': counts.healthzDbUnavailable++; break;
+        case 'oidc_state_prune_failed': counts.oidcStatePruneFailed++; break;
         default: break;
       }
     },
@@ -72,6 +73,8 @@ export function createMetrics() {
       sample('titan_healthz_database_unavailable_total', counts.healthzDbUnavailable);
       family('titan_admin_provision_failed_total', 'counter', 'Admin provisioning requests that failed after authorisation.');
       sample('titan_admin_provision_failed_total', counts.adminProvisionFailed);
+      family('titan_oidc_state_prune_failures_total', 'counter', 'Scheduled login-state pruning runs that failed (issue #11).');
+      sample('titan_oidc_state_prune_failures_total', counts.oidcStatePruneFailed);
       family('titan_logto_requests_total', 'counter', 'Logto Management API and token requests by result.');
       sample('titan_logto_requests_total', logto.ok, 'result="ok"');
       sample('titan_logto_requests_total', logto.error, 'result="error"');

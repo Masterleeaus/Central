@@ -6,6 +6,8 @@ Titan Central is the control plane for **five integrated products**: Central its
 
 **State:** an implemented and extensively tested source foundation, **not a certified five-product production cutover**. An old `titan_central`-only database or three-app launcher is a historical transitional configuration, not the target in [ADR-009](TITAN_ARCHITECTURE_DECISIONS.md).
 
+**Setting up sign-in:** [Go live](deploy/GO_LIVE.md) lists the server steps, including `npm run logto:provision`, which creates every Logto app, audience and service key from one setup key. [Connect your apps](docs/CONNECT_YOUR_APPS.md) shows how each product and the Front Desk plugin connect.
+
 ## Authority and service boundaries
 
 | System | Authoritative responsibility | Hard rule |

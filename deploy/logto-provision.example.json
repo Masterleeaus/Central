@@ -1,0 +1,9 @@
+{
+  "centralOrigin": "https://central.titanzero.io",
+  "products": {
+    "sorted": { "origin": "https://field.titanzero.io" },
+    "supercharged": { "origin": "https://desk.titanzero.io" },
+    "lms": { "origin": "https://academy.titanzero.io" },
+    "scheduled": { "origin": "https://scheduled.titanzero.io" }
+  }
+}

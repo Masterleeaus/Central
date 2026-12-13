@@ -1,0 +1,126 @@
+# Connect your apps and plugins to Titan Central
+
+**Status: integration guide, 13 December 2026.** It says how each app signs in through Central and what each one still needs. It does not claim that any app is live on Central yet. Server steps are in [deploy/GO_LIVE.md](../deploy/GO_LIVE.md).
+
+## How one login works
+
+1. A person opens any app (for example SuperchargedAt.Work) and taps **Sign in**.
+2. The app sends them to Logto at `https://auth.titanzero.io`, the identity provider behind Central.
+3. They sign in once. Logto keeps its own session cookie.
+4. Logto sends them back to the app's callback, `https://<app origin>/auth/titan/<app id>/callback`, with a one-time code.
+5. The app swaps the code for tokens on its server, then asks Central whether this person may use this app for this company:
+   `GET https://central.titanzero.io/v1/access/check`.
+6. When they open a second app, Logto already knows them, so step 3 is skipped. That is the single login.
+
+Central decides **who belongs to which company and which apps they may open**. Each app still keeps its own session and checks Central at its own server. No app trusts a company ID sent by the browser, and none uses an email address as proof of company.
+
+## What each app is given
+
+`tools/logto-provision` creates the Logto side and writes one settings file per app into `/etc/titan-central/logto/` on the server (root-only). Copy each file's values into that app's own secret store. Never commit them.
+
+| App | Logto application | Callback (exact) | User audience | Service audience | Settings file |
+| --- | --- | --- | --- | --- | --- |
+| Central (launcher) | Titan Central | `https://central.titanzero.io/auth/central/callback` | — | — | `central.env` |
+| SortedAt.Work | SortedAt.Work | `<sorted origin>/auth/titan/field/callback` | `urn:titan-central:app:sorted` | `urn:titan-central:product:sorted` | `sorted.env` |
+| SuperchargedAt.Work | SuperchargedAt.Work | `<supercharged origin>/auth/titan/desk/callback` | `urn:titan-central:app:supercharged` | `urn:titan-central:product:supercharged` | `supercharged.env` |
+| SkilledAt.Work | SkilledAt.Work | `<skilled origin>/auth/titan/academy/callback` | `urn:titan-central:app:lms` | `urn:titan-central:product:lms` | `lms.env` |
+| ScheduledAt.Work | ScheduledAt.Work | `<scheduled origin>/auth/titan/scheduled/callback` | `urn:titan-central:app:scheduled` | `urn:titan-central:product:scheduled` | `scheduled.env` |
+| Front Desk WordPress plugin | none (site pairing, see below) | — | — | — | per-site secret |
+
+The `field`, `desk` and `academy` app IDs are the stored legacy IDs for Sorted, Supercharged and Skilled. Do not rename them in tokens, routes or the database.
+
+Every product file holds the same names, so any stack can read them:
+
+| Name | Meaning |
+| --- | --- |
+| `TITAN_OIDC_ISSUER` | `https://auth.titanzero.io/oidc` |
+| `TITAN_OIDC_CLIENT_ID`, `TITAN_OIDC_CLIENT_SECRET` | The app's own Logto sign-in client. Secret stays on the app server. |
+| `TITAN_OIDC_REDIRECT_URI` | The exact callback above. |
+| `TITAN_OIDC_RESOURCE` | Send as `resource` when signing in, so the access token is a JWT for this app's audience. |
+| `TITAN_OIDC_SCOPES` | `openid profile email` |
+| `TITAN_SERVICE_TOKEN_URL`, `TITAN_SERVICE_CLIENT_ID`, `TITAN_SERVICE_CLIENT_SECRET`, `TITAN_SERVICE_RESOURCE` | Machine-to-machine token for server-to-server calls to Central. Logto takes `resource`, not `audience`. |
+| `TITAN_CENTRAL_ORIGIN` | `https://central.titanzero.io` |
+
+## The access check every app calls
+
+```http
+GET https://central.titanzero.io/v1/access/check?organisation_id=<company UUID>&application=desk&action=session:open
+Authorization: Bearer <the user's access token for urn:titan-central:app:supercharged>
+```
+
+| Answer | Meaning |
+| --- | --- |
+| `200 {"allowed":true,"role":"owner","reason":"allowed"}` | Open the session with that role. |
+| `403 {"allowed":false,"role":null,"reason":"..."}` | Refuse. Do not fall back to a local login in integrated mode. |
+| `401` | Token missing, expired, wrong issuer or wrong audience. Sign in again. |
+| `429` / `503` | Too many requests, or Central cannot decide. Fail closed and retry later. |
+
+`application` is `field`, `desk` or `academy`. Actions per role are in `packages/control-plane/src/applications.ts` (for example `session:open`, `jobs:read`, `communications:read`). Scheduled is not accepted by this route yet (Central [#100](https://github.com/Masterleeaus/Central/issues/100)).
+
+## SuperchargedAt.Work (Node, Express)
+
+Repository: [Masterleeaus/Supercharged](https://github.com/Masterleeaus/Supercharged). The sign-in code is already there in `server/infrastructure/central-sso/`, off by default behind `CENTRAL_SSO_ENABLED`. See its `docs/CENTRAL_SUPERCHARGED_SSO.md`.
+
+1. Copy `supercharged.env` into Supercharged's secret store. The file already uses Supercharged's own names (`CENTRAL_OIDC_*`, `CENTRAL_SERVICE_*`, `CENTRAL_API_BASE_URL`) as well as the shared ones.
+2. Mount the callback at `/auth/titan/desk/callback`, the path Central registered. Supercharged's notes propose `/auth/central/callback`; if you keep that path, add it to `extraRedirectUris` for `supercharged` in the provisioning config and run `--apply` again.
+3. Keep `CENTRAL_SSO_ENABLED=false` until a staging sign-in passes, then set it to `true`.
+
+Answers to the open items in Supercharged's notes, from this repository:
+
+- **Service token parameter:** Logto's client-credentials grant takes `resource=urn:titan-central:product:supercharged`. The provisioning run grants that client the `service:call` scope on it.
+- **ID token audience:** in Logto the ID token `aud` is the app's client ID. The settings file therefore sets Supercharged's `TITAN_DESK_AUDIENCE` to the Supercharged client ID. Central's own `TITAN_DESK_AUDIENCE` is the API audience `urn:titan-central:app:supercharged`. They are different variables on different servers.
+- **JWT access tokens:** Logto issues a JWT access token when the sign-in request carries `resource`. Without it the access token is opaque and Central's access check refuses it.
+- **Company claim:** still open. Logto puts organisation IDs in the ID token only when the `urn:logto:scope:organizations` scope is requested, and those are Logto organisation IDs, not Central company UUIDs. Until Central [#186](https://github.com/Masterleeaus/Central/issues/186) and [#32](https://github.com/Masterleeaus/Central/issues/32) settle the mapping, take the company from Central's company choice, not from a token claim.
+
+## Front Desk WordPress plugin
+
+Repository: [Titan-Zero-Trades-Front-Desk](https://github.com/Masterleeaus/Titan-Zero-Trades-Front-Desk). The plugin works on its own with no Central account. It joins Central by **pairing the site to a company**, not by a user sign-in, using contract `central-pairing/1` (its `docs/CENTRAL-COMPANY-PAIRING.md`).
+
+1. The Central operator provisions the site and its per-site secret (64 hex characters).
+2. On the WordPress server, add to `wp-config.php` (never into the database or a post):
+
+   ```php
+   define( 'TZFD_AI_PAIRING_ENDPOINT', 'https://central.titanzero.io/api/tzfd/pair' );
+   define( 'TZFD_CENTRAL_SITE_SECRET', 'the 64 hex secret from the operator' );
+   ```
+3. The site owner creates a pairing code in SuperchargedAt.Work, then enters it on the plugin's **AI Services** page and taps **Connect**.
+4. The status shows connected, the company and the expiry. Local bookings keep working if Central is offline.
+
+**Central side:** `POST /api/tzfd/pair` (`front-desk-pairing.mjs`, merged in [#191](https://github.com/Masterleeaus/Central/pull/191)) speaks `central-pairing/1` and never returns a secret, which matches the plugin. The other version, [#190](https://github.com/Masterleeaus/Central/pull/190), was closed. The route is built and tested but not yet switched on in `server.mjs`; issue #189 tracks that.
+
+**Optional, signing in to wp-admin with your Central login:** this is separate from pairing. Install a standard OpenID Connect client plugin on the WordPress site, create one more **Traditional web** application in the Logto console, and paste the redirect URI that the plugin shows on its settings page. Use issuer `https://auth.titanzero.io/oidc`, scopes `openid profile email`. Keep at least one local WordPress administrator so you can still sign in if Logto is down.
+
+## Laravel apps (ScheduledAt.Work)
+
+ScheduledAt.Work is one Laravel app (ADR-009). It already has a Central route behind `CENTRAL_SIGNIN_ENABLED`, off by default.
+
+1. Use Logto's official PHP SDK (`composer require logto/sdk`) rather than writing the OIDC exchange by hand.
+2. Read `scheduled.env` values from Laravel's `.env` on the server: endpoint is `TITAN_OIDC_ISSUER` without `/oidc`, plus client ID, secret and `TITAN_OIDC_RESOURCE`.
+3. Routes: `GET /auth/titan/scheduled/start` calls the SDK sign-in with `TITAN_OIDC_REDIRECT_URI`; `GET /auth/titan/scheduled/callback` calls the SDK callback handler, then the access check, then logs the matching local user in with Laravel's own session.
+4. Map the Logto subject (`sub`) to a local user through a link table, never by email.
+5. Keep the old password login for staff recovery only, off the public site in integrated mode.
+
+## Next.js apps (SortedAt.Work, SkilledAt.Work)
+
+1. Use Logto's official Next.js SDK (`@logto/next`).
+2. Config from the settings file: `endpoint` is the issuer without `/oidc`, `appId`, `appSecret`, `baseUrl` is the app origin, `resources: [TITAN_OIDC_RESOURCE]`, a random `cookieSecret` of at least 32 characters, `cookieSecure: true`.
+3. Serve the callback at the registered path (`/auth/titan/field/callback` for Sorted, `/auth/titan/academy/callback` for Skilled) and pass that same URL as the redirect URI when signing in.
+4. After sign-in, get the access token for `TITAN_OIDC_RESOURCE` on the server and call the access check before opening the app session.
+
+## Other Node apps
+
+`apps/control-api/src/oidc-http-adapter.mjs` and `oidc-login.mjs` in this repository are a framework-neutral Authorization Code + PKCE flow with one-use state, cookie policy and organisation choice. A Node app can mount them on its own `/auth/titan/<app>/start` and `/callback` paths instead of writing its own.
+
+## Sign out
+
+Each app clears its own session, then sends the browser to Logto's end-session endpoint with its registered post-logout URI (`<app origin>/`). Central-wide global logout (`TITAN_GLOBAL_LOGOUT_ENABLED`) stays off until every product has a session loader (Central [#6](https://github.com/Masterleeaus/Central/issues/6), [#102](https://github.com/Masterleeaus/Central/issues/102)).
+
+## Still open before every app can switch on
+
+| Item | Where |
+| --- | --- |
+| Which company a person is working in when they arrive at a product | Central #186, #32 |
+| Scheduled in the access check route | Central #100 |
+| Switch on the Front Desk pairing route | Central #189, #152 |
+| Each product's local account links | Sorted #38, Supercharged #193, Skilled #71 |
+| One real staging sign-in per app, then the go/no-go checklist | Central #141, #160 |

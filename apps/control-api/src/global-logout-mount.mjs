@@ -24,7 +24,7 @@ export function readGlobalLogoutGate(env = {}) {
  * Returns {logoutHandler, landingHandler} when the gate is on, or null when it is off.
  * Each handler has the (req, res) => Promise<boolean> shape that createCentralHandler expects.
  * Allowed application origins come from the product registry settings (TITAN_FIELD_ORIGIN, TITAN_DESK_ORIGIN,
- * TITAN_ACADEMY_ORIGIN). Any missing or malformed origin makes createGlobalLogoutHandler throw.
+ * TITAN_ACADEMY_ORIGIN, and TITAN_SCHEDULED_ORIGIN when set). Any missing or malformed origin makes createGlobalLogoutHandler throw.
  */
 export function createGlobalLogoutMount({env = {}, pool, authenticateSession, centralSessions = null, logger = () => {}} = {}) {
   if (!readGlobalLogoutGate(env)) return null;
@@ -41,7 +41,9 @@ export function createGlobalLogoutMount({env = {}, pool, authenticateSession, ce
     globalLogout,
     authenticateSession,
     postLogoutRedirectUri,
-    allowedOrigins: [env.TITAN_FIELD_ORIGIN, env.TITAN_DESK_ORIGIN, env.TITAN_ACADEMY_ORIGIN],
+    // Scheduled is optional (default off): its origin is allowed only when TITAN_SCHEDULED_ORIGIN is set.
+    allowedOrigins: [env.TITAN_FIELD_ORIGIN, env.TITAN_DESK_ORIGIN, env.TITAN_ACADEMY_ORIGIN,
+      ...(env.TITAN_SCHEDULED_ORIGIN === undefined || env.TITAN_SCHEDULED_ORIGIN === '' ? [] : [env.TITAN_SCHEDULED_ORIGIN])],
     logger,
   });
   const landingHandler = createLogoutLandingHandler({ postLogoutRedirectUri, logger });

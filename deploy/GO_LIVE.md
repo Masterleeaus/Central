@@ -1,0 +1,208 @@
+# Go live: one login for every app
+
+This is the short path from "code on GitHub" to "people sign in once at Central and every app trusts it".
+It collects the steps from [OPERATIONS.md](OPERATIONS.md), the [PASS15 runbook](../docs/records/pass/PASS15_DEPLOYMENT_RUNBOOK.md)
+and the Logto setup tool in [`tools/logto-provision`](../tools/logto-provision/). Nothing here has been run against a
+live server from this repository. How each app plugs in afterwards is in [Connect your apps](../docs/CONNECT_YOUR_APPS.md).
+
+Labels: **[root]** runs as root (or with `sudo`) on the Central server. **[admin]** is done by you in a browser,
+for example the Logto console. Every block is meant to be pasted as a whole.
+
+## What you need first
+
+- Logto running at your auth domain (the repo assumes `https://auth.titanzero.io`), pinned to
+  [v1.45.0](logto-upstream.pin.json), with its own PostgreSQL database.
+- A PostgreSQL database and restricted role for Central, separate from Logto's. Role rules are in
+  [database/README.md](../database/README.md).
+- DNS and TLS for Central (`central.titanzero.io` in the examples) and for each app's own domain.
+- Node.js 22 on the Central server, and this repository checked out at a release path. The blocks use
+  `/opt/titan-central/current`. Change `APP=` if yours differs.
+
+## Step 1 [admin]: one setup key in Logto
+
+The setup tool creates every other Logto entry for you. It needs one key to do that.
+
+1. In the Logto console, open **Applications**, choose **Create application**, then **Machine-to-machine**.
+   Name it `Titan Central setup`.
+2. On its **Roles** tab, assign the built-in role that grants **Logto Management API access**.
+3. Keep the page open. You need its **App ID** and **App secret** in step 2.
+4. Open **API resources** and note the indicator of **Logto Management API**. On self-hosted Logto it is
+   usually `https://default.logto.app/api`.
+
+## Step 2 [root]: settings file and keys
+
+This creates `/etc/titan-central/central.env` (root only) if it is not there yet, fills in a fresh login-state key,
+and opens the file so you can paste the values from step 1.
+
+```sh
+APP=/opt/titan-central/current
+install -d -o root -g root -m 0700 /etc/titan-central
+[ -f /etc/titan-central/central.env ] || install -o root -g root -m 0600 "$APP/deploy/env.example" /etc/titan-central/central.env
+if grep -q '^TITAN_OIDC_STATE_KEY=REPLACE_ME$' /etc/titan-central/central.env; then
+  KEY="$(openssl rand -base64 32)"
+  sed -i "s|^TITAN_OIDC_STATE_KEY=REPLACE_ME\$|TITAN_OIDC_STATE_KEY=${KEY}|" /etc/titan-central/central.env
+  unset KEY
+fi
+chmod 0600 /etc/titan-central/central.env
+install -o root -g root -m 0600 "$APP/deploy/logto-provision.example.json" /etc/titan-central/logto-provision.json
+nano /etc/titan-central/central.env
+```
+
+In the editor, set these lines and save:
+
+| Setting | Value |
+|---|---|
+| `TITAN_CENTRAL_DATABASE_URL` | The Central database address with its restricted role |
+| `TITAN_LOGTO_MANAGEMENT_ORIGIN` | Your Logto address with no path, for example `https://auth.titanzero.io` |
+| `TITAN_LOGTO_M2M_CLIENT_ID` | The App ID from step 1 |
+| `TITAN_LOGTO_M2M_CLIENT_SECRET` | The App secret from step 1 |
+| `TITAN_LOGTO_MANAGEMENT_RESOURCE` | The Management API indicator from step 1 |
+| `TITAN_OPERATOR_ORGANISATION_ID` and `TITAN_OPERATOR_ROLE_IDS` | Your operator IDs, or delete both lines to keep the admin pages off. A `REPLACE_ME` left there stops Central on purpose. |
+
+Leave the other `REPLACE_ME` lines. Step 4 fills them in.
+
+If an app does not live at the example address, edit `/etc/titan-central/logto-provision.json` too
+(`nano /etc/titan-central/logto-provision.json`). Remove any app you are not launching yet. Field (Sorted), Desk
+(Supercharged) and Academy (Skilled) must be listed together or not at all.
+
+## Step 3 [root]: build and preview the Logto setup
+
+```sh
+APP=/opt/titan-central/current
+cd "$APP" && npm ci && npm run build
+node tools/logto-provision/cli.mjs --config /etc/titan-central/logto-provision.json --env-file /etc/titan-central/central.env --check
+```
+
+`--check` signs in to Logto with the setup key, changes nothing, and lists what it would create. Exit code 2 means
+there is work to do, which is expected the first time. If it says the sign-in failed, recheck the four Logto values
+from step 2.
+
+## Step 4 [root]: create the Logto entries and fill in the settings
+
+```sh
+APP=/opt/titan-central/current
+cd "$APP"
+node tools/logto-provision/cli.mjs --config /etc/titan-central/logto-provision.json --env-file /etc/titan-central/central.env --apply --out-dir /etc/titan-central/logto
+node tools/logto-provision/merge-env.mjs /etc/titan-central/central.env /etc/titan-central/logto/central.env
+node tools/logto-provision/cli.mjs --config /etc/titan-central/logto-provision.json --env-file /etc/titan-central/central.env --check
+ls -l /etc/titan-central/logto
+```
+
+What this does:
+
+- Creates, in Logto, the Central sign-in app, one sign-in app per product, one service key per product, the
+  matching API resources and roles. Running it again changes nothing, and fixes redirect addresses that drifted.
+- Writes `/etc/titan-central/logto/central.env` and one `<product>.env` per app (root only, 0600). New app secrets
+  are written only there and are never printed.
+- Merges the Central values into `/etc/titan-central/central.env`, keeping a dated `.bak-` copy.
+- The last `--check` should report nothing left to do.
+
+## Step 5 [root]: database
+
+Back up first, preview, then apply. Replace the backup path if you keep backups elsewhere.
+
+```sh
+APP=/opt/titan-central/current
+DB="$(sed -n 's/^TITAN_CENTRAL_DATABASE_URL=//p' /etc/titan-central/central.env)"
+pg_dump --format=custom --file="/root/titan-central-$(date +%Y%m%d%H%M).dump" "$DB"
+python3 "$APP/tools/migrate.py" --database-url "$DB" --migrations-dir "$APP/migrations" --dry-run
+read -r -p "Apply these migrations? Type yes: " OK
+[ "$OK" = yes ] && python3 "$APP/tools/migrate.py" --database-url "$DB" --migrations-dir "$APP/migrations"
+unset DB OK
+```
+
+The block stops and asks before it applies anything. Read the dry run first. If it lists something unexpected, answer
+no and check [database/README.md](../database/README.md) and [#140](https://github.com/Masterleeaus/Central/issues/140).
+
+## Step 6 [root]: start Central
+
+Render the service file from [central.service](central.service). This uses a `titan-central` service account and the
+system Node. Change them if yours differ.
+
+```sh
+APP=/opt/titan-central/current
+id titan-central >/dev/null 2>&1 || useradd --system --no-create-home --shell /usr/sbin/nologin titan-central
+sed -e "s|__SERVICE_USER__|titan-central|g" -e "s|__SERVICE_GROUP__|titan-central|g" \
+    -e "s|__APP_DIR__|$APP|g" -e "s|__NODE_BIN__|$(command -v node)|g" \
+    "$APP/deploy/central.service" > /etc/systemd/system/titan-central.service
+grep -n '__' /etc/systemd/system/titan-central.service || echo "service file complete"
+systemctl daemon-reload
+systemctl enable --now titan-central.service
+sleep 3
+systemctl --no-pager status titan-central.service
+curl --fail http://127.0.0.1:3102/healthz
+```
+
+Then put the reverse proxy in front with rate limits, using [proxy/README.md](proxy/README.md). Central only listens
+on `127.0.0.1`.
+
+## Step 7 [root]: turn on the Central sign-in page
+
+The Central sign-in page stays off ("not found") until you turn it on. It needs one more database: the shared
+company database that holds `titan.companies` and the company resolver, separate from Central's own database.
+Its schema and roles are in [database/README.md](../database/README.md) and tracked in
+[#140](https://github.com/Masterleeaus/Central/issues/140). Central refuses to start with the page on if that
+database is missing or not set up, so turn it on in staging first.
+
+Open the settings file, set `TITAN_CENTRAL_SHARED_DATABASE_URL` to that database's address (remove the `#` in front),
+save, then run the rest:
+
+```sh
+nano /etc/titan-central/central.env
+sed -i 's|^#\? \?TITAN_CENTRAL_BROWSER_ENABLED=.*|TITAN_CENTRAL_BROWSER_ENABLED=1|' /etc/titan-central/central.env
+grep -q '^TITAN_CENTRAL_BROWSER_ENABLED=1$' /etc/titan-central/central.env || echo 'TITAN_CENTRAL_BROWSER_ENABLED=1' >> /etc/titan-central/central.env
+systemctl restart titan-central.service
+sleep 3
+systemctl --no-pager status titan-central.service
+curl --fail http://127.0.0.1:3102/healthz
+```
+
+If the service does not start, `journalctl -u titan-central.service --since "5 min ago"` names the missing setting.
+To turn the page off again, change the line to `TITAN_CENTRAL_BROWSER_ENABLED=0` and restart.
+
+## Step 8 [admin]: first real sign-in
+
+1. Open `https://central.titanzero.io/auth/central/start` (or your Central address) and sign in with a test account.
+2. Open one app and use its "Sign in with Central" button. It should not ask for a password again.
+3. Sign out in one app and confirm the others ask you to sign in again.
+
+## Step 9 [root]: hand each app its settings
+
+Each file in `/etc/titan-central/logto/` belongs to one app: `supercharged.env`, `sorted.env`, `lms.env`,
+`scheduled.env`. Copy each one to its own app's server over SSH and merge it into that app's settings, for example:
+
+```sh
+scp /etc/titan-central/logto/supercharged.env root@SUPERCHARGED_SERVER:/root/central-login.env
+```
+
+Never paste these files into chat, email, tickets or a repository. The per-app steps, including the Front Desk
+WordPress plugin, are in [Connect your apps](../docs/CONNECT_YOUR_APPS.md).
+
+## Changing an app secret later (issue #99)
+
+Every sign-in app and service client has a secret that Logto keeps. Change one when a person who had it leaves, when it
+may have been seen, or once a year. Logto lets an application hold two secrets at once, so nothing goes offline:
+
+1. [admin] In the Logto console, open **Applications**, then the app (for example `Supercharged service client`), then
+   **App secrets**. Add a new secret and set an expiry date, for example one year ahead. Copy it once.
+2. [root] On that app's own server, put the new value in its settings (for a service client
+   `TITAN_SERVICE_CLIENT_SECRET` or `CENTRAL_SERVICE_CLIENT_SECRET`, for a sign-in app `TITAN_OIDC_CLIENT_SECRET` or
+   `CENTRAL_OIDC_CLIENT_SECRET`; for Central's own page `TITAN_CENTRAL_BROWSER_CLIENT_SECRET` in
+   `/etc/titan-central/central.env`), then restart that app.
+3. [admin] Sign in, or for a service client wait for its next call, and check that it works. Then delete the old secret
+   in **App secrets**.
+
+Put the expiry date in your calendar a month ahead, because an app whose only secret has expired stops signing in. A
+token issued to one product is refused by every other product's audience check (`urn:titan-central:product:<id>`), so a
+leaked service secret reaches one product only; change it anyway.
+
+## If something goes wrong
+
+- Logto entries: the tool never deletes anything. To start an app over, delete it in the Logto console and run
+  step 4 again.
+- Settings: every merge leaves `/etc/titan-central/central.env.bak-<time>`. Copy it back and restart.
+- Code: switch the release symlink back as described in [OPERATIONS.md](OPERATIONS.md#roll-back-an-application-release).
+- Database: restore the `pg_dump` file from step 5 with `pg_restore`, after reading the migration's own notes.
+
+The release gates in [#141](https://github.com/Masterleeaus/Central/issues/141) and
+[#160](https://github.com/Masterleeaus/Central/issues/160) stay open until step 8 passes on staging.
