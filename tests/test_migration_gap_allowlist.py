@@ -23,6 +23,12 @@ NAME_RE = re.compile(r'^(\d{4})_[A-Za-z0-9_-]+\.sql$')
 # renumber any migration until the migration ledger has been checked (see the audit document).
 KNOWN_GAPS = frozenset({29})
 
+# Numbers handed out to parallel changes that land separately (0041, the retention export, may land before 0037 to 0040).
+# A reserved number may be a gap or a file; neither fails. Remove a number here once its migration is on main.
+# tools/migrate.py refuses a pending version below an applied one, so do not apply 0041 to a database before
+# 0037 to 0040 are merged and applied.
+RESERVED_IN_FLIGHT = frozenset({37, 38, 39, 40})
+
 
 def read_versions():
     versions = []
@@ -56,7 +62,7 @@ class MigrationGapAllowlistTests(unittest.TestCase):
 
     def test_no_gap_outside_the_allowlist(self):
         gaps = find_gaps(self.versions)
-        new_gaps = [g for g in gaps if g not in KNOWN_GAPS]
+        new_gaps = [g for g in gaps if g not in KNOWN_GAPS and g not in RESERVED_IN_FLIGHT]
         self.assertEqual(new_gaps, [], f'new gap in migrations/ (not allow-listed): {new_gaps}')
 
     def test_allowlisted_gaps_are_still_gaps(self):

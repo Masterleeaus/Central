@@ -49,6 +49,7 @@
     "database/migrations/0011_staging_approval_returning_privilege.sql": "53c5ec4a25f72f9083ba61ad61a4ea2f7fed1e2d4adfec38a7886c63f618219d",
     "database/migrations/0012_staging_approval_integrity.sql": "898a07e1827367c8aa2fce1ea4084300e35447a1eed9296b89da2738d8a89181",
     "database/migrations/0013_scheduled_product_registration.sql": "5f97a22909c026402adeb0b7688459d8092fd0b3ce1307d824f2a6e198ad8a1e",
-    "migrations/0036_oidc_login_state_legacy_purge.sql": "58250d6b507c398aa338025d123bd52ab2b20037c410b878babfefac9c00af9a"
+    "migrations/0036_oidc_login_state_legacy_purge.sql": "58250d6b507c398aa338025d123bd52ab2b20037c410b878babfefac9c00af9a",
+    "migrations/0041_retention_exports.sql": "2685ea4151efedae5c74fbd3f32c369ab5684eee51efe3cf3bf2a35adb00d788"
   }
 }

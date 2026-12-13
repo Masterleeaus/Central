@@ -26,6 +26,7 @@ titan.privacy_ledger_entries,Central,organisation,organisation_id,migrations/003
 titan.product_company_selection_states,Central,unkeyed,none,migrations/0026_product_company_selection.sql,legacy-active
 titan.product_link_proof_nonces,Central,unkeyed,none,migrations/0025_product_link_proof_nonces.sql,legacy-active
 titan.provisioning_audit,Central,unkeyed,none,migrations/0002_provisioning_audit_draft.sql,legacy-active
+titan.retention_exports,Central,unkeyed,none,migrations/0041_retention_exports.sql,legacy-active
 titan.titan_oidc_login_states,Central,unkeyed,none,migrations/0003_oidc_login_state_draft.sql,legacy-active
 titan.titan_oidc_organisation_selections,Central,unkeyed,none,migrations/0016_organisation_selection.sql,legacy-active
 titan.titan_session_revocations,Central,organisation,organisation_id,migrations/0004_session_revocations_draft.sql,legacy-active
