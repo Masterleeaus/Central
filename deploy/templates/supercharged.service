@@ -1,0 +1,46 @@
+# Supercharged standalone systemd unit TEMPLATE. Not installed by this repository.
+#
+# Replace every __PLACEHOLDER__ on the target host, then:
+#   sudo install -m 0644 supercharged.service /etc/systemd/system/titan-supercharged.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now titan-supercharged
+#
+# Status / logs:  systemctl status titan-supercharged ; journalctl -u titan-supercharged -n 200
+# Stop:           systemctl stop titan-supercharged   (SIGTERM closes the HTTP server and database pool)
+# Rollback:       point __APP_DIR__ at the previous immutable release directory, then restart.
+# Health:         curl --fail http://127.0.0.1:__PORT__/healthz  (liveness) and /readyz (readiness)
+#
+# Secrets live only in /etc/titan-supercharged/supercharged.env (root:root, mode 0600), created from
+# deploy/templates/supercharged.env.example. They never appear in this unit.
+# __EXEC_START__ is the product's start command, confirmed by Supercharged. __PORT__ must match TITAN_SUPERCHARGED_PORT.
+
+[Unit]
+Description=Titan Supercharged (standalone, loopback only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__SERVICE_USER__
+Group=__SERVICE_GROUP__
+WorkingDirectory=__APP_DIR__
+EnvironmentFile=/etc/titan-supercharged/supercharged.env
+ExecStart=__EXEC_START__
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=20
+Restart=on-failure
+RestartSec=5
+
+# Hardening. Add ReadWritePaths= only for directories the product must write to.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target
