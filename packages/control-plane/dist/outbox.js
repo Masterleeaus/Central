@@ -21,6 +21,8 @@ export class OutboxError extends Error {
 export const SCHEDULED_BOOKING_REQUIRED_FIELDS = [
     'bookingId', 'companyId', 'occurredAt', 'serviceId', 'staffIds', 'startAt', 'endAt', 'timezone', 'status',
 ];
+/** Smart task state change (docs/EVENTS.md, smart_task_changed v1). `from` and `productId` may be null. */
+export const SMART_TASK_CHANGED_REQUIRED_FIELDS = ['eventId', 'taskId', 'to', 'occurredAt', 'contractVersion'];
 /** Accepted production events. Each entry is reviewed with docs/EVENTS.md. Tests inject their own registry
  * (for example example.v1). */
 export const PRODUCTION_EVENT_REGISTRY = [
@@ -29,6 +31,8 @@ export const PRODUCTION_EVENT_REGISTRY = [
     { eventType: 'booking_rescheduled', schemaVersion: 1, sourceProducts: ['scheduled'], requiredPayloadFields: SCHEDULED_BOOKING_REQUIRED_FIELDS },
     // Central session revocation (issues #6, #102). Written by session-revocation-event.ts in the bump transaction.
     { eventType: 'session_revoked', schemaVersion: 1, sourceProducts: ['central'], requiredPayloadFields: ['applicationId', 'logtoSubject', 'generation'] },
+    // Smart task state changes (issue #159). Copied by smart-task-orchestration-pg.mjs in the task move's transaction.
+    { eventType: 'smart_task_changed', schemaVersion: 1, sourceProducts: ['central'], requiredPayloadFields: SMART_TASK_CHANGED_REQUIRED_FIELDS },
 ];
 /** Canonical JSON: object keys sorted at every depth, no whitespace. Used for the size bound and the digest. */
 export function canonicalJson(value) {

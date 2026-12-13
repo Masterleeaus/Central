@@ -219,6 +219,44 @@ Check it [admin]: sign in as a company administrator, open "Company admin" on th
 address and confirm the email arrives. The person shows as Invited until they first sign in at Central, then Active.
 To turn the page off, change the line to `TITAN_CENTRAL_ADMIN_ENABLED=0` and restart.
 
+## Optional [root]: privacy ledger and Smart Task routes
+
+Both stay off until you turn them on, and both need migration 0047 (Step 5 applies it). Apps call them with the
+service token from Step 4; the company always comes from that token. No app calls them yet, so leave them off until an
+app's team asks. Central refuses to start with either on if a setting below is missing.
+
+Privacy ledger (issue #158): apps record customer consent and the result of each data request. Production use is
+still refused by the code until the legal review is done ([RETENTION.md](../docs/RETENTION.md), section 9).
+
+```sh
+f=/etc/titan-central/central.env
+sed -i '/^#\? *TITAN_PRIVACY_LEDGER_\(ENABLED\|PRODUCTS\)=/d; /^# *TITAN_PRIVACY_LEDGER_RECEIPT_SECRET=/d' "$f"
+printf '%s\n' 'TITAN_PRIVACY_LEDGER_ENABLED=1' 'TITAN_PRIVACY_LEDGER_PRODUCTS=sorted,supercharged,lms,scheduled,synced,solo' >> "$f"
+# Keep an existing secret: a new one makes every earlier receipt fail to verify.
+grep -q '^TITAN_PRIVACY_LEDGER_RECEIPT_SECRET=' "$f" || echo "TITAN_PRIVACY_LEDGER_RECEIPT_SECRET=$(openssl rand -hex 32)" >> "$f"
+systemctl restart titan-central.service
+sleep 3
+systemctl --no-pager status titan-central.service
+curl --fail http://127.0.0.1:3102/healthz
+```
+
+Without `TITAN_PRIVACY_LEDGER_PROVIDERS` every consent grant is refused. Data requests are posted by an operator
+token whose audience is `TITAN_PRIVACY_LEDGER_OPERATOR_AUDIENCE`; leave it unset until you have one.
+
+Smart Tasks (issue #159): apps create, approve and report AI tasks. Only a company owner or admin may approve.
+`TITAN_SMART_TASKS_SCOPES` lists the task scopes the Front Desk team gives you; replace `REPLACE_ME` with them.
+
+```sh
+f=/etc/titan-central/central.env
+sed -i '/^#\? *TITAN_SMART_TASKS_\(ENABLED\|PRODUCTS\|SCOPES\)=/d' "$f"
+printf '%s\n' 'TITAN_SMART_TASKS_ENABLED=1' 'TITAN_SMART_TASKS_PRODUCTS=supercharged' 'TITAN_SMART_TASKS_SCOPES=REPLACE_ME' >> "$f"
+grep -q '^TITAN_SMART_TASKS_SCOPES=REPLACE_ME$' "$f" && echo 'Set TITAN_SMART_TASKS_SCOPES before restarting'
+```
+
+Then restart and check as above. Leave `TITAN_SMART_TASKS_OUTBOX` off until an outbox route lists `smart_task_changed`
+(Step 9): an unrouted event holds back that company's later events. To turn either off, set its `_ENABLED` line to `0`
+and restart. Rows already written stay.
+
 ## Step 9 [root]: hand each app its settings
 
 Each product file in `/etc/titan-central/logto/` belongs to one app: `supercharged.env`, `sorted.env`, `lms.env`,

@@ -57,6 +57,7 @@
     "migrations/0042_central_last_company_choice.sql": "1204588311239886fe38c65c337a2f44c45fafc5f3fd8b08de713c075eb55c1e",
     "migrations/0043_central_invited_memberships.sql": "78b81d81480da654eee48775d9966fadfe8e33194bb14b2d9066e297c5e5405a",
     "migrations/0044_front_desk_plan_levels_and_smart_task_limits.sql": "cc372cd73943bda960a4190d1c3d94ca78fdb68465279f62003c56851836fa16",
-    "migrations/0045_canonical_products_synced_solo.sql": "06906017c31939309a9aeae9c92ad5e59740730738cae481af10da4bb60a3725"
+    "migrations/0045_canonical_products_synced_solo.sql": "06906017c31939309a9aeae9c92ad5e59740730738cae481af10da4bb60a3725",
+    "migrations/0047_privacy_ledger_access_and_smart_task_outbox.sql": "4dc117a1c6df80ce64977effa22c7c8bb61eac7993e396e3d55ab3fcc72e75f7"
   }
 }

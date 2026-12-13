@@ -4,11 +4,13 @@
  * agreements and data minimisation review have been completed outside this code.
  *
  * Every entry is tenant-scoped (organisationId), append-only and carries an HMAC receipt over its canonical JSON.
- * The store is injected. createMemoryStore is for tests and local use; a PostgreSQL store needs its own migration. */
+ * The store is injected. createMemoryStore is for tests and local use. The PostgreSQL store is privacy-ledger-pg.mjs
+ * (migrations 0034 and 0047), used through the async ledger (privacy-ledger-async.mjs) by the route in privacy-ledger-http.mjs. */
 import {createHmac, timingSafeEqual} from 'node:crypto';
 import {canonicalJson} from '../../../packages/control-plane/dist/outbox.js';
 
-export const PRIVACY_PRODUCTS = Object.freeze(['sorted', 'supercharged', 'scheduled', 'skilled', 'front_desk']);
+/** Products a ledger entry may name. Migration 0047 widened the table CHECK to synced and solo. */
+export const PRIVACY_PRODUCTS = Object.freeze(['sorted', 'supercharged', 'scheduled', 'skilled', 'front_desk', 'synced', 'solo']);
 export const CONSENT_PURPOSES = Object.freeze(['third_party_ai', 'telephony']);
 const ADMIN_ROLES = new Set(['owner', 'admin']);
 const ID = /^[A-Za-z0-9:_.-]{1,200}$/;

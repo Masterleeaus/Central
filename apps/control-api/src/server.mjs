@@ -35,6 +35,8 @@ import { createCentralLogoutLoader } from './central-logout-loader.mjs';
 import { createCanonicalCompanySource } from './central-shared-bootstrap.mjs';
 import { createFrontDeskPairingMount } from './front-desk-pairing-mount.mjs';
 import { createPayPalBillingMount } from './paypal-billing-mount.mjs';
+import { createPrivacyLedgerMount } from './privacy-ledger-mount.mjs';
+import { createSmartTaskMount } from './smart-task-mount.mjs';
 const log = createJsonLogger();
 
 /** TITAN_CONFIG_READ_PRODUCTS: comma-separated products allowed to read flags. Unset means the read endpoint is not served. */
@@ -46,7 +48,7 @@ export function readConfigProducts(env) {
   return list;
 }
 
-export async function startCentralService({env=process.env, loadPg=()=>import('pg'), fetcher, verifyToken:verifyOverride, logger=log,getCompanyName,createBrowserRouter=createCentralBrowserRouter,frontDeskMountOptions={},billingMountOptions={}}={}) {
+export async function startCentralService({env=process.env, loadPg=()=>import('pg'), fetcher, verifyToken:verifyOverride, logger=log,getCompanyName,createBrowserRouter=createCentralBrowserRouter,frontDeskMountOptions={},billingMountOptions={},privacyLedgerMountOptions={},smartTaskMountOptions={}}={}) {
   const {TITAN_CENTRAL_DATABASE_URL, TITAN_OIDC_ISSUER, TITAN_OIDC_JWKS_URI, TITAN_FIELD_AUDIENCE, TITAN_DESK_AUDIENCE, TITAN_ACADEMY_AUDIENCE}=env;
   if (![TITAN_CENTRAL_DATABASE_URL,TITAN_OIDC_ISSUER,TITAN_OIDC_JWKS_URI,TITAN_FIELD_AUDIENCE,TITAN_DESK_AUDIENCE,TITAN_ACADEMY_AUDIENCE].every(Boolean)) throw Error('missing Central service configuration');
   // Scheduled, Synced and Solo join the access check only when TITAN_BILLING_CANONICAL_GRANTS lists them and their audience is set (default none).
@@ -132,11 +134,19 @@ export async function startCentralService({env=process.env, loadPg=()=>import('p
   // PayPal billing webhook (issue #35): off unless TITAN_BILLING_PROVIDER=paypal. When on, missing settings or a database
   // without migration 0015 fail startup here, before the service listens.
   const billingHandler=await createPayPalBillingMount({env,pool,logger:auditLog,...billingMountOptions});
+  // Privacy ledger (issue #158): off unless TITAN_PRIVACY_LEDGER_ENABLED=1. When on, missing settings or a database
+  // without migrations 0034 and 0047 fail startup here, before the service listens.
+  const privacyLedgerHandler=await createPrivacyLedgerMount({env,pool,logger:auditLog,fetcher,...privacyLedgerMountOptions});
+  // Smart tasks (issue #159): off unless TITAN_SMART_TASKS_ENABLED=1. When on, missing settings or a database without
+  // migrations 0040, 0044 and 0047 fail startup here, before the service listens.
+  const smartTaskHandler=await createSmartTaskMount({env,pool,logger:auditLog,fetcher,...smartTaskMountOptions});
   const handler=async (req,res)=>{
     res.on('finish',()=>{try{metrics.observeResponse(res.statusCode);}catch{/* ignore */}});
     if (req.method==='GET' && pathnameOf(req)==='/metrics') return serveMetrics(req,res,metrics);
     if(frontDeskHandler && await frontDeskHandler(req,res))return;
     if(billingHandler && await billingHandler(req,res))return;
+    if(privacyLedgerHandler && await privacyLedgerHandler(req,res))return;
+    if(smartTaskHandler && await smartTaskHandler(req,res))return;
     if(browserRouter && await browserRouter.handler(req,res))return;
     return centralHandler(req,res);
   };

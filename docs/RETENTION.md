@@ -1,6 +1,7 @@
 # Retention policy (partly decided)
 
-Status: PARTLY DECIDED. Owner decision: **1 year (365 days)** for audit rows (section 1) and activity history (section 6).
+Status: PARTLY DECIDED. Owner decision: **1 year (365 days)** for audit rows (section 1), activity history (section 6)
+and Smart Task events and results (section 10).
 Nothing else in this document is settled policy. Items marked **TO DECIDE**
 need a legal, privacy or owner decision before they are implemented or relied on. Items marked **CURRENT** describe
 behaviour that the code already has. A purge job exists (`tools/retention_purge.py`, migrations 0028 and 0041, issue #16). It is dry-run by default, uses a 365-day cutoff by default, exports rows before any delete (to the `titan.retention_exports` table, owner decision 2026-11-18, or to a file), and has not been run against any live database.
@@ -113,8 +114,8 @@ are still in the service log (section 3). Their retention period is the same as 
 
 ## 7. Purge job (issue #16)
 
-- **CURRENT (implemented, not run):** `tools/retention_purge.py` deletes `titan.activity_events` and `titan.provisioning_audit`
-  rows older than `--retention-days` (default **365**, the 1-year decision in sections 1 and 6). It is a dry run unless `--execute` is passed. Each batch is one
+- **CURRENT (implemented, not run):** `tools/retention_purge.py` deletes `titan.activity_events`, `titan.provisioning_audit`,
+  and (from migration 0047) `titan.smart_task_events` and `titan.smart_task_results` rows older than `--retention-days` (default **365**, the 1-year decision in sections 1 and 6). It is a dry run unless `--execute` is passed. Each batch is one
   transaction, run as `titan_retention_purger`, bounded by the same cutoff in the database (migration 0028).
 - **CURRENT (export before delete):** `--execute` requires `--export-dir DIR`. The job first writes every row older than the
   cutoff in both tables to a new CSV file in `DIR` (mode 0600, never overwritten). Only after all exports succeed does it run any DELETE. An export failure deletes nothing.
@@ -145,6 +146,38 @@ are still in the service log (section 3). Their retention period is the same as 
 - **Order:** apply 0041 only after 0037 to 0040; `tools/migrate.py` refuses a pending version below an applied one.
 - Rollback: `database/retention/rollback_0041.sql` (it drops the export table, so copy it first).
 
+## 9. Privacy ledger (`titan.privacy_ledger_entries`, migrations 0034 and 0047, issue #158)
+
+Consent grants and withdrawals, operator permissions, data requests and their per-product results, and exceptions.
+Each entry holds ids, the purpose, provider and region disclosures, the actor's subject, role and scopes, and an HMAC
+receipt. Routes: `TITAN_PRIVACY_LEDGER_ENABLED=1` only (off by default; `deploy/GO_LIVE.md`).
+
+- **CURRENT:** append-only. Role `titan_privacy_ledger` (migration 0047) may only insert and read, per organisation
+  (forced row-level security). A trigger refuses UPDATE, DELETE and TRUNCATE for every role, the table owner included.
+  Nothing purges ledger rows; `tools/retention_purge.py` does not touch them.
+- **CURRENT:** production ingestion stays refused (`productionAttested` is false in the mount). Lifting it is a code
+  change after the legal sign-off below.
+- **TO DECIDE (legal):** how long ledger entries are kept. Consent evidence may need to outlive the 1-year audit period.
+- **TO DECIDE (legal):** whether an erasure request reaches ledger rows (they hold the actor's subject), and whether
+  pseudonymisation is enough. Any erasure needs a new, reviewed carve-out in the append-only trigger.
+- **TO DECIDE (legal):** the compliant agreements and data minimisation review that allow production ingestion, and the
+  provider and region disclosures (`TITAN_PRIVACY_LEDGER_PROVIDERS`).
+- **CURRENT (tested):** `tests/sql/privacy_ledger_grants.sql` (CI, real PostgreSQL), `privacy-ledger*.test.mjs`.
+
+## 10. Smart Task events and results (migrations 0040 and 0047, issue #159)
+
+- **DECIDED (owner, audit retention):** **1 year** for `titan.smart_task_events` (state changes) and
+  `titan.smart_task_results` (stored replay answers), counted from `recorded_at`.
+- **CURRENT (implemented, not run):** `tools/retention_purge.py` purges both, as `titan_retention_purger` (grants and
+  cutoff policies from migration 0047). Before 0047 is applied the job skips them.
+- **Minimised export:** `--export-table` keeps, for an event: event id, task id, type, from and to state, contract
+  version and time; for a result: whether it was ok and its refusal code. The task body, actor, receipt and stored
+  answer are not kept. The file export (`--export-dir`) writes whole rows, as for the other tables.
+- **CURRENT:** task rows (`titan.smart_tasks`) are not purged; they hold each task's current state.
+- **TO DECIDE (owner):** whether finished task rows are purged too, and after how long.
+- **CURRENT (tested):** `tests/sql/smart_task_outbox_0047.sql` (CI, real PostgreSQL), `tests/test_retention_purge.py`,
+  `tests/test_retention_export_table.py`.
+
 ## Open items summary
 
 | Item | Owner of decision |
@@ -156,6 +189,8 @@ are still in the service log (section 3). Their retention period is the same as 
 | Longest session lifetime (revocation retention floor) | Owner |
 | Customer-facing activity export format and read roles; who gets `titan_retention_export_reader` | Owner |
 | How long `titan.retention_exports` rows are kept | Owner |
+| Privacy ledger retention, erasure of ledger rows, production ingestion sign-off (section 9) | Legal and owner |
+| Point from which the Smart Task year is counted, and retention of task rows (section 10) | Owner |
 | Journal retention period; central log store | Owner |
 | Proxy access-log IP retention | Legal |
 | Backup retention and erasure handling | Legal and owner |

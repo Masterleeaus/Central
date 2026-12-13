@@ -190,8 +190,8 @@ The allowance of each plan is data: `smartTaskAllowance(PLAN_CATALOGUE, planId)`
 `{ kind: 'daily_limit', perDay: 200, scope: 'per_app' }` or `{ kind: 'monthly_fair_use', perMonth: 150000, scope }`.
 
 **Enforced where Smart Tasks are created** (`apps/control-api/src/smart-task-limits.mjs`, migration 0044; details in
-[SMART_TASKS.md](SMART_TASKS.md#limits)). Smart task orchestration is still off by default and has no route, so no
-customer is limited until a route mounts it with a limits source.
+[SMART_TASKS.md](SMART_TASKS.md#limits)). The Smart Task routes (`TITAN_SMART_TASKS_ENABLED=1`, off by default) mount
+the orchestrator with this limits source; while they are off, no customer is limited.
 
 - Each task carries the app it runs for (`productId`, `titan.smart_tasks.product_id`).
 - Tasks are counted when created, per organisation, app and Australia/Melbourne day (Standard AI) or calendar month

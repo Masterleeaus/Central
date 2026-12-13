@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Retention purge for access-decision and audit rows older than a cutoff (issue #16).
+"""Retention purge for access-decision, audit and Smart Task event rows older than a cutoff (issues #16, #159).
 
 Targets
   titan.activity_events     access decisions and other activity rows (occurred_at)
   titan.provisioning_audit  provisioning audit rows (created_at)
+  titan.smart_task_events   Smart Task state changes (recorded_at; migration 0047, issue #159)
+  titan.smart_task_results  stored Smart Task replay results (recorded_at; migration 0047, issue #159)
+The Smart Task tables are used only once migration 0047 has granted the purger on them; before that they are skipped.
+The Smart Task rows themselves (titan.smart_tasks) are not purged: they hold each task's current state.
 Health probe results are not stored in any table, so there is nothing to purge for them.
 
 Default is DRY RUN. The job reads counts and oldest/newest timestamps and deletes nothing.
@@ -71,11 +75,16 @@ class PurgeError(RuntimeError):
 class Target:
     table: str
     timestamp_column: str
+    # True when a later migration (not 0028) grants the purger on this table. Such a table is used only when the
+    # purger already has DELETE on it, so a database that has the table but not that migration is skipped.
+    needs_grant: bool = False
 
 
 TARGETS = (
     Target('titan.activity_events', 'occurred_at'),
     Target('titan.provisioning_audit', 'created_at'),
+    Target('titan.smart_task_events', 'recorded_at', needs_grant=True),
+    Target('titan.smart_task_results', 'recorded_at', needs_grant=True),
 )
 
 
@@ -217,8 +226,13 @@ def export_targets(runner, days: int, targets, export_dir: str) -> list:
 
 def build_table_check_sql() -> str:
     names = ', '.join(f"'{t.table}'" for t in TARGETS)
+    late = ', '.join(f"'{t.table}'" for t in TARGETS if t.needs_grant) or "''"
+    # CASE keeps the order: has_table_privilege runs only when the table and the purger role both exist.
     return (
-        "SELECT name, to_regclass(name) IS NOT NULL FROM unnest(ARRAY["
+        "SELECT name, CASE WHEN to_regclass(name) IS NULL THEN false "
+        f"WHEN name <> ALL (ARRAY[{late}]::text[]) THEN true "
+        f"WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{ROLE}') THEN false "
+        f"ELSE has_table_privilege('{ROLE}', name, 'delete') END FROM unnest(ARRAY["
         + names
         + "]::text[]) AS name;\n"
     )
@@ -275,7 +289,7 @@ def execute(runner, days: int, batch_size: int, targets, export_dir: str) -> tup
 
 
 def parse_args(argv):
-    p = argparse.ArgumentParser(description='Purge access-decision and audit rows older than the retention period. Dry run unless --execute.')
+    p = argparse.ArgumentParser(description='Purge access-decision, audit and Smart Task event rows older than the retention period. Dry run unless --execute.')
     p.add_argument('--execute', action='store_true', help='delete rows. Without this flag nothing is deleted.')
     p.add_argument('--export-dir', default='', help='with --execute: directory for the pre-delete CSV exports (created 0700 if missing)')
     p.add_argument('--export-table', action='store_true',

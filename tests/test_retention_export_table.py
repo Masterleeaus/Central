@@ -64,10 +64,10 @@ def run(argv, runner, env=None):
 
 class ExportTableOptions(unittest.TestCase):
     def test_export_table_moves_rows_in_batches(self):
-        r = FakeRunner(batches=[2, 1, 0])  # activity: 2 then 1 (short batch stops); audit: 0
+        r = FakeRunner(batches=[2, 1, 0, 0, 0])  # activity: 2 then 1 (short batch stops); audit and smart tasks: 0
         code, out, err = run(['--execute', '--export-table', '--batch-size', '2'], r)
         self.assertEqual(code, 0, err)
-        self.assertEqual(len(r.batch_scripts()), 3)
+        self.assertEqual(len(r.batch_scripts()), 5)
         self.assertIn('exported 3 row(s) from titan.activity_events to titan.retention_exports', out)
         self.assertIn('exported 0 row(s) from titan.provisioning_audit', out)
 
@@ -81,7 +81,7 @@ class ExportTableOptions(unittest.TestCase):
             self.assertTrue(s.rstrip().endswith('COMMIT;'))
             self.assertNotRegex(s, r'\b(DELETE|UPDATE|TRUNCATE|DROP)\b')
         sources = [re.search(r"retention_export_batch\('([a-z_]+)'", s).group(1) for s in r.batch_scripts()]
-        self.assertEqual(sources, ['activity_events', 'provisioning_audit'])
+        self.assertEqual(sources, ['activity_events', 'provisioning_audit', 'smart_task_events', 'smart_task_results'])
 
     def test_salt_is_sent_hex_encoded_and_never_raw(self):
         r = FakeRunner(batches=[0, 0])

@@ -2,7 +2,7 @@
 
 Status: contract and mechanism. The production registry (`PRODUCTION_EVENT_REGISTRY` in
 `packages/control-plane/src/outbox.ts`) holds the three Scheduled booking events described in
-"Scheduled booking events" below. `example.v1` exists only for tests. Adding a business event means adding a reviewed
+"Scheduled booking events" below, `session_revoked` and `smart_task_changed` (sections at the end). `example.v1` exists only for tests. Adding a business event means adding a reviewed
 registry entry, a section here, and a consumer decision. It does not happen as a side effect of this document.
 
 Central coordinates handoffs between products. Each product stays authoritative for its own records: an event
@@ -354,3 +354,22 @@ alerting on dead letters, and automated secret rotation (rotation is done by con
 - Receiver contract (`apps/control-api/src/session-revocation-receiver.mjs`): refuses an unsigned or forged envelope, a wrong tenant and any `schemaVersion` other than 1. An event for another application in the same tenant is accepted and ends nothing.
 - Delivery uses the signed outbox like any other event. Routes decide which products receive it. Consumers must end local sessions for `logtoSubject` in `applicationId` whose generation is below `generation`, or end them when the event arrives.
 - Central defines the event only. Product consumers, and the publisher route entries that point them at this event, are not in this repository (see issue #102).
+
+## Smart task events (issue #159)
+
+`smart_task_changed` v1, source `central`, tenant = `organisation_id`.
+
+- Written by the Smart Task PostgreSQL store (`apps/control-api/src/smart-task-orchestration-pg.mjs`) when the routes
+  are mounted (`TITAN_SMART_TASKS_ENABLED=1`, [SMART_TASKS.md](SMART_TASKS.md)) and `TITAN_SMART_TASKS_OUTBOX=1`
+  (default off). One row per state change, in the same
+  transaction as the task row and its `titan.smart_task_events` row. A failed outbox write rolls the change back.
+- Database role `titan_smart_tasks` may insert only `pending` rows of this type from `central` for its own organisation,
+  and read only those (migration 0047).
+- Idempotency key: `smart_task:<organisationId>:<eventId>`; `correlationId` is the task id. A replayed command writes no
+  second row.
+- Payload (exact keys): `eventId` (`<taskId>:<version>`), `taskId`, `from` (state or null), `to` (state), `occurredAt`
+  (ISO time), `contractVersion` (the Smart Task contract, `0.2.0`), `productId` (the task's app, or null for older
+  tasks). Required: all but `from` and `productId`. No task body, policy, actor, reason or receipt.
+- Consumers: none yet. Keep `TITAN_SMART_TASKS_OUTBOX` off until a route lists this event for the organisation. An
+  unrouted row fails delivery and, because each organisation's rows go out in order, holds back that organisation's
+  later events (`session_revoked` included) until it goes dead.

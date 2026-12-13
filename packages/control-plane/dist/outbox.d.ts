@@ -22,6 +22,8 @@ export type EventRegistry = readonly EventDefinition[];
 /** Scheduled owns bookings. Its three booking events share one payload schema (docs/EVENTS.md, schemaVersion 1).
  * Event type names use underscores: the registry pattern and the database CHECK both refuse dots. */
 export declare const SCHEDULED_BOOKING_REQUIRED_FIELDS: readonly string[];
+/** Smart task state change (docs/EVENTS.md, smart_task_changed v1). `from` and `productId` may be null. */
+export declare const SMART_TASK_CHANGED_REQUIRED_FIELDS: readonly string[];
 /** Accepted production events. Each entry is reviewed with docs/EVENTS.md. Tests inject their own registry
  * (for example example.v1). */
 export declare const PRODUCTION_EVENT_REGISTRY: EventRegistry;

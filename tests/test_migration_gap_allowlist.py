@@ -25,8 +25,9 @@ NAME_RE = re.compile(r'^(\d{4})_[A-Za-z0-9_-]+\.sql$')
 # (database/README.md).
 KNOWN_GAPS = frozenset({29, 38})
 
-# No numbers are reserved for parallel changes now.
-RESERVED_IN_FLIGHT = frozenset()
+# 0046 is reserved for a parallel onboarding change; 0047 (privacy ledger and Smart Task outbox, issues #158 and #159)
+# may land first. Stale entries here are not an error, so this can stay until the owner tidies it.
+RESERVED_IN_FLIGHT = frozenset({46})
 
 
 def read_versions():
