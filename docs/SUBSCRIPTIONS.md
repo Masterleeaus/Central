@@ -1,7 +1,8 @@
 # Subscription lifecycle and entitlements
 
 Status: implemented as a provider-agnostic core in `packages/control-plane`, with a PayPal adapter and webhook route that
-are off by default (`TITAN_BILLING_PROVIDER` unset). The plan catalogue still holds placeholders.
+are off by default (`TITAN_BILLING_PROVIDER` unset). The plan catalogue holds the owner's real plans and prices
+(owner decision 2026-12-13, "Plans and prices" below).
 
 Billing provider: PayPal (owner decision, 2026-12-13). Items marked
 **TO DECIDE** are open product, finance or security decisions. The code does not invent answers to them.
@@ -53,7 +54,15 @@ a later event cannot move a subscription back to an access state. A new paid per
 ## Mapping to entitlements
 
 Each snapshot produces one change per application (`field`, `desk`, `academy`). Features are the union of the plan and
-its add-ons for that application, sorted. An application the plan does not cover is always `revoked` with no features.
+its add-ons for that application, sorted. An application the plan does not cover maps to `revoked` with no features.
+
+Plans are sold per app (owner decision 2026-12-13), so an organisation can hold several subscriptions. The lifecycle
+therefore writes only the applications the event's plan and add-ons cover (`coveredApplications`): a Supercharged
+subscription never revokes the `field` entitlement a Sorted subscription pays for. A plan that grants nothing yet
+(Front Desk, Scheduled, Synced, Solo) records the subscription state and writes no entitlement. Known limits: a plan
+change inside one subscription from one app to another leaves the old app's entitlement until its `expires_at` (the
+paid period end); and two subscriptions for the same app in one organisation share one entitlement row, so the later
+event wins.
 
 | Subscription state | Entitlement state | Features | expires_at |
 | --- | --- | --- | --- |
@@ -67,37 +76,120 @@ its add-ons for that application, sorted. An application the plan does not cover
 
 A missing required date is a rejected event, not an open-ended grant. An unknown plan or add-on is rejected.
 
+## Plans and prices (owner decision 2026-12-13)
+
+All prices are Australian dollars per month, GST included, except Skilled, which is per course. The prices in
+`plan-catalogue.ts` (`offer`) are display and reference data only: Central never charges from them. PayPal charges its
+own plan's price, and each PayPal plan id maps to one Central plan id through `TITAN_PAYPAL_PLAN_MAP`. Keep the PayPal
+plan prices equal to this table. `test/plan-catalogue.test.mjs` checks the catalogue against it.
+
+### Front Desk hosted AI (for the Front Desk WordPress plugin)
+
+Cancelling returns the site to the free plugin.
+
+| Plan id | Plan | A$ / month |
+| --- | --- | --- |
+| `frontdesk_assistant_light` | AI Assistant, Light | 19 |
+| `frontdesk_assistant_standard` | AI Assistant, Standard | 29 |
+| `frontdesk_assistant_heavy` | AI Assistant, Heavy | 39 |
+| `frontdesk_agent_team_light` | AI Agent Team, Light | 79 |
+| `frontdesk_agent_team_standard` | AI Agent Team, Standard | 99 |
+| `frontdesk_agent_team_heavy` | AI Agent Team, Heavy | 129 |
+
+- **AI Assistant** includes: answers site enquiries, guided booking, drafts replies and quotes for the owner to approve,
+  owner summaries, handover to a person, replies in the customer's language. No text messages.
+- **AI Agent Team** includes everything in the Assistant, plus: books, moves and cancels appointments, collects quote
+  details, approved follow-ups and callbacks, and asks the owner before decisions. SMS and voice use the owner's own
+  Twilio and are not live yet.
+- Light, Standard and Heavy are usage levels. The owner set no Smart Task numbers for them.
+
+### Apps (per app, per month, three AI options each)
+
+| App | Your own AI keys | Standard AI | Unlimited AI |
+| --- | --- | --- | --- |
+| Scheduled (ScheduledAt.Work) | `scheduled_byo_keys` 49 | `scheduled_standard_ai` 59 | `scheduled_unlimited_ai` 89 |
+| Supercharged | `supercharged_byo_keys` 99 | `supercharged_standard_ai` 129 | `supercharged_unlimited_ai` 179 |
+| Sorted | `sorted_byo_keys` 49 | `sorted_standard_ai` 59 | `sorted_unlimited_ai` 99 |
+| Synced (SyncedAt.Work) | `synced_byo_keys` 49 | `synced_standard_ai` 59 | `synced_unlimited_ai` 99 |
+| Solo (SoloAt.Work) | `solo_byo_keys` 49 | `solo_standard_ai` 79 | `solo_unlimited_ai` 149 |
+
+Skilled (SkilledAt.Work, the LMS): `skilled_course`, A$59 per course.
+
+- **Your own AI keys:** the customer's own AI provider keys; Central sets no Smart Task limit.
+- **Standard AI:** up to 200 Smart Tasks a day per app (`STANDARD_AI_SMART_TASKS_PER_DAY`).
+- **Unlimited AI:** fair use of 150,000 Smart Tasks a month (`UNLIMITED_AI_FAIR_USE_SMART_TASKS_PER_MONTH`), counted
+  per app for now. **OPEN (owner):** per app or across the whole account. It is one setting,
+  `UNLIMITED_AI_FAIR_USE_SCOPE` in `plan-catalogue.ts` (`'per_app'` today); every Unlimited AI plan reads it.
+
+### What each plan grants
+
+| Plans | Application id | Features granted |
+| --- | --- | --- |
+| `sorted_*` | `field` | `session:open`, `clients:read`, `jobs:read`, `visits:read`, `team:read` |
+| `supercharged_*` | `desk` | `session:open`, `communications:read`, `agents:read` |
+| `skilled_course` | `academy` | `session:open`, `courses:read`, `learners:read`, `certificates:read` |
+| `scheduled_*`, `synced_*`, `solo_*` | none yet | nothing (pending) |
+| `frontdesk_*` | not an application | nothing (pending, see Front Desk below) |
+
+The three AI options of an app grant the same features; they differ in price and Smart Task allowance only. The
+granted features are `session:open` plus every key `product-entitlement-map.json` maps for that application. Scheduled,
+Synced and Solo have no application id in `applications.ts`, so Central has no entitlement row for them; their keys and
+application ids are an owner decision, and none are invented. Adding one needs an `ApplicationId`, the registry's
+features, and a migration widening the `application_id` CHECK on `titan.entitlements` (as migration 0039 did for
+Scheduled). Until then their subscriptions are recorded and grant nothing.
+
+**OPEN:** Skilled is priced per course. A PayPal subscription plan is monthly; whether a course is sold as a PayPal
+plan, a one-off order, or something else, and how a course reaches Central, is not decided. `skilled_course` grants
+`academy` access while its subscription snapshot is active, like any plan.
+
 ## Plan catalogue
 
-Plans and add-ons share one id space. Each grants features per application. Validation at load:
+Plans and add-ons share one id space. Each grants features per application and, for plans, carries an `offer` (price
+and description). Validation at load:
 
 - ids match `^[a-z][a-z0-9_]{0,63}$` and are unique across plans and add-ons;
 - every product is a known application (`field`, `desk`, `academy`);
 - every feature is one the application's registry declares (the actions in `applications.ts`), listed once;
-- every plan and add-on grants at least one product, and there is at least one plan.
+- every plan and add-on grants at least one product, except a plan whose offer gives `pendingGrants` (why it grants
+  nothing yet); `pendingGrants` beside a grant is refused; there is at least one plan;
+- every declared plan has an offer: product, display name, a positive whole `amountCents`, `currency` `AUD`,
+  `gstIncluded` true, `interval` `month` or `course`, description, included and not-included items, AI option and the
+  matching Smart Task allowance (200 a day for Standard AI, 150,000 a month for Unlimited AI with the scope setting,
+  none for own keys); a Front Desk plan names its `planLevel` (`assistant` or `agent_team`) and usage level and has no
+  AI option; unknown offer fields are refused. Add-ons carry no offer.
 
-Errors list every problem at once. The entries in `plan-catalogue.ts` are placeholders named `example_*`.
+Errors list every problem at once. There are no add-ons today.
 
 ### Product keys (issue #104)
 
-The keys each product checks are the owner-role actions in `applications.ts`. Each one is granted by a placeholder plan,
-and `test/product-entitlement-keys.test.mjs` checks allowed and denied for every key.
+The keys each product checks are the owner-role actions in `applications.ts`. Each one is granted by the plans listed
+in `product-entitlement-map.json` (`plans`), and `test/product-entitlement-keys.test.mjs` checks allowed and denied for
+every key.
 
-| Product (application id) | Keys | Granted by placeholder plan |
+| Product (application id) | Keys | Granted by |
 | --- | --- | --- |
-| Sorted (`field`) | `session:open`, `clients:read`, `jobs:read`, `visits:read`, `team:read` | `example_field_plus` |
-| Supercharged (`desk`) | `session:open`, `communications:read`, `agents:read` | `example_desk_plan` |
-| LMS, repository Skilled (`academy`) | `session:open`, `courses:read`, `learners:read`, `certificates:read` | `example_academy_plus` |
-| Scheduled | none yet. It has no application id, so it has no entitlement row | none |
+| Sorted (`field`) | `session:open`, `clients:read`, `jobs:read`, `visits:read`, `team:read` | `sorted_*` |
+| Supercharged (`desk`) | `session:open`, `communications:read`, `agents:read` | `supercharged_*` |
+| LMS, repository Skilled (`academy`) | `session:open`, `courses:read`, `learners:read`, `certificates:read` | `skilled_course` |
+| Scheduled, Synced, Solo | none yet. No application id, so no entitlement row | none |
 
 Default deny: a product with no active or trialing entitlement, an expired one, or one whose plan does not grant the
 key is refused (`entitlement_missing`, `entitlement_expired` or `feature_denied`).
 
-**TO DECIDE**: the real plan ids and feature sets, and the entitlement key for Scheduled (`bookings:read` is its declared
-capability). Adding Scheduled needs an application id in `ApplicationId`, and a migration because the `application_id`
-CHECK on `titan.entitlements` allows only `desk`, `field` and `academy`.
-**TO DECIDE**: real plans, add-ons, feature sets and the provider price-id mapping. Price ids map to catalogue ids in
-the adapter, never the other way round.
+**TO DECIDE**: the entitlement keys and application ids for Scheduled (`bookings:read` is its declared capability),
+Synced and Solo. Price ids map to catalogue ids in the adapter, never the other way round.
+
+## Smart Task limits
+
+The allowance of each plan is data: `smartTaskAllowance(PLAN_CATALOGUE, planId)` returns `{ kind: 'own_keys' }`,
+`{ kind: 'daily_limit', perDay: 200, scope: 'per_app' }` or `{ kind: 'monthly_fair_use', perMonth: 150000, scope }`.
+
+**Not enforced yet.** Smart task orchestration ([SMART_TASKS.md](SMART_TASKS.md)) is off by default, has no route, and
+counts only completed tasks per organisation: a task carries no app id, and nothing counts per day or per month.
+Enforcement needs: the app id on each task, a count of completed tasks per organisation, app and day (Standard) or
+month (Unlimited, per app or per account by `UNLIMITED_AI_FAIR_USE_SCOPE`), a lookup from organisation and app to the
+active plan, and the answer when a limit is reached (refuse, queue, or warn under fair use), which is an owner decision.
+Own-keys plans are never limited by Central.
 
 ## Front Desk hosted plans and retired Pro controls (issue #153)
 
@@ -116,9 +208,28 @@ Still required for the two hosted plans: signed billing events (the webhook rule
 consent, and an audit row for every change. Cancelling, a grace period running out or a refund changes `plan_level`
 back to `free` and never stops the plugin itself.
 
-**Prices, approved by the owner on 2026-11-18:** Assistant A$29 a month and Agent Team A$99 a month, including GST.
-The website repository's upgrade catalogue holds them; Central stores no prices. Billing provider: PayPal (owner decision,
-2026-12-13). Checkout and the dashboard upgrade button are in the plugin and the website repos.
+**Prices:** the owner's decision of 2026-12-13 (Light, Standard and Heavy for each, "Plans and prices" above) replaces the
+single prices of 2026-11-18 (Assistant A$29, Agent Team A$99; the same amounts are now the Standard levels). Central keeps the prices
+as display data only. Billing provider: PayPal (owner decision, 2026-12-13). Checkout and the dashboard upgrade button are
+in the plugin and the website repos.
+
+**Wired:** each `frontdesk_*` plan names the `plan_level` it stands for, and `frontDeskPlanLevelForSnapshot` gives the
+level a site should report for a subscription snapshot (`assistant` or `agent_team` while trial, active, grace or
+cancelled with a paid end; `free` after a refund, expiry or cancellation without one). A test checks that every level it
+gives is one `GET /api/tzfd/entitlements` returns (contract `tzfd-entitlements/1`, unchanged).
+
+**Left** before a PayPal Front Desk subscription changes what the site sees:
+
+1. Which site a subscription is for. PayPal's `custom_id` is the organisation id, and an organisation can have several
+   sites. Owner decision: one subscription per site (and how checkout names the site), or one per organisation for all
+   its sites.
+2. A writer for `titan.front_desk_sites.plan_level`. The pairing role cannot change it (migration 0037), so this needs a
+   migration that grants a billing role UPDATE of `plan_level` only, with an audit row.
+3. A step in the PayPal route that, for a `frontdesk_*` plan, writes the level from `frontDeskPlanLevelForSnapshot`
+   after the lifecycle has applied the event (same ordering and replay rules), and a sweep that sets `free` when `until`
+   has passed with no event.
+4. The usage level (Light, Standard, Heavy) is not in `tzfd-entitlements/1`, which returns `plan_level` only. Telling the
+   plugin or the hosted AI service the usage level needs a contract change agreed with the Front Desk repository.
 
 ## Webhook verification
 
@@ -191,9 +302,9 @@ Settings (startup stops with a message naming any that are missing or invalid):
 
 - `TITAN_BILLING_PROVIDER=paypal`
 - `TITAN_PAYPAL_WEBHOOK_ID`: the webhook id from the PayPal dashboard.
-- `TITAN_PAYPAL_PLAN_MAP`: JSON object, PayPal plan id to catalogue plan id, e.g. `{"P-...": "example_field_plus"}`. Every
-  value must be a plan in `plan-catalogue.ts`, so the real plans must replace the placeholders first. A PayPal plan id
-  still containing `REPLACE` (the `deploy/env.example` placeholder) stops startup.
+- `TITAN_PAYPAL_PLAN_MAP`: JSON object, PayPal plan id to catalogue plan id, e.g. `{"P-...": "sorted_standard_ai"}`. Every
+  value must be a plan in `plan-catalogue.ts` (the list is in `deploy/GO_LIVE.md` step 10). A PayPal plan id still
+  containing `REPLACE` (the `deploy/env.example` placeholder) stops startup.
 - `TITAN_PAYPAL_GRACE_DAYS`: optional, 1 to 90, default 7.
 - `TITAN_PAYPAL_API_BASE`: optional, `https://api-m.paypal.com` (default) or `https://api-m.sandbox.paypal.com`.
 - `TITAN_PAYPAL_CLIENT_ID`: the REST app's client id.
@@ -217,9 +328,8 @@ Notes:
 
 - A refund alone does not revoke access. Cancelling the subscription in PayPal does.
 - Each paid renewal (`PAYMENT.SALE.COMPLETED`) moves access to the subscription's new `next_billing_time`, see "Renewals" above.
-- The catalogue has no `assistant` or `agent_team` plan yet: their per-application features are not defined anywhere
-  (Front Desk's `plan_level` is not an entitlement). Until the owner defines them, the plan map can only point at the
-  `example_*` placeholders.
+- The six `frontdesk_*` plans are in the catalogue. Front Desk's `plan_level` is not an entitlement, so they grant no
+  entitlement, and their subscriptions do not change `plan_level` yet ("Front Desk hosted plans" above, items left).
 
 ## Processing one verified event
 
@@ -275,10 +385,11 @@ Migration numbers 0010 to 0014 are unused. The runner applies versions in ascend
 
 ## Testing
 
-`packages/control-plane/test`: `subscription-model.test.mjs` (transitions, mapping, catalogue), `subscription-webhook.test.mjs`
+`packages/control-plane/test`: `plan-catalogue.test.mjs` (the owner plans and prices, grants, Smart Task allowances, Front
+Desk plan levels, and every offer validation refusal), `subscription-model.test.mjs` (transitions, mapping, catalogue), `subscription-webhook.test.mjs`
 (signature failure, timestamp tolerance, malformed headers), `subscription-lifecycle.test.mjs` (replay, grace, cancellation,
 refund, out-of-order and tie ordering, organisation mismatch, pending recovery, stale revision, feature removal revoking
-sessions), `entitlement-reduction.test.mjs` (what counts as a reduction, atomic rollback, validation) and
+sessions, per-app subscriptions not revoking each other, plans with pending grants writing nothing), `entitlement-reduction.test.mjs` (what counts as a reduction, atomic rollback, validation) and
 `billing-ledger-pg.test.mjs` (the ledger statements, lock, and transaction role). PayPal: `paypal-billing-adapter.test.mjs` (CRC32 vectors,
 certificate URL rules, valid, wrong key, tampered body, wrong webhook id, stale and future time, bad certificate host,
 missing certificate, each status mapping, unmapped plan, non-UUID `custom_id`, one run through the lifecycle),
@@ -301,7 +412,9 @@ The TypeScript ledger has not been run against a real database; it has only the 
 2. Cancellation: access to the paid period end, or revoke at once. The code does the former when `accessEndsAt` is given.
 3. Reactivation: `cancelled` to `active` is allowed (before access ends). Confirm.
 4. Trial length, conversion, and whether a trial can be refunded.
-5. Real plans, add-ons, feature sets and the price-id mapping.
+5. Plans and prices: decided 2026-12-13 ("Plans and prices"). Still open: the entitlement keys and application ids for
+   Scheduled, Synced and Solo; how Skilled's per-course price is sold; whether Unlimited AI fair use counts per app or per
+   account; add-ons (none decided).
 6. More than one subscription in one organisation covering the same application. The model has one entitlement row per
    organisation and application, so the last applied subscription wins for that application. Decide whether this is allowed.
 7. Ordering key. Current rule: provider `occurredAt`, then event id. Prefer a provider sequence number if one exists.
@@ -316,4 +429,5 @@ The TypeScript ledger has not been run against a real database; it has only the 
 12. Partial refunds, disputes and chargebacks. Currently only a full refund (`refunded`) is modelled.
 13. Webhook secret rotation policy (which secret is current, and how long the old one stays valid).
 14. Provider: PayPal (owner decision, 2026-12-13). The adapter and route exist and are off by default, renewals included.
-    Open: catalogue plans `assistant` and `agent_team` need their features defined before the plan map can name them.
+    The plan map can name every catalogue plan. Open: Front Desk site binding and the `plan_level` writer ("Front Desk
+    hosted plans", items left).

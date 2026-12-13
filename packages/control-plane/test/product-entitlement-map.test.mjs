@@ -84,11 +84,11 @@ test('each mapped key points at its own application feature', () => {
   }
 });
 
-test('placeholder plans listed in the map match the plan catalogue', () => {
+test('plans listed in the map match the plan catalogue', () => {
   for (const product of productsByApp.values()) {
     for (const [key, entry] of Object.entries(product.keys)) {
       if (entry.status !== 'mapped') continue;
-      assert.deepEqual([...entry.placeholderPlans].sort(), plansGranting(product.applicationId, key), `${product.id} ${key}`);
+      assert.deepEqual([...entry.plans].sort(), plansGranting(product.applicationId, key), `${product.id} ${key}`);
       assert.ok(plansGranting(product.applicationId, key).length > 0, `${product.id} ${key} is granted by a plan`);
     }
   }

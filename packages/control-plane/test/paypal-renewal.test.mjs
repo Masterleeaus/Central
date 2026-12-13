@@ -72,7 +72,7 @@ test('the renewal position is the later time: a status_update_time after create_
   assert.equal(event.providerEventId, 'WH-R9');
   assert.equal(event.subscriptionId, SUB);
   assert.equal(event.organisationId, ORG);
-  assert.deepEqual(event.snapshot, { planId: 'example_field_plus', addOnIds: [], state: 'active', periodEndsAt: '2027-01-01T10:00:00.000Z' });
+  assert.deepEqual(event.snapshot, { planId: 'sorted_standard_ai', addOnIds: [], state: 'active', periodEndsAt: '2027-01-01T10:00:00.000Z' });
 });
 
 test('a renewal for a cancelled then expired subscription cannot re-enable access', async () => {
@@ -178,6 +178,6 @@ test('BILLING.SUBSCRIPTION.UPDATED and RE-ACTIVATED are applied from their own r
 });
 
 test('a plan map key still holding a REPLACE placeholder is refused', () => {
-  assert.throws(() => new PayPalBillingAdapter({ certificateFor, planMap: { 'P-REPLACE_WITH_ASSISTANT_PLAN_ID': 'example_desk_plan' } }), /placeholder/);
+  assert.throws(() => new PayPalBillingAdapter({ certificateFor, planMap: { 'P-REPLACE_WITH_FRONTDESK_ASSISTANT_LIGHT_PLAN_ID': 'frontdesk_assistant_light' } }), /placeholder/);
   assert.throws(() => new PayPalBillingAdapter({ certificateFor, planMap: PAYPAL_PLAN_MAP, api: {} }), /getSubscription/);
 });

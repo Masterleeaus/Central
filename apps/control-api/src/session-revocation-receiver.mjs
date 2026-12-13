@@ -7,8 +7,10 @@
 import {handleInbound} from '../../../packages/control-plane/dist/outbox-consumer.js';
 import {OutboxError} from '../../../packages/control-plane/dist/outbox.js';
 
-/** Product id -> application id carried in the session_revoked payload. Scheduled has no legacy id and uses its own. */
-export const SESSION_REVOKED_CONSUMERS=Object.freeze({sorted:'field',supercharged:'desk',lms:'academy',scheduled:'scheduled'});
+/** Product id -> application id carried in the session_revoked payload. Scheduled, Synced and Solo have no legacy id
+ * and use their own. Central emits session_revoked for synced and solo only once they hold entitlements (not yet:
+ * see docs/SUBSCRIPTIONS.md); the receiver contract is declared now so each registry product has one. */
+export const SESSION_REVOKED_CONSUMERS=Object.freeze({sorted:'field',supercharged:'desk',lms:'academy',scheduled:'scheduled',synced:'synced',solo:'solo'});
 const SESSION_REVOKED_EVENT_TYPE='session_revoked';
 /** The only envelope schema this receiver understands (session-revocation-event.ts, registry in outbox.ts). */
 const SESSION_REVOKED_SCHEMA_VERSION=1;

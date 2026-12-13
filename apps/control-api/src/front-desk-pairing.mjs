@@ -16,7 +16,10 @@ export const PAIR_PATH='/api/tzfd/pair';
 export const ENTITLEMENTS_PATH='/api/tzfd/entitlements';
 const PAIR_CONTRACT='central-pairing/1';
 const ENTITLEMENTS_CONTRACT='tzfd-entitlements/1';
-const PLAN_LEVELS=Object.freeze(['free','assistant','agent_team']);
+/** Plan levels the entitlement endpoint returns (migration 0031). Paid levels come from the Front Desk plans in the
+ * plan catalogue (frontDeskPlanLevelForSnapshot); nothing writes them from billing yet (docs/SUBSCRIPTIONS.md). */
+export const FRONT_DESK_PLAN_LEVELS=Object.freeze(['free','assistant','agent_team']);
+const PLAN_LEVELS=FRONT_DESK_PLAN_LEVELS;
 /** Owner default to confirm: a pairing code is valid for 15 minutes after it is minted. */
 const PAIRING_CODE_TTL_SECONDS=900;
 const MAX_PAIRING_CODE_TTL_SECONDS=86_400;

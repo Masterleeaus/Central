@@ -8,7 +8,7 @@
  * Pure module: no network calls, no environment reads. Runtime service origins
  * are supplied by the operator through ProductOperatorConfig.
  */
-export const PRODUCT_IDS = ['sorted', 'supercharged', 'lms', 'scheduled'];
+export const PRODUCT_IDS = ['sorted', 'supercharged', 'lms', 'scheduled', 'synced', 'solo'];
 /** Capabilities every product must declare for the draft contract. */
 export const REQUIRED_CAPABILITIES = ['health', 'version', 'tenant-link:verify'];
 const EXPECTED_TENANT_KEY = {
@@ -16,6 +16,8 @@ const EXPECTED_TENANT_KEY = {
     supercharged: 'supercharged.company_account',
     lms: 'lms.companyRef',
     scheduled: 'scheduled.account_id',
+    synced: 'synced.account_id',
+    solo: 'solo.account_id',
 };
 /** Legacy application id -> canonical product id. The issue's ordering is field/desk/academy -> Sorted/Supercharged/LMS. */
 export const LEGACY_TO_PRODUCT = {
@@ -34,7 +36,7 @@ export const LINK_APPLICATION_TO_PRODUCT = {
     scheduled: 'scheduled',
 };
 /** Canonical products that never had a legacy application id. They must declare legacyId null. */
-export const LEGACY_FREE_PRODUCTS = ['scheduled'];
+export const LEGACY_FREE_PRODUCTS = ['scheduled', 'synced', 'solo'];
 /** Canonical products that have a legacy application id (the products in LEGACY_TO_PRODUCT). */
 export const LEGACY_PRODUCT_IDS = PRODUCT_IDS.filter((id) => !LEGACY_FREE_PRODUCTS.includes(id));
 export const PRODUCT_DEFINITIONS = [
@@ -77,6 +79,30 @@ export const PRODUCT_DEFINITIONS = [
         contractVersion: '0.1.0-draft',
         capabilities: ['health', 'version', 'tenant-link:verify', 'bookings:read'],
         tenantKey: { kind: 'scheduled.account_id', field: 'account_id' },
+    },
+    {
+        // Added 2026-12-13 with the owner's plans (issue #35). ASSUMED: repository name Masterleeaus/Synced and the tenant
+        // key field account_id, both following the Scheduled precedent; neither is verified against the product repository.
+        id: 'synced',
+        legacyId: null,
+        displayName: 'Synced',
+        repository: { owner: 'Masterleeaus', name: 'Synced' },
+        audience: 'urn:titan-central:product:synced',
+        contractVersion: '0.1.0-draft',
+        capabilities: ['health', 'version', 'tenant-link:verify'],
+        tenantKey: { kind: 'synced.account_id', field: 'account_id' },
+    },
+    {
+        // Added 2026-12-13 with the owner's plans (issue #35). ASSUMED: repository name Masterleeaus/Solo and the tenant
+        // key field account_id, both following the Scheduled precedent; neither is verified against the product repository.
+        id: 'solo',
+        legacyId: null,
+        displayName: 'Solo',
+        repository: { owner: 'Masterleeaus', name: 'Solo' },
+        audience: 'urn:titan-central:product:solo',
+        contractVersion: '0.1.0-draft',
+        capabilities: ['health', 'version', 'tenant-link:verify'],
+        tenantKey: { kind: 'solo.account_id', field: 'account_id' },
     },
 ];
 export class ProductRegistryError extends Error {

@@ -57,6 +57,38 @@ export function createPostgresTenantAdministrationStore(pool) {
 export function canDelegateRole(actorRole, targetRole) {
     return targetRole !== 'owner' && ROLE_RANK[targetRole] < ROLE_RANK[actorRole];
 }
+const checkRoleIds = (roles) => {
+    if (!Array.isArray(roles) || roles.length === 0 || roles.length > 32 || roles.some(id => !validId(id)) || new Set(roles).size !== roles.length)
+        throw new Error('explicit Logto administrator role IDs are required');
+};
+/** Read-only form of the tenant-administrator rule, for the Central admin page (issue #34): is this person, right now,
+ * an owner or admin of this organisation in Titan AND a live Logto member holding one of the administrator role IDs?
+ * Returns their Titan membership, or undefined. Logto authority refusals answer undefined; infrastructure failures throw.
+ * Mutations still go through createTenantAdministrationAuthorizer, which repeats these checks per command. */
+export function createTenantAdministratorCheck(opts) {
+    const roles = opts.administrativeRoleIds;
+    checkRoleIds(roles);
+    return async (logtoSubject, organisationId) => {
+        if (!validId(logtoSubject) || typeof organisationId !== 'string' || !UUID.test(organisationId))
+            return undefined;
+        const me = await opts.store.actorMembership(logtoSubject, organisationId);
+        if (!me || (me.role !== 'owner' && me.role !== 'admin'))
+            return undefined;
+        const logtoOrganisationId = await opts.resolve('organisation', organisationId);
+        if (!validId(logtoOrganisationId))
+            return undefined;
+        try {
+            await opts.verifier.assertMembership(logtoSubject, logtoOrganisationId);
+            await opts.verifier.assertAnyOrganisationRole(logtoSubject, logtoOrganisationId, roles);
+            return me;
+        }
+        catch (e) {
+            if (e instanceof LogtoAuthorityError)
+                return undefined;
+            throw e;
+        }
+    };
+}
 /** Authority for tenant administrators. Allows only membership and membership_update, only for the command's
  * organisation, only for owners and administrators of that organisation, and only within the delegation rule.
  * Fails closed: any refusal, unknown target, other tenant's row or self-change returns false.
@@ -64,8 +96,7 @@ export function canDelegateRole(actorRole, targetRole) {
  * delegation; then live Logto membership and administrator role. Logto infrastructure failures reject. */
 export function createTenantAdministrationAuthorizer(opts) {
     const roles = opts.administrativeRoleIds;
-    if (!Array.isArray(roles) || roles.length === 0 || roles.length > 32 || roles.some(id => !validId(id)) || new Set(roles).size !== roles.length)
-        throw new Error('explicit Logto administrator role IDs are required');
+    checkRoleIds(roles);
     return async (actor, command) => {
         if (!validId(actor?.logtoSubject) || actor.operatorAuthorityVerified !== true)
             return false;

@@ -15,7 +15,7 @@ const NOW=()=>Date.parse('2026-01-01T00:00:00.000Z');
 /** One route key per product, so a key from one product cannot verify at another product's receiver. */
 const secretFor=(id)=>(`route-secret-${id}-`).padEnd(48,'x');
 const sign=(env,secret)=>{const {signature,...unsigned}=env;return createHmac('sha256',secret).update(canonicalJson(unsigned)).digest('hex');};
-const applicationFor=(product)=>product.legacyId??'scheduled';
+const applicationFor=(product)=>product.legacyId??product.id;
 
 function envelope(applicationId,over={}){
  const e={eventId:'11111111-1111-4111-8111-111111111111',organisationId:ORG,sourceProduct:'central',eventType:'session_revoked',schemaVersion:1,

@@ -30,6 +30,20 @@
       "audience": "urn:titan-central:product:scheduled",
       "scopes": ["config:read"],
       "secretRef": "LOGTO_M2M_SCHEDULED_CLIENT_SECRET"
+    },
+    "synced": {
+      "label": "Synced",
+      "clientName": "titan-synced-m2m",
+      "audience": "urn:titan-central:product:synced",
+      "scopes": ["config:read"],
+      "secretRef": "LOGTO_M2M_SYNCED_CLIENT_SECRET"
+    },
+    "solo": {
+      "label": "Solo",
+      "clientName": "titan-solo-m2m",
+      "audience": "urn:titan-central:product:solo",
+      "scopes": ["config:read"],
+      "secretRef": "LOGTO_M2M_SOLO_CLIENT_SECRET"
     }
   }
 }

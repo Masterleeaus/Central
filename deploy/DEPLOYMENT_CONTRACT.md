@@ -20,6 +20,8 @@ There are two modes. **Unified**: Central is the identity authority and the prod
   | supercharged | `communications:read`, `agents:read` |
   | lms | `courses:read`, `certificates:read` |
   | scheduled | `bookings:read` |
+  | synced | none yet |
+  | solo | none yet |
 
 - **Version:** today the reported version must equal the registry version exactly (`contract_version_mismatch`
   otherwise). The target rule is "same major version"; moving to it is an owner decision.

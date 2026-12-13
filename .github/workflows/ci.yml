@@ -234,6 +234,11 @@ jobs:
       - name: Last chosen company grants and digest-only storage (SQL, migration 0042)
         run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/central_last_company_choice_0042.sql "$TITAN_CI_DATABASE_URL"
 
+      # Open invitations at Central sign-in (migration 0043, issue #34). EXECUTE only for the discovery role.
+      # One transaction that rolls back.
+      - name: Invited membership lookup grants and scope (SQL, migration 0043)
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/central_invited_memberships_0043.sql "$TITAN_CI_DATABASE_URL"
+
       - name: Central browser session access-reduction revocation
         run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/central_session_access_revocation.sql "$TITAN_CI_DATABASE_URL"
 

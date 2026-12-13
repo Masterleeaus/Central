@@ -88,8 +88,8 @@ export async function startCentralService({env=process.env, loadPg=()=>import('p
   const flagStore=createPostgresFlagStore(pool);
   // Operator plane: null unless TITAN_OPERATOR_* is set, in which case /v1/admin/ is mounted. Invalid settings throw here.
   // Support console (issue #39): mounted only when TITAN_SUPPORT_ROLE_IDS and TITAN_SUPPORT_GRANT_KEY are both set.
-  let adminHandler, supportHandler, onboardingHandler;
-  try { ({adminHandler,supportHandler,onboardingHandler}=createOperatorPlane({env,verifyToken,metrics,logger:auditLog,fetcher,flags:{registry:flagRegistry,store:flagStore},productRegistry,pool,linkKeySets})); }
+  let adminHandler, supportHandler, onboardingHandler, centralAdmin;
+  try { ({adminHandler,supportHandler,onboardingHandler,centralAdmin}=createOperatorPlane({env,verifyToken,metrics,logger:auditLog,fetcher,flags:{registry:flagRegistry,store:flagStore},productRegistry,pool,linkKeySets})); }
   catch (e) { throw e; }
   // Service read endpoint: one verifier per product audience, each accepting only urn:titan-central:product:<product>.
   const readProducts=readConfigProducts(env);
@@ -118,7 +118,7 @@ export async function startCentralService({env=process.env, loadPg=()=>import('p
   // Global logout (issue #6): off unless TITAN_GLOBAL_LOGOUT_ENABLED=1. When on, the sealed ID token vault is built here.
   // createIdTokenVault throws without a valid TITAN_OIDC_STATE_KEY, so an enabled gate with no key fails startup (fail closed).
   const logoutVault=readGlobalLogoutGate(env)?createIdTokenVault({applicationId:'central',env}):null;
-  browserRouter=createBrowserRouter({env,pool,getCompanyName:nameProvider,fetcher,logger:auditLog,...(logoutVault?{idTokenVault:logoutVault}:{})});
+  browserRouter=createBrowserRouter({env,pool,getCompanyName:nameProvider,fetcher,logger:auditLog,...(logoutVault?{idTokenVault:logoutVault}:{}),...(centralAdmin?{centralAdmin}:{})});
   const logoutSessions=logoutVault?createCentralSessionManager({store:createPostgresCentralSessionStore({pool}),idTokenVault:logoutVault}):null;
   const authenticateSession=logoutVault?createLogoutSessionAuthenticator({applicationId:'central',vault:logoutVault,
     loadSession:createCentralLogoutLoader({sessionManager:logoutSessions,vault:logoutVault})}):undefined;

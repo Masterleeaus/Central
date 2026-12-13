@@ -170,7 +170,7 @@ test('set: a tenant administrator invites a member at a delegable role and the w
     assert.equal(r.status, 201, r.text);
     assert.deepEqual(JSON.parse(r.text), { status: 'created', requestId: REQUEST });
     assert.equal(inserted.length, 1);
-    assert.deepEqual(inserted[0][1].slice(1), [IDN_INVITEE, ORG, 'member']);
+    assert.deepEqual(inserted[0][1].slice(1), [IDN_INVITEE, ORG, 'member', 'active']);
     assert.ok(statements.some((s) => s.startsWith('INSERT INTO titan.provisioning_audit')), 'audit row written');
     assert.ok(!statements.some((s) => s.startsWith('INSERT INTO titan.identities')), 'no global identity is created');
     assert.ok(!r.text.includes(SECRET) && !r.text.includes(MGMT_TOKEN));
@@ -215,4 +215,18 @@ test('set: other command kinds are refused on the tenant route before any write'
     assert.deepEqual(JSON.parse(r.text), { error: 'command_not_permitted' });
     assert.equal(writes().length, 0);
   } finally { await service.close(); }
+});
+
+// Central admin page (issue #34): built from the same operator plane, only when TITAN_CENTRAL_ADMIN_ENABLED=1.
+import { createOperatorPlane } from '../src/operator-config.mjs';
+test('central admin service is built only with the flag, the browser, tenant admin roles and a database', () => {
+  const verifyToken = async () => ({ logtoSubject: 'x' });
+  const pool = { connect: async () => { throw new Error('not used at startup'); } };
+  const browser = { TITAN_CENTRAL_BROWSER_ENABLED: '1', TITAN_CENTRAL_BROWSER_ORIGIN: 'https://central.example.test' };
+  const plane = env => createOperatorPlane({ env, verifyToken, metrics: createMetrics(), fetcher: async () => ({}), pool });
+  assert.equal(plane({ ...BASE, ...OPERATOR, ...TENANT, ...browser }).centralAdmin, null, 'off without the flag');
+  const on = plane({ ...BASE, ...OPERATOR, ...TENANT, ...browser, TITAN_CENTRAL_ADMIN_ENABLED: '1' }).centralAdmin;
+  for (const name of ['isCompanyAdmin', 'isOperator', 'readCompany', 'listCompanies', 'changeMember', 'invite', 'acceptInvitations']) assert.equal(typeof on[name], 'function', name);
+  assert.throws(() => plane({ ...BASE, ...OPERATOR, ...browser, TITAN_CENTRAL_ADMIN_ENABLED: '1' }), /TITAN_TENANT_ADMIN_ROLE_IDS/);
+  assert.throws(() => plane({ ...BASE, ...OPERATOR, ...TENANT, TITAN_CENTRAL_ADMIN_ENABLED: '1' }), /TITAN_CENTRAL_BROWSER_ENABLED=1/);
 });

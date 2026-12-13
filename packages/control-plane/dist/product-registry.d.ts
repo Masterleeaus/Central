@@ -9,11 +9,11 @@ import type { ApplicationId } from './contracts.js';
  * Pure module: no network calls, no environment reads. Runtime service origins
  * are supplied by the operator through ProductOperatorConfig.
  */
-export declare const PRODUCT_IDS: readonly ["sorted", "supercharged", "lms", "scheduled"];
+export declare const PRODUCT_IDS: readonly ["sorted", "supercharged", "lms", "scheduled", "synced", "solo"];
 export type ProductId = (typeof PRODUCT_IDS)[number];
 /** Capabilities every product must declare for the draft contract. */
 export declare const REQUIRED_CAPABILITIES: readonly ["health", "version", "tenant-link:verify"];
-export type TenantKeyKind = 'sorted.account_id' | 'supercharged.company_account' | 'lms.companyRef' | 'scheduled.account_id';
+export type TenantKeyKind = 'sorted.account_id' | 'supercharged.company_account' | 'lms.companyRef' | 'scheduled.account_id' | 'synced.account_id' | 'solo.account_id';
 /** Legacy application id -> canonical product id. The issue's ordering is field/desk/academy -> Sorted/Supercharged/LMS. */
 export declare const LEGACY_TO_PRODUCT: Readonly<Record<ApplicationId, ProductId>>;
 /**
@@ -37,7 +37,7 @@ export interface TenantKeyDefinition {
 }
 export interface ProductDefinition {
     id: ProductId;
-    /** Legacy application id, or null for a product that never had one (scheduled). */
+    /** Legacy application id, or null for a product that never had one (scheduled, synced, solo). */
     legacyId: ApplicationId | null;
     displayName: string;
     /** GitHub repository identity. Informational only: it never grants access and never yields a service origin. */

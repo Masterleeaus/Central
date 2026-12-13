@@ -85,7 +85,9 @@ operator reads the task and its events (`listEvents` on the PostgreSQL store) fo
 - Events are kept in `titan.smart_task_events`. They are not copied to the shared outbox (`titan.outbox_events`); that
   needs an event registry entry and an owner decision.
 - Retention of events and results is not set.
-- Commercial wording (unlimited Smart Tasks under transparent fair use, SMS and voice paid separately) is not
-  enforced or metered here. Central only counts completed tasks with receipts.
+- Plan limits (owner decision 2026-12-13: Standard AI up to 200 Smart Tasks a day per app, Unlimited AI fair use of
+  150,000 a month, own AI keys not limited) are plan data in `plan-catalogue.ts` (`smartTaskAllowance`), not enforced
+  or metered here. Central only counts completed tasks with receipts; tasks carry no app id. What enforcement needs is
+  in [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md#smart-task-limits).
 - Release status has not been measured on staging. Cross-links: integration master #149, Front Desk plugin issue #1
   (Front Desk repository, not checked from here).

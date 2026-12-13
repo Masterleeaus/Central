@@ -3,7 +3,7 @@
  */
 import type { ApplicationId } from './contracts.js';
 import type { GrantState } from './postgres.js';
-import { type PlanCatalogue } from './plan-catalogue.js';
+import { type FrontDeskPlanLevel, type PlanCatalogue } from './plan-catalogue.js';
 export declare const SUBSCRIPTION_STATES: readonly ["trial", "active", "grace", "cancelled", "refunded", "expired"];
 export type SubscriptionState = (typeof SUBSCRIPTION_STATES)[number];
 export declare function isSubscriptionState(value: unknown): value is SubscriptionState;
@@ -49,3 +49,12 @@ export declare function isAccessGrantState(state: GrantState): boolean;
  * An application that the plan and add-ons do not cover is always revoked with no features.
  * Throws SubscriptionMappingError or CatalogueError; the caller must treat both as a rejected event. */
 export declare function mapSubscriptionToEntitlements(snapshot: SubscriptionSnapshot, catalogue: PlanCatalogue): readonly EntitlementChange[];
+/** What a Front Desk site's plan_level (GET /api/tzfd/entitlements, contract tzfd-entitlements/1) should be for one
+ * subscription snapshot. The paid level holds in trial, active, grace and in cancelled with an access end, until
+ * `until`; refunded, expired and cancelled without an access end return the site to the free plugin. Pure: nothing
+ * writes titan.front_desk_sites.plan_level from billing yet (docs/SUBSCRIPTIONS.md). Throws SubscriptionMappingError
+ * for a plan that is not a Front Desk plan, and CatalogueError for an unknown plan. */
+export declare function frontDeskPlanLevelForSnapshot(snapshot: SubscriptionSnapshot, catalogue: PlanCatalogue): {
+    planLevel: 'free' | FrontDeskPlanLevel;
+    until: string | null;
+};

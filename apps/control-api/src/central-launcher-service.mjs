@@ -9,7 +9,7 @@ import {createCentralProductReader} from './central-product-reader.mjs';
 import {createCentralLauncherHandler} from './central-launcher.mjs';
 import {createCentralLogoutHandler} from './central-logout.mjs';
 
-export function createCentralLauncherService({pool,sessionStore,getCompanyName,destinations,clock,origin,idTokenVault=null,switchEnabled=false}={}){
+export function createCentralLauncherService({pool,sessionStore,getCompanyName,destinations,clock,origin,idTokenVault=null,switchEnabled=false,adminEnabled=false}={}){
   if(!pool?.connect||typeof getCompanyName!=='function')throw new TypeError('trusted Central launcher dependencies required');
   const sessions=createCentralSessionManager({store:sessionStore??createPostgresCentralSessionStore({pool}),...(clock?{clock}:{}),idTokenVault});
   const readProducts=createCentralProductReader({pool,getCompanyName});
@@ -18,7 +18,8 @@ export function createCentralLauncherService({pool,sessionStore,getCompanyName,d
     readProducts,
     destinations,
     logoutEnabled:Boolean(origin),
-    switchEnabled:switchEnabled===true
+    switchEnabled:switchEnabled===true,
+    adminEnabled:adminEnabled===true
   });
   const logout=origin?createCentralLogoutHandler({sessions,origin}):null;
   const combined=logout?async(req,res)=> (await logout(req,res)) || handler(req,res):handler;

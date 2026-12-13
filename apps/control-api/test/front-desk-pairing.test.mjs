@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { createHash, createHmac } from 'node:crypto';
-import { createFrontDeskHandler, createMemoryFrontDeskStore, mintPairingCode, provisionSiteSecret, PAIR_PATH, ENTITLEMENTS_PATH } from '../src/front-desk-pairing.mjs';
+import { createFrontDeskHandler, createMemoryFrontDeskStore, mintPairingCode, provisionSiteSecret, PAIR_PATH, ENTITLEMENTS_PATH, FRONT_DESK_PLAN_LEVELS } from '../src/front-desk-pairing.mjs';
+import { PLAN_CATALOGUE } from '../../../packages/control-plane/dist/plan-catalogue.js';
+import { frontDeskPlanLevelForSnapshot } from '../../../packages/control-plane/dist/subscription-model.js';
 
 const COMPANY_A = '0b9e4c1a-2d3f-4a5b-8c6d-7e8f9a0b1c2d';
 const COMPANY_B = '5c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f';
@@ -201,6 +203,28 @@ test('the entitlement endpoint needs the provisioned secret and returns the plan
   assert.equal(agent.json.plan_level, 'agent_team');
   const otherSite = await get({ authorization: `Bearer ${secret}`, 'x-tzfd-site': 'site-two', 'x-tzfd-nonce': '3'.repeat(32) });
   assert.equal(otherSite.status, 401, 'a secret is valid for its own site only');
+});
+
+test('each Front Desk plan maps to a plan level the entitlement endpoint returns, and back to free when access ends', async () => {
+  // Owner plans 2026-12-13. Billing does not write plan_level yet (docs/SUBSCRIPTIONS.md); setPlanLevel stands in for it.
+  const roomy = { limit: 100, windowMs: 60_000 };
+  const { store, call } = harness({ ipLimit: roomy, siteLimit: roomy });
+  const secret = await provision(store);
+  assert.equal((await call({ body: pairBody(await mint(store)) })).status, 200);
+  const frontDeskPlans = Object.keys(PLAN_CATALOGUE.plans).filter(id => id.startsWith('frontdesk_'));
+  assert.equal(frontDeskPlans.length, 6);
+  let n = 0;
+  const get = async () => (await call({ method: 'GET', url: ENTITLEMENTS_PATH, body: null, headers: { authorization: `Bearer ${secret}`, 'x-tzfd-nonce': (++n).toString(16).padStart(32, 'a') } })).json;
+  for (const planId of frontDeskPlans) {
+    const paid = frontDeskPlanLevelForSnapshot({ state: 'active', planId, addOnIds: [], periodEndsAt: '2027-01-01T00:00:00.000Z' }, PLAN_CATALOGUE);
+    assert.ok(FRONT_DESK_PLAN_LEVELS.includes(paid.planLevel), planId);
+    assert.equal(paid.planLevel, planId.startsWith('frontdesk_agent_team_') ? 'agent_team' : 'assistant');
+    store.setPlanLevel(SITE, paid.planLevel);
+    assert.deepEqual(await get(), { contract: 'tzfd-entitlements/1', site: SITE, plan_level: paid.planLevel }, planId);
+    const ended = frontDeskPlanLevelForSnapshot({ state: 'expired', planId, addOnIds: [] }, PLAN_CATALOGUE);
+    store.setPlanLevel(SITE, ended.planLevel);
+    assert.equal((await get()).plan_level, 'free', `${planId} cancelled returns the site to the free plugin`);
+  }
 });
 
 test('requests over the per-address limit are refused with 429', async () => {

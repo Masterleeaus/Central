@@ -159,3 +159,39 @@ test('authorizer construction rejects missing or duplicate administrator roles',
   assert.throws(() => createTenantAdministrationAuthorizer({ ...base, administrativeRoleIds: [] }), /role IDs/);
   assert.throws(() => createTenantAdministrationAuthorizer({ ...base, administrativeRoleIds: ['r', 'r'] }), /role IDs/);
 });
+
+// Issue #34: read-only form of the tenant-administrator rule, used by the Central admin page.
+import { createTenantAdministratorCheck } from '../dist/administration.js';
+function checkFixture({ actorRole = 'admin', logto = { member: true, roles: [ROLE], fail: false } } = {}) {
+  let reads = 0;
+  const store = {
+    async actorMembership(subject, org) { reads++; return subject === 'usr_admin' && org === ORG ? { id: 'me', identityId: I_ADMIN, role: actorRole } : undefined; },
+    async membership() { throw new Error('not used'); },
+  };
+  const verifier = {
+    async assertMembership() { if (logto.fail) throw new Error('management api down'); if (!logto.member) throw new LogtoAuthorityError(); },
+    async assertAnyOrganisationRole() { if (logto.fail) throw new Error('management api down'); if (!logto.roles.includes(ROLE)) throw new LogtoAuthorityError(); },
+  };
+  const check = createTenantAdministratorCheck({ verifier, resolve: async (type, id) => (type === 'organisation' && id === ORG ? 'org_logto' : undefined), store, administrativeRoleIds: [ROLE] });
+  return { check, get reads() { return reads; } };
+}
+test('administrator check: owner or admin with the live Logto role is an administrator of that organisation only', async () => {
+  assert.deepEqual(await checkFixture().check('usr_admin', ORG), { id: 'me', identityId: I_ADMIN, role: 'admin' });
+  assert.equal((await checkFixture({ actorRole: 'owner' }).check('usr_admin', ORG)).role, 'owner');
+  assert.equal(await checkFixture().check('usr_admin', OTHER), undefined);
+  assert.equal(await checkFixture().check('usr_other', ORG), undefined);
+});
+test('administrator check: manager, member, missing Logto role or membership is not an administrator', async () => {
+  assert.equal(await checkFixture({ actorRole: 'manager' }).check('usr_admin', ORG), undefined);
+  assert.equal(await checkFixture({ actorRole: 'member' }).check('usr_admin', ORG), undefined);
+  assert.equal(await checkFixture({ logto: { member: true, roles: [], fail: false } }).check('usr_admin', ORG), undefined);
+  assert.equal(await checkFixture({ logto: { member: false, roles: [ROLE], fail: false } }).check('usr_admin', ORG), undefined);
+});
+test('administrator check: Logto outage throws; malformed input reads nothing; role IDs are required', async () => {
+  await assert.rejects(checkFixture({ logto: { member: true, roles: [ROLE], fail: true } }).check('usr_admin', ORG), /down/);
+  const f = checkFixture();
+  assert.equal(await f.check('usr admin', ORG), undefined);
+  assert.equal(await f.check('usr_admin', 'not-a-uuid'), undefined);
+  assert.equal(f.reads, 0);
+  assert.throws(() => createTenantAdministratorCheck({ verifier: {}, resolve: async () => 'x', store: {}, administrativeRoleIds: [] }), /role IDs/);
+});

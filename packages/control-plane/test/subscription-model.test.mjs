@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { isAllowedTransition, mapSubscriptionToEntitlements, SubscriptionMappingError, SUBSCRIPTION_TRANSITIONS } from '../dist/subscription-model.js';
 import { validateCatalogue, resolveGrants, CatalogueError, PLAN_CATALOGUE } from '../dist/plan-catalogue.js';
 
-const PLAN = 'example_field_plus';
+const PLAN = 'sorted_standard_ai';
 const cat = PLAN_CATALOGUE;
 const byApp = (changes) => Object.fromEntries(changes.map(c => [c.applicationId, c]));
 
@@ -69,10 +69,16 @@ test('refund revokes every application with no features; expiry maps to expired 
   assert.deepEqual(expired.field.features, []);
 });
 
+// The declared catalogue has no add-ons yet (owner decision 2026-12-13), so add-on behaviour uses a small test catalogue.
+const withAddOn = validateCatalogue({
+  plans: { sorted_test: { products: { field: ['session:open', 'jobs:read'] } } },
+  addOns: { desk_test_addon: { products: { desk: ['session:open', 'communications:read'] } } },
+});
+
 test('add-on features merge into the plan per application; the same input maps to the same output', () => {
-  const snapshot = { state: 'active', planId: PLAN, addOnIds: ['example_desk_addon'], periodEndsAt: '2026-12-01T00:00:00.000Z' };
-  const first = mapSubscriptionToEntitlements(snapshot, cat);
-  assert.deepEqual(first, mapSubscriptionToEntitlements(snapshot, cat));
+  const snapshot = { state: 'active', planId: 'sorted_test', addOnIds: ['desk_test_addon'], periodEndsAt: '2026-12-01T00:00:00.000Z' };
+  const first = mapSubscriptionToEntitlements(snapshot, withAddOn);
+  assert.deepEqual(first, mapSubscriptionToEntitlements(snapshot, withAddOn));
   const byId = byApp(first);
   assert.equal(byId.desk.state, 'active');
   assert.deepEqual(byId.desk.features, ['communications:read', 'session:open']);
@@ -82,7 +88,7 @@ test('add-on features merge into the plan per application; the same input maps t
 test('unknown plan and unknown add-on are rejected by the mapping', () => {
   assert.throws(() => mapSubscriptionToEntitlements({ state: 'active', planId: 'nope', addOnIds: [], periodEndsAt: '2026-12-01T00:00:00.000Z' }, cat), CatalogueError);
   assert.throws(() => resolveGrants(cat, PLAN, ['nope']), /unknown add-on/);
-  assert.throws(() => resolveGrants(cat, PLAN, ['example_desk_addon', 'example_desk_addon']), /more than once/);
+  assert.throws(() => resolveGrants(withAddOn, 'sorted_test', ['desk_test_addon', 'desk_test_addon']), /more than once/);
 });
 
 const valid = () => ({

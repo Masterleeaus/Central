@@ -43,6 +43,44 @@ following dependencies are implemented and verified.
   sign-in. Off unless `TITAN_CENTRAL_REMEMBER_LAST_COMPANY=1`; apply 0042 first.
   Code: `src/company-last-choice.mjs`. Tests:
   `test/company-last-choice.test.mjs`, `tests/sql/central_last_company_choice_0042.sql`.
+- Company admin page (issue #34, owner decision 2026-12-13), `/central/admin`.
+  Off unless `TITAN_CENTRAL_ADMIN_ENABLED=1` (needs the browser flag, the
+  operator plane, `TITAN_TENANT_ADMIN_ROLE_IDS` and migration 0043; startup
+  fails otherwise). Who sees what:
+  - A company administrator (Titan owner or admin of the session's current
+    company and a live Logto organisation role from
+    `TITAN_TENANT_ADMIN_ROLE_IDS`) sees that company only: each person, their
+    role, state and the apps they can use (company entitlement plus a verified
+    account link). They can invite by email, change a role, suspend and
+    remove, only for people ranked below them and only to roles below their
+    own.
+  - The platform owner (operator authority, `TITAN_OPERATOR_*`) gets a list of
+    every company at `/central/admin/companies` and a read-only view of each.
+    Operator changes stay on the operator API; the page does not offer them.
+  - Anyone else gets 403. Every company view is audited first
+    (`organisation.access.read`).
+  Changes are `membership_update` commands on the existing tenant provisioning
+  path, so the expected revision, audit row, activity event and session
+  revocation (suspend, remove, demote) all apply; there is no second mutation
+  path. POSTs need Origin = Central origin, `Sec-Fetch-Site: same-origin`, no
+  query string, and a form state sealed with `TITAN_OIDC_STATE_KEY`, bound to
+  the browser session and the current company, valid for 10 minutes; its seed
+  fixes the provisioning request IDs, so a resubmitted form applies once. A form
+  naming another company is refused.
+  Invites: Logto finds or creates the person by email (no password is set in
+  Central), adds them to the company's Logto organisation and sends the
+  invitation email (`POST /api/organization-invitations` with a link to
+  `/auth/central/start`). Only then does Central record the identity (if new)
+  and a membership with state `invited`. If Logto fails, what this invite added
+  in Logto is undone and nothing is recorded. At the person's first Central
+  sign-in, `titan.central_invited_memberships` (migration 0043, discovery role
+  only) finds their invited rows and each becomes `active` through the same
+  provisioning service, allowed only for their own row and only while they are
+  in the Logto organisation. A failure there never blocks sign-in. Emails are
+  validated strictly and never logged.
+  Code: `src/central-admin.mjs`, `src/central-admin-service.mjs`,
+  `src/central-admin-logto.mjs`. Tests: `test/central-admin.test.mjs`,
+  `tests/sql/central_invited_memberships_0043.sql`.
 - Sign-in and logout must use a registered OIDC callback and issue/revoke an
   independent Central session. Do not treat product session cookies as Central
   sessions.

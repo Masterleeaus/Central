@@ -1,7 +1,7 @@
 {
   "schema": 1,
   "issue": 106,
-  "note": "Single manifest of public product hostnames (GitHub issue #106). Status 'decided' is settled by the owner. Status 'OWNER' still needs the owner to confirm. No DNS record or certificate is created by this file.",
+  "note": "Single manifest of public product hostnames (GitHub issue #106). Status 'decided' is settled by the owner. Status 'OWNER' still needs the owner to confirm. Entries under 'pending' are registered products with no hostname decided yet; they carry no host. No DNS record or certificate is created by this file.",
   "products": [
     {
       "product": "central",
@@ -46,6 +46,22 @@
       "domain": "skilledat.work",
       "decided_on": "2026-12-13",
       "note": "skilledat.work stays the landing page."
+    }
+  ],
+  "pending": [
+    {
+      "product": "synced",
+      "title": "Synced (SyncedAt.Work)",
+      "status": "pending",
+      "added_on": "2026-12-13",
+      "note": "Registered as a product with the owner's plans (issue #35). No hostname is decided; add one under products when the owner decides it."
+    },
+    {
+      "product": "solo",
+      "title": "Solo (SoloAt.Work)",
+      "status": "pending",
+      "added_on": "2026-12-13",
+      "note": "Registered as a product with the owner's plans (issue #35). No hostname is decided; add one under products when the owner decides it."
     }
   ],
   "retired": [

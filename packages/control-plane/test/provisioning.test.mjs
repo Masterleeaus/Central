@@ -158,3 +158,23 @@ test('update command rejects a row that belongs to another organisation',async()
  await assert.rejects(new CentralProvisioner(pool).apply(ctxN(15),{kind:'membership_update',id:IDENT,organisationId:ORG,expectedRevision:1,state:'revoked'}),/organisation mismatch/);
  assert.equal(pool.calls.some(([q])=>q.startsWith('UPDATE')||isBump(q)),false);
 });
+
+// Issue #34: an invitation records the membership as 'invited'; the default stays 'active'.
+test('membership state invited is written and audited; default and explicit active stay active',async()=>{
+ for(const [state,expected] of [[undefined,'active'],['active','active'],['invited','invited']]){
+  const c={kind:'membership',id,identityId:id,organisationId:id,role:'member',...(state?{state}:{})};
+  const pool=makePool(q=>q.startsWith('SELECT command_kind')?{rows:[]}:{rows:[{id}],rowCount:1});
+  assert.equal(await new CentralProvisioner(pool).apply(context,c),'created');
+  const insert=pool.calls.find(([q])=>q.startsWith('INSERT INTO titan.memberships'));
+  assert.deepEqual(insert[1],[id,id,id,'member',expected]);
+  assert.ok(pool.calls.some(([q])=>q.startsWith('INSERT INTO titan.provisioning_audit')));
+  const activity=pool.calls.find(([q])=>q.includes('activity_events'));
+  if(activity&&state==='invited') assert.ok(JSON.stringify(activity[1]).includes('invited'));
+ }
+});
+test('membership state other than active or invited is refused before connecting',async()=>{
+ const pool={async connect(){throw Error('should not connect')}};
+ for(const state of ['suspended','revoked','owner','']){
+  await assert.rejects(new CentralProvisioner(pool).apply(context,{kind:'membership',id,identityId:id,organisationId:id,role:'member',state}),/invalid membership/);
+ }
+});

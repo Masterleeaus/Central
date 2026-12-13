@@ -17,6 +17,7 @@ const clearBinding=()=>cookie('',0);
 // Activity history (issue #16, on the #36 recorder). Only login outcomes with a known company are recorded.
 // Denials before a company is chosen have no trusted organisation, so they are not written (see docs/RETENTION.md section 6).
 const ACTIVITY_TIMEOUT_MS=2000;
+const INVITE_TIMEOUT_MS=8000;
 export function centralLoginActivityInput({companyId,outcome,reason}){
   const allowed=outcome==='success';
   return {
@@ -68,10 +69,11 @@ function eligibleCompanyIds(entries){
  */
 export function createCentralOidcBrowserHandler({oidcLogin,sessions,listEligibleCompanies,recheckCompany,selectionFlow,
   allowInsecureLocalhost=insecureLocalhostAllowed(),clientIp=req=>req.socket?.remoteAddress??'unknown',
-  logger=()=>{},activityRecorder=null,concurrencyLimits={perKey:3,globalLimit:48},rateLimits={ip:{limit:30,windowMs:60000},subject:{limit:10,windowMs:60000}}}={}){
+  logger=()=>{},activityRecorder=null,acceptInvitations=null,concurrencyLimits={perKey:3,globalLimit:48},rateLimits={ip:{limit:30,windowMs:60000},subject:{limit:10,windowMs:60000}}}={}){
   if(typeof oidcLogin?.begin!=='function'||typeof oidcLogin?.complete!=='function'||
     typeof sessions?.issue!=='function'||typeof listEligibleCompanies!=='function'||typeof recheckCompany!=='function')
     throw new TypeError('trusted central OIDC dependencies required');
+  if(acceptInvitations!==null&&typeof acceptInvitations!=='function')throw new TypeError('invalid invitation acceptance');
   const ipLimiter=createRateLimiter(rateLimits.ip);
   const subjectLimiter=createRateLimiter(rateLimits.subject);
   const concurrent=createConcurrencyLimiter(concurrencyLimits);
@@ -120,6 +122,12 @@ export function createCentralOidcBrowserHandler({oidcLogin,sessions,listEligible
         throw Error('invalid_identity');
       if(!subjectLimiter.take(verified.subject).allowed){fail(429,'rate_limited');return true;}
       const identity={issuer:verified.issuer,subject:verified.subject};
+      // Issue #34: a first sign-in turns the person's own invited memberships into active ones (Central admin page).
+      // Only when the admin page is on. Never blocks sign-in: a failure is logged as a code and the invite stays open.
+      if(acceptInvitations){
+        try{await withTimeout(Promise.resolve().then(()=>acceptInvitations({subject:verified.subject})),INVITE_TIMEOUT_MS);}
+        catch(error){audit('central_invite_accept_failed',{error_class:error?.message==='timeout'?'AcceptTimeout':(error?.name??'Error')});}
+      }
       const eligible=await listEligibleCompanies(identity);
       const companyIds=eligibleCompanyIds(eligible);
       const companyId=companyIds?.length===1?companyIds[0]:null;
