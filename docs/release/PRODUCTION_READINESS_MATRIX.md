@@ -29,9 +29,9 @@ marked TO DECIDE; no host name is invented here.
 | Supercharged | superchargedat.work | app.superchargedat.work | supercharged (desk) | Backend authority: communications, AI and agent execution | yes |
 | Sorted | sortedat.work | app.sortedat.work | sorted (field) | Backend authority: jobs, quotes and invoices | yes |
 | Skilled | skilledat.work | app.skilledat.work | lms (academy) | Backend authority: courses and verified competencies | yes |
-| Synced | TO DECIDE | TO DECIDE | none | Experience surface. The repo names it only as a Synced mode inside Supercharged (Supercharged #48, in `docs/CORE_SEVEN_ISSUE_ARCHITECTURE_AUDIT_2026-11-15.md`). Owner to confirm. | no |
+| Synced | TO DECIDE | TO DECIDE | synced (none) | Backend authority: registered in the product registry (owner decision 2026-12-13, plans priced); its own scope is still to confirm. The repo earlier named it only as a Synced mode inside Supercharged (Supercharged #48, in `docs/CORE_SEVEN_ISSUE_ARCHITECTURE_AUDIT_2026-11-15.md`). | no |
 | Scheduled | scheduledat.work | app.scheduledat.work | scheduled (none) | Backend authority: bookings and calendar | yes |
-| Solo | TO DECIDE | TO DECIDE | none | TO DECIDE. No repository document says what backs it. | no |
+| Solo | TO DECIDE | TO DECIDE | solo (none) | Backend authority: registered in the product registry (owner decision 2026-12-13, plans priced); its own scope is still to confirm; no repository document yet says what backs it. | no |
 
 How the brands differ from the other two groups:
 

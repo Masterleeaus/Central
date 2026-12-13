@@ -207,6 +207,6 @@ test('brand map has four plugin app upgrades and every registry product appears 
 test('brand map rules reject an invented host, an unconfirmed host and an unknown product', () => {
   assert.notDeepEqual(brandRowProblems(['Solo', 'soloat.work', 'TO DECIDE', 'none', 'TO DECIDE', 'no']), []);
   assert.notDeepEqual(brandRowProblems(['Skilled', 'skilledat.work', 'lms.titanzero.io', 'lms (academy)', 'Backend authority', 'yes']), []);
-  assert.notDeepEqual(brandRowProblems(['Solo', 'TO DECIDE', 'TO DECIDE', 'solo (none)', 'Backend authority', 'yes']), []);
+  assert.notDeepEqual(brandRowProblems(['Solo', 'TO DECIDE', 'TO DECIDE', 'nowhere (none)', 'Backend authority', 'yes']), []);
   assert.notDeepEqual(brandRowProblems(['Synced', 'TO DECIDE', 'TO DECIDE', 'none', 'Experience surface', 'yes']), []);
 });
