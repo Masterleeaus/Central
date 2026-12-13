@@ -27,6 +27,22 @@ following dependencies are implemented and verified.
   cookie is set. A company the person is not a member of is refused. Never
   switch a company by changing a query string or reusing the old company
   session. Code: `src/central-company-switch.mjs`.
+- Company choice at sign-in. One company: no list, the person goes straight
+  to the launcher. Several companies: pick from a list; the last choice is
+  remembered and shown first (owner decision 2026-12-13). The remembered
+  company is listed first, preselected and marked "Last used"; the person still
+  presses Continue. It is preselected only if it is in the live membership list
+  shown, and the choice is rechecked on submit, so a company the person has
+  left is never preselected. The list is never skipped when there are several.
+  A choice is recorded after the session is issued, at `/auth/central/select`
+  and at `/central/switch-company`. Storage is
+  `titan.central_last_company_choices` (migration 0042): a SHA-256 digest of
+  issuer and subject, the company id and `updated_at`; no raw subject. Only
+  `titan_central_selection` may read and write it. A failed read or write logs
+  `last_company_read_failed` or `last_company_write_failed` and never blocks
+  sign-in. Off unless `TITAN_CENTRAL_REMEMBER_LAST_COMPANY=1`; apply 0042 first.
+  Code: `src/company-last-choice.mjs`. Tests:
+  `test/company-last-choice.test.mjs`, `tests/sql/central_last_company_choice_0042.sql`.
 - Sign-in and logout must use a registered OIDC callback and issue/revoke an
   independent Central session. Do not treat product session cookies as Central
   sessions.

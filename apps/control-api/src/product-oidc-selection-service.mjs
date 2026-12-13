@@ -15,7 +15,7 @@ export function createProductMultiCompanyOidcService({
  applicationId,issuer,audience,origin,oidcLogin,pool,sealer,
  findOrganisationIds,authorise,localAccountActive,listOrganisations,
  rotateAppSession,afterLogin='/',sessionCookieName,
- selectionStore,establishSession,logger,
+ selectionStore,establishSession,logger,lastChoiceStore,
  rateLimits,concurrencyLimits,clock
 }={}){
  if(typeof listOrganisations!=='function'||
@@ -37,7 +37,8 @@ export function createProductMultiCompanyOidcService({
  });
  const selectionFlow=createProductSelectionHttp({
   applicationId,origin,selectionStore:store,listOrganisations,
-  resolveLocalIdentity,establishSession,afterLogin
+  resolveLocalIdentity,establishSession,afterLogin,
+  ...(lastChoiceStore?{lastChoiceStore}:{}),...(logger?{logger}:{})
  });
  const verifiedSelectionFlow=Object.freeze({
   handle:(req,res)=>selectionFlow.handle(req,res),

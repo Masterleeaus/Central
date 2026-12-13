@@ -15,6 +15,7 @@
 import {createHash} from 'node:crypto';
 import {createOrganisationSelection} from './organisation-selection.mjs';
 import {readSessionCookie} from './central-session.mjs';
+import {createLastCompanyChoice,orderByLastChoice,renderCompanyChoices} from './company-last-choice.mjs';
 
 export const SWITCH_COMPANY_PATH='/central/switch-company';
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -46,8 +47,9 @@ async function readForm(req){
 
 /** listEligibleCompanies, listOrganisations and recheckCompany are the trusted company authority
  * (createCentralCompanyAuthority). issuer is the configured, verified OIDC issuer: the session stores only the
- * subject, and the authority refuses any other issuer. */
-export function createCentralCompanySwitch({sessions,selectionStore,listEligibleCompanies,listOrganisations,recheckCompany,issuer,origin,logger=()=>{}}={}){
+ * subject, and the authority refuses any other issuer. lastChoiceStore is optional (owner decision 2026-12-13): a
+ * completed switch records the new company as the last choice, and the list puts a remembered company first. */
+export function createCentralCompanySwitch({sessions,selectionStore,listEligibleCompanies,listOrganisations,recheckCompany,issuer,origin,lastChoiceStore=null,logger=()=>{}}={}){
   let site;
   try{site=new URL(origin);}catch{throw new TypeError('trusted Central origin required');}
   if(site.protocol!=='https:'||site.href!==site.origin+'/'||site.username||site.password||
@@ -57,6 +59,7 @@ export function createCentralCompanySwitch({sessions,selectionStore,listEligible
     typeof recheckCompany!=='function'||typeof issuer!=='string'||!issuer.startsWith('https://'))
     throw new TypeError('trusted company switch dependencies required');
   const audit=(event,fields={})=>{try{logger(event,fields);}catch{/* never alters the response */}};
+  const lastChoice=createLastCompanyChoice({store:lastChoiceStore,logger});
   const coordinator=issueSession=>createOrganisationSelection({
     selectionStore,listOrganisations,
     verifySelection:({issuer:i,subject,organisationId})=>recheckCompany({issuer:i,subject,companyId:organisationId}),
@@ -79,7 +82,10 @@ export function createCentralCompanySwitch({sessions,selectionStore,listEligible
       if(result.status==='denied'){html(res,200,page('Switch company','<h1>Switch company</h1><p>You have no other company to switch to.</p>'));return;}
       text(res,503,'Company switch unavailable');return;
     }
-    const choices=result.organisations.map(x=>'<label><input required type="radio" name="organisation_id" value="'+escape(x.id)+'"> '+escape(x.name)+'</label>').join('');
+    // Only companies in the live list can be preselected; the current company is never in it.
+    const remembered=lastChoice?await lastChoice.read({issuer,subject:session.identityId}):null;
+    const ordered=orderByLastChoice(result.organisations,remembered);
+    const choices=renderCompanyChoices(ordered.organisations,ordered.preselectedId,escape);
     html(res,200,page('Switch company','<h1>Switch company</h1><p>Choose the company you want to use. You will be signed in to it and your session for the current company ends.</p><form method="post" action="'+SWITCH_COMPANY_PATH+'"><input type="hidden" name="state" value="'+escape(result.state)+'"><fieldset><legend>Your other companies</legend>'+choices+'</fieldset><p><button type="submit">Switch company</button></p></form>'));
   }
 
@@ -91,13 +97,13 @@ export function createCentralCompanySwitch({sessions,selectionStore,listEligible
     const session=await sessions.resolve(req);
     const token=readSessionCookie(req);
     if(!session||!token){text(res,401,'Sign in required');return;}
-    let cookie=null;
-    const selection=coordinator(async({subject,organisationId})=>{
+    let cookie=null,chosen=null;
+    const selection=coordinator(async({issuer:verifiedIssuer,subject,organisationId})=>{
       // The session that started the choice must be the session that finishes it.
       if(subject!==session.identityId)return false;
       const rotated=await sessions.rotate(req,{identityId:subject,companyId:organisationId});
       if(typeof rotated?.cookie!=='string'||!rotated.cookie.startsWith('__Host-titan-central='))return false;
-      cookie=rotated.cookie;return true;
+      cookie=rotated.cookie;chosen={issuer:verifiedIssuer,subject,organisationId};return true;
     });
     const result=await selection.complete({...fields,browserBinding:bindingFor(token)});
     if(result.status!=='selected'||!cookie){
@@ -105,6 +111,8 @@ export function createCentralCompanySwitch({sessions,selectionStore,listEligible
       text(res,result.status==='unavailable'?503:403,'Company switch rejected');return;
     }
     audit('central_company_switched',{outcome:'allow'});
+    // The new company becomes the last choice. A failure is logged as a code and never blocks the switch.
+    if(lastChoice&&chosen)await lastChoice.record(chosen);
     res.writeHead(303,{...HEADERS,location:'/central','set-cookie':cookie});
     res.end();
   }

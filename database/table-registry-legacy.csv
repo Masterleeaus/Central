@@ -5,6 +5,7 @@ titan.billing_events,Central,unkeyed,none,migrations/0015_billing_events.sql,leg
 titan.billing_subscriptions,Central,organisation,organisation_id,migrations/0015_billing_events.sql,legacy-active
 titan.central_browser_sessions,Central,organisation,organisation_id,migrations/0019_central_browser_sessions.sql,legacy-active
 titan.central_company_selection_states,Central,unkeyed,none,migrations/0022_central_company_selection.sql,legacy-active
+titan.central_last_company_choices,Central,unkeyed,none,migrations/0042_central_last_company_choice.sql,legacy-active
 titan.entitlements,Central,organisation,organisation_id,migrations/0001_control_plane_draft.sql,legacy-active
 titan.feature_flag_history,Central,organisation,organisation_id,migrations/0013_feature_flags.sql,legacy-active
 titan.feature_flags,Central,organisation,organisation_id,migrations/0013_feature_flags.sql,legacy-active
