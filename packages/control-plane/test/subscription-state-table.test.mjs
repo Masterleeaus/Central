@@ -15,7 +15,7 @@ import { memoryLedger } from './helpers/memory-billing-ledger.mjs';
 import { fakeControlDb } from './helpers/fake-control-db.mjs';
 
 const ORG = '33333333-3333-4333-8333-333333333333';
-const PLUS = 'example_field_plus';
+const PLUS = 'sorted_standard_ai';
 const MEMBER = { logto_subject: 'usr_1', organisation_id: ORG };
 const grantsAccess = (entitlementState) => entitlementState === 'active' || entitlementState === 'trialing';
 

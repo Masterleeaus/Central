@@ -1,6 +1,6 @@
 {
   "_about": "Maps each product's entitlement keys to a Central subscription entitlement (issue #104). A key is the action a product checks. A Central entitlement is an application id plus a feature name stored in titan.entitlements.features. Status: mapped = used in code and mapped; pending = owner decision needed, not invented here. Checked by test/product-entitlement-map.test.mjs. Decided in code 2026-12-10.",
-  "planStatus": "pending owner decision: the plan ids listed as placeholderPlans are example_* placeholders in src/plan-catalogue.ts. Real plan ids and feature sets are a commercial decision.",
+  "planStatus": "Real plans, owner decision 2026-12-13 (docs/SUBSCRIPTIONS.md, src/plan-catalogue.ts). Each mapped key lists the catalogue plans that grant it under plans. Scheduled, Synced, Solo and Front Desk plans grant no entitlement yet (pending, below).",
   "products": {
     "sorted": {
       "displayName": "Sorted",
@@ -12,9 +12,10 @@
             "feature": "session:open"
           },
           "status": "mapped",
-          "placeholderPlans": [
-            "example_field_basic",
-            "example_field_plus"
+          "plans": [
+            "sorted_byo_keys",
+            "sorted_standard_ai",
+            "sorted_unlimited_ai"
           ]
         },
         "clients:read": {
@@ -23,9 +24,10 @@
             "feature": "clients:read"
           },
           "status": "mapped",
-          "placeholderPlans": [
-            "example_field_basic",
-            "example_field_plus"
+          "plans": [
+            "sorted_byo_keys",
+            "sorted_standard_ai",
+            "sorted_unlimited_ai"
           ]
         },
         "jobs:read": {
@@ -34,9 +36,10 @@
             "feature": "jobs:read"
           },
           "status": "mapped",
-          "placeholderPlans": [
-            "example_field_basic",
-            "example_field_plus"
+          "plans": [
+            "sorted_byo_keys",
+            "sorted_standard_ai",
+            "sorted_unlimited_ai"
           ]
         },
         "visits:read": {
@@ -45,9 +48,10 @@
             "feature": "visits:read"
           },
           "status": "mapped",
-          "placeholderPlans": [
-            "example_field_basic",
-            "example_field_plus"
+          "plans": [
+            "sorted_byo_keys",
+            "sorted_standard_ai",
+            "sorted_unlimited_ai"
           ]
         },
         "team:read": {
@@ -56,8 +60,10 @@
             "feature": "team:read"
           },
           "status": "mapped",
-          "placeholderPlans": [
-            "example_field_plus"
+          "plans": [
+            "sorted_byo_keys",
+            "sorted_standard_ai",
+            "sorted_unlimited_ai"
           ]
         },
         "session:continue": {
@@ -77,9 +83,10 @@
             "feature": "session:open"
           },
           "status": "mapped",
-          "placeholderPlans": [
-            "example_desk_plan",
-            "example_desk_addon"
+          "plans": [
+            "supercharged_byo_keys",
+            "supercharged_standard_ai",
+            "supercharged_unlimited_ai"
           ]
         },
         "communications:read": {
@@ -88,9 +95,10 @@
             "feature": "communications:read"
           },
           "status": "mapped",
-          "placeholderPlans": [
-            "example_desk_plan",
-            "example_desk_addon"
+          "plans": [
+            "supercharged_byo_keys",
+            "supercharged_standard_ai",
+            "supercharged_unlimited_ai"
           ]
         },
         "agents:read": {
@@ -99,8 +107,10 @@
             "feature": "agents:read"
           },
           "status": "mapped",
-          "placeholderPlans": [
-            "example_desk_plan"
+          "plans": [
+            "supercharged_byo_keys",
+            "supercharged_standard_ai",
+            "supercharged_unlimited_ai"
           ]
         },
         "session:continue": {
@@ -120,9 +130,8 @@
             "feature": "session:open"
           },
           "status": "mapped",
-          "placeholderPlans": [
-            "example_academy_basic",
-            "example_academy_plus"
+          "plans": [
+            "skilled_course"
           ]
         },
         "courses:read": {
@@ -131,9 +140,8 @@
             "feature": "courses:read"
           },
           "status": "mapped",
-          "placeholderPlans": [
-            "example_academy_basic",
-            "example_academy_plus"
+          "plans": [
+            "skilled_course"
           ]
         },
         "learners:read": {
@@ -142,8 +150,8 @@
             "feature": "learners:read"
           },
           "status": "mapped",
-          "placeholderPlans": [
-            "example_academy_plus"
+          "plans": [
+            "skilled_course"
           ]
         },
         "certificates:read": {
@@ -152,9 +160,8 @@
             "feature": "certificates:read"
           },
           "status": "mapped",
-          "placeholderPlans": [
-            "example_academy_basic",
-            "example_academy_plus"
+          "plans": [
+            "skilled_course"
           ]
         },
         "session:continue": {
@@ -168,7 +175,28 @@
       "displayName": "Scheduled",
       "applicationId": null,
       "status": "pending",
-      "ownerDecision": "Scheduled has no application id, so it has no entitlement row. Owner to decide: its entitlement keys, an application id (ApplicationId plus a titan.entitlements CHECK migration). Its declared capability bookings:read is not confirmed as an entitlement key.",
+      "ownerDecision": "Scheduled has no application id, so it has no entitlement row. Its plans (scheduled_byo_keys, scheduled_standard_ai, scheduled_unlimited_ai) record the subscription and grant nothing yet. Owner to decide: its entitlement keys, an application id (ApplicationId plus a titan.entitlements CHECK migration). Its declared capability bookings:read is not confirmed as an entitlement key.",
+      "keys": {}
+    },
+    "synced": {
+      "displayName": "Synced (SyncedAt.Work)",
+      "applicationId": null,
+      "status": "pending",
+      "ownerDecision": "Registered as a product on 2026-12-13 with no application id, so it has no entitlement row. Its plans (synced_byo_keys, synced_standard_ai, synced_unlimited_ai) record the subscription and grant nothing yet. Owner to decide: its entitlement keys and an application id (ApplicationId plus a titan.entitlements CHECK migration).",
+      "keys": {}
+    },
+    "solo": {
+      "displayName": "Solo (SoloAt.Work)",
+      "applicationId": null,
+      "status": "pending",
+      "ownerDecision": "Registered as a product on 2026-12-13 with no application id, so it has no entitlement row. Its plans (solo_byo_keys, solo_standard_ai, solo_unlimited_ai) record the subscription and grant nothing yet. Owner to decide: its entitlement keys and an application id (ApplicationId plus a titan.entitlements CHECK migration).",
+      "keys": {}
+    },
+    "frontdesk": {
+      "displayName": "Front Desk (WordPress plugin)",
+      "applicationId": null,
+      "status": "pending",
+      "ownerDecision": "Front Desk is not a Central application. A paired site reads plan_level (free, assistant, agent_team) from GET /api/tzfd/entitlements. Its six plans (frontdesk_assistant_* and frontdesk_agent_team_*) each name the plan_level they stand for; writing plan_level from billing is not built (docs/SUBSCRIPTIONS.md).",
       "keys": {}
     }
   }

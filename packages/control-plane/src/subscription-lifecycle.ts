@@ -12,12 +12,15 @@
  * - A transition the state table does not allow is recorded as rejected. Refunded and expired are terminal,
  *   so a late "active" event cannot re-enable access.
  * - Every entitlement write carries the revision it was computed from. A concurrent writer makes it fail.
+ * - Only the applications the event's plan and add-ons cover are written. Plans are sold per app (owner decision
+ *   2026-12-13), so one subscription must not revoke an application another subscription of the same organisation
+ *   pays for. A plan with pending grants (no application id yet) records the subscription state and writes nothing.
  */
 import { createHash } from 'node:crypto';
 import type { ApplicationId } from './contracts.js';
 import type { GrantState } from './postgres.js';
 import type { ProvisioningCommand, ProvisioningContext } from './provisioning.js';
-import { CatalogueError, type PlanCatalogue } from './plan-catalogue.js';
+import { CatalogueError, coveredApplications, type PlanCatalogue } from './plan-catalogue.js';
 import {
   isAccessGrantState, isAllowedTransition, mapSubscriptionToEntitlements, SubscriptionMappingError,
   type EntitlementChange, type SubscriptionState,
@@ -132,7 +135,8 @@ export class SubscriptionLifecycle {
 
     let changes: readonly EntitlementChange[];
     try {
-      changes = mapSubscriptionToEntitlements(event.snapshot, this.options.catalogue);
+      const covered = coveredApplications(this.options.catalogue, event.snapshot.planId, event.snapshot.addOnIds);
+      changes = mapSubscriptionToEntitlements(event.snapshot, this.options.catalogue).filter(change => covered.has(change.applicationId));
     } catch (error) {
       if (error instanceof SubscriptionMappingError || error instanceof CatalogueError) {
         return this.finish(tx, event, 'rejected_invalid', { code: 'mapping_invalid', reason: error.message });

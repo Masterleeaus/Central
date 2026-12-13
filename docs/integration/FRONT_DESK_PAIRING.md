@@ -69,7 +69,9 @@ Response 200:
 `plan_level` is one of `free`, `assistant`, `agent_team`. It comes from the site row (`plan_level`). The bearer secret is
 checked against the stored SHA-256 in constant time. A secret for one site never reads another site. Shape is provisional
 until it is agreed with Front Desk (#285). Who sets `plan_level` (billing or the owner) is an open owner decision; the
-migration defaults it to `free`.
+migration defaults it to `free`. The six Front Desk plans of 2026-12-13 (`frontdesk_assistant_*`, `frontdesk_agent_team_*`)
+each name the level they stand for (`frontDeskPlanLevelForSnapshot`); writing it from billing is not built yet, see
+[SUBSCRIPTIONS.md](../SUBSCRIPTIONS.md#front-desk-hosted-plans-and-retired-pro-controls-issue-153).
 
 Errors: 400 for bad headers, 401 for a missing, wrong or revoked credential, 409 for a replayed nonce, 503 when the
 stored plan is unknown.

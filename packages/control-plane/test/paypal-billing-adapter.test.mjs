@@ -109,21 +109,21 @@ test('ACTIVE in a trial cycle is trial until next_billing_time', () => {
   assert.equal(e.provider, 'paypal');
   assert.equal(e.subscriptionId, 'I-BW452GLLEP1G');
   assert.equal(e.organisationId, ORG);
-  assert.deepEqual(e.snapshot, { planId: 'example_field_plus', addOnIds: [], state: 'trial', trialEndsAt: '2026-12-01T10:00:00.000Z' });
+  assert.deepEqual(e.snapshot, { planId: 'sorted_standard_ai', addOnIds: [], state: 'trial', trialEndsAt: '2026-12-01T10:00:00.000Z' });
 });
 
 test('ACTIVE after a regular cycle is active until next_billing_time', () => {
   const e = parse(subscriptionEvent({ cycles: [
     { tenure_type: 'TRIAL', sequence: 1, cycles_completed: 1 }, { tenure_type: 'REGULAR', sequence: 2, cycles_completed: 1 },
   ] }));
-  assert.deepEqual(e.snapshot, { planId: 'example_field_plus', addOnIds: [], state: 'active', periodEndsAt: '2026-12-01T10:00:00.000Z' });
+  assert.deepEqual(e.snapshot, { planId: 'sorted_standard_ai', addOnIds: [], state: 'active', periodEndsAt: '2026-12-01T10:00:00.000Z' });
   assert.equal(parse(subscriptionEvent({ cycles: [] })).snapshot.state, 'active');
 });
 
 test('a failed payment while ACTIVE, or SUSPENDED, is grace from the event time plus the grace period', () => {
   const failed = parse(subscriptionEvent({ type: 'BILLING.SUBSCRIPTION.PAYMENT.FAILED', createTime: '2026-11-20T00:00:00Z' }));
   assert.equal(failed.occurredAt, '2026-11-20T00:00:00.000Z', 'status_update_time does not move on a failed payment');
-  assert.deepEqual(failed.snapshot, { planId: 'example_field_plus', addOnIds: [], state: 'grace', graceEndsAt: '2026-11-27T00:00:00.000Z' });
+  assert.deepEqual(failed.snapshot, { planId: 'sorted_standard_ai', addOnIds: [], state: 'grace', graceEndsAt: '2026-11-27T00:00:00.000Z' });
   const suspended = parse(subscriptionEvent({ type: 'BILLING.SUBSCRIPTION.SUSPENDED', status: 'SUSPENDED', statusUpdateTime: '2026-11-21T00:00:00Z', createTime: '2026-11-21T00:00:01Z' }), { gracePeriodDays: 3 });
   assert.equal(suspended.snapshot.state, 'grace');
   assert.equal(suspended.snapshot.graceEndsAt, '2026-11-24T00:00:01.000Z');
@@ -131,9 +131,9 @@ test('a failed payment while ACTIVE, or SUSPENDED, is grace from the event time 
 
 test('CANCELLED keeps access to next_billing_time when given, EXPIRED ends it', () => {
   const kept = parse(subscriptionEvent({ type: 'BILLING.SUBSCRIPTION.CANCELLED', status: 'CANCELLED' }));
-  assert.deepEqual(kept.snapshot, { planId: 'example_field_plus', addOnIds: [], state: 'cancelled', accessEndsAt: '2026-12-01T10:00:00.000Z' });
+  assert.deepEqual(kept.snapshot, { planId: 'sorted_standard_ai', addOnIds: [], state: 'cancelled', accessEndsAt: '2026-12-01T10:00:00.000Z' });
   const now = parse(subscriptionEvent({ type: 'BILLING.SUBSCRIPTION.CANCELLED', status: 'CANCELLED', nextBillingTime: null }));
-  assert.deepEqual(now.snapshot, { planId: 'example_field_plus', addOnIds: [], state: 'cancelled' });
+  assert.deepEqual(now.snapshot, { planId: 'sorted_standard_ai', addOnIds: [], state: 'cancelled' });
   assert.equal(parse(subscriptionEvent({ type: 'BILLING.SUBSCRIPTION.EXPIRED', status: 'EXPIRED' })).snapshot.state, 'expired');
 });
 
@@ -168,16 +168,16 @@ test('parse errors: pending or approved subscriptions, other events, unmapped pl
 test('snapshotFromSubscription maps a subscription fetched from the API the same way', () => {
   const sub = subscriptionEvent().resource;
   assert.deepEqual(snapshotFromSubscription(sub, { planMap: PAYPAL_PLAN_MAP, occurredAt: '2026-11-05T00:00:00Z' }),
-    { planId: 'example_field_plus', addOnIds: [], state: 'active', periodEndsAt: '2026-12-01T10:00:00.000Z' });
-  assert.deepEqual(snapshotFromSubscription(sub, { planMap: new Map([[PAYPAL_PLAN, 'example_field_basic']]), occurredAt: '2026-11-05T00:00:00Z', paymentFailed: true, gracePeriodDays: 1 }),
-    { planId: 'example_field_basic', addOnIds: [], state: 'grace', graceEndsAt: '2026-11-06T00:00:00.000Z' });
+    { planId: 'sorted_standard_ai', addOnIds: [], state: 'active', periodEndsAt: '2026-12-01T10:00:00.000Z' });
+  assert.deepEqual(snapshotFromSubscription(sub, { planMap: new Map([[PAYPAL_PLAN, 'sorted_byo_keys']]), occurredAt: '2026-11-05T00:00:00Z', paymentFailed: true, gracePeriodDays: 1 }),
+    { planId: 'sorted_byo_keys', addOnIds: [], state: 'grace', graceEndsAt: '2026-11-06T00:00:00.000Z' });
   assert.throws(() => snapshotFromSubscription(sub, { planMap: PAYPAL_PLAN_MAP, occurredAt: 'never' }), AdapterParseError);
 });
 
 test('constructor checks: certificate lookup, plan map and grace period', () => {
   assert.throws(() => new PayPalBillingAdapter({ planMap: PAYPAL_PLAN_MAP }), /certificate lookup/);
   assert.throws(() => adapterWith(undefined, { planMap: {} }), /at least one/);
-  assert.throws(() => adapterWith(undefined, { planMap: { 'P 1': 'example_field_plus' } }), /PayPal plan id/);
+  assert.throws(() => adapterWith(undefined, { planMap: { 'P 1': 'sorted_standard_ai' } }), /PayPal plan id/);
   assert.throws(() => adapterWith(undefined, { planMap: { 'P-1': 'Not-A-Plan' } }), /catalogue plan id/);
   for (const gracePeriodDays of [0, -1, 1.5, 91, '7']) assert.throws(() => adapterWith(undefined, { gracePeriodDays }), /grace period/);
   assert.equal(adapterWith().name, 'paypal');

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { SubscriptionLifecycle } from '../dist/subscription-lifecycle.js';
 import { CentralProvisioner } from '../dist/provisioning.js';
 import { PostgresEntitlementReader } from '../dist/billing-ledger-pg.js';
-import { PLAN_CATALOGUE } from '../dist/plan-catalogue.js';
+import { PLAN_CATALOGUE, validateCatalogue } from '../dist/plan-catalogue.js';
 import { fakeAdapter, deliver, FAKE_SECRET } from './helpers/fake-billing-provider.mjs';
 import { memoryLedger } from './helpers/memory-billing-ledger.mjs';
 import { fakeControlDb } from './helpers/fake-control-db.mjs';
@@ -11,19 +11,20 @@ import { fakeControlDb } from './helpers/fake-control-db.mjs';
 const ORG = '33333333-3333-4333-8333-333333333333';
 const OTHER_ORG = '55555555-5555-4555-8555-555555555555';
 const ENT = '44444444-4444-4444-8444-444444444444';
-const PLUS = 'example_field_plus';
-const BASIC = 'example_field_basic';
+const PLUS = 'sorted_standard_ai';
+const BASIC = 'sorted_byo_keys';
 const MEMBER = { logto_subject: 'usr_1', organisation_id: ORG };
 
-function harness({ entitlements = [], readerShift = 0 } = {}) {
+function harness({ entitlements = [], readerShift = 0, catalogue = PLAN_CATALOGUE } = {}) {
   const db = fakeControlDb({ memberships: [MEMBER], entitlements });
   const ledger = memoryLedger();
   const real = new PostgresEntitlementReader(db.pool);
   const reader = { entitlement: async (o, a) => { const r = await real.entitlement(o, a); return r && readerShift ? { ...r, revision: r.revision + readerShift } : r; } };
-  const lc = new SubscriptionLifecycle({ adapter: fakeAdapter(), secret: FAKE_SECRET, ledger, entitlements: reader, provisioning: new CentralProvisioner(db.pool), catalogue: PLAN_CATALOGUE });
+  const lc = new SubscriptionLifecycle({ adapter: fakeAdapter(), secret: FAKE_SECRET, ledger, entitlements: reader, provisioning: new CentralProvisioner(db.pool), catalogue });
   const send = (body, opts) => lc.handle(deliver(body, opts));
   const field = () => db.state.entitlements.find(e => e.application_id === 'field');
-  return { db, ledger, send, field };
+  const desk = () => db.state.entitlements.find(e => e.application_id === 'desk');
+  return { db, ledger, send, field, desk };
 }
 const ev = (id, state, extra = {}) => ({ id, subscription: 'sub_1', organisation: ORG, occurred: '2026-11-01T00:00:00.000Z', state, plan: PLUS, addOns: [], ...extra });
 const REVOKE_KEY = () => ['field', 'usr_1', ORG];
@@ -180,12 +181,51 @@ test('a stale read is refused by the expected revision check and nothing is writ
 });
 
 test('a plan change that removes a feature revokes sessions and keeps the new feature set', async () => {
-  const h = harness();
+  // Every real Sorted plan grants the same keys, so a reduced plan comes from a small test catalogue.
+  const catalogue = validateCatalogue({ plans: {
+    [PLUS]: { products: { field: [...PLAN_CATALOGUE.plans[PLUS].products.field] } },
+    sorted_reduced: { products: { field: ['session:open', 'clients:read', 'jobs:read', 'visits:read'] } },
+  }, addOns: {} });
+  const h = harness({ catalogue });
   await h.send(ev('e1', 'active', { plan: PLUS, periodEndsAt: '2026-12-01T00:00:00.000Z', occurred: '2026-11-01T00:00:00Z' }));
   assert.equal(h.db.revocationsFor(...REVOKE_KEY()), 0);
-  await h.send(ev('e2', 'active', { plan: BASIC, periodEndsAt: '2026-12-01T00:00:00.000Z', occurred: '2026-11-02T00:00:00Z' }));
+  await h.send(ev('e2', 'active', { plan: 'sorted_reduced', periodEndsAt: '2026-12-01T00:00:00.000Z', occurred: '2026-11-02T00:00:00Z' }));
   assert.ok(!h.field().features.includes('team:read'));
   assert.equal(h.db.revocationsFor(...REVOKE_KEY()), 1);
+});
+
+test('plans are per app: one subscription never revokes an application another subscription pays for', async () => {
+  const h = harness();
+  await h.send(ev('s1', 'active', { subscription: 'sub_sorted', plan: 'sorted_standard_ai', periodEndsAt: '2026-12-01T00:00:00.000Z', occurred: '2026-11-01T00:00:00Z' }));
+  await h.send(ev('s2', 'active', { subscription: 'sub_super', plan: 'supercharged_unlimited_ai', periodEndsAt: '2026-12-10T00:00:00.000Z', occurred: '2026-11-02T00:00:00Z' }));
+  assert.equal(h.field().state, 'active');
+  assert.equal(h.desk().state, 'active');
+  assert.deepEqual([...h.desk().features].sort(), ['agents:read', 'communications:read', 'session:open']);
+  const fieldRevision = h.field().revision;
+  // Cancelling the Supercharged subscription now revokes desk only; Sorted keeps its access and its sessions.
+  const out = await h.send(ev('s3', 'cancelled', { subscription: 'sub_super', plan: 'supercharged_unlimited_ai', occurred: '2026-11-03T00:00:00Z' }));
+  assert.equal(out.status, 'applied');
+  assert.equal(h.desk().state, 'revoked');
+  assert.equal(h.field().state, 'active');
+  assert.equal(h.field().revision, fieldRevision);
+  assert.equal(h.db.revocationsFor(...REVOKE_KEY()), 0);
+  assert.equal(h.db.revocationsFor('desk', 'usr_1', ORG), 1);
+});
+
+test('a plan with pending grants records the subscription state and writes no entitlement', async () => {
+  const h = harness();
+  await h.send(ev('s1', 'active', { subscription: 'sub_sorted', plan: 'sorted_byo_keys', periodEndsAt: '2026-12-01T00:00:00.000Z', occurred: '2026-11-01T00:00:00Z' }));
+  const audit = h.db.state.audit.length;
+  for (const plan of ['scheduled_standard_ai', 'synced_unlimited_ai', 'solo_byo_keys', 'frontdesk_agent_team_heavy']) {
+    const out = await h.send(ev(`p-${plan}`, 'active', { subscription: `sub_${plan}`, plan, periodEndsAt: '2026-12-01T00:00:00.000Z', occurred: '2026-11-02T00:00:00Z' }));
+    assert.deepEqual(out, { status: 'applied', mutations: 0 }, plan);
+    assert.equal(h.ledger.subs.get(`fake-billing|sub_${plan}`).state, 'active', plan);
+    const refund = await h.send(ev(`r-${plan}`, 'refunded', { subscription: `sub_${plan}`, plan, occurred: '2026-11-03T00:00:00Z' }));
+    assert.deepEqual(refund, { status: 'applied', mutations: 0 }, plan);
+  }
+  assert.equal(h.db.state.audit.length, audit, 'no provisioning write for any pending plan');
+  assert.equal(h.field().state, 'active');
+  assert.equal(h.db.revocationsFor(...REVOKE_KEY()), 0);
 });
 
 test('the lifecycle refuses an unvalidated catalogue and a missing secret', () => {

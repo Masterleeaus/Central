@@ -10,7 +10,7 @@ import {
   createPayPalBillingMount, readBillingProviderGate, readPayPalBillingSettings, verifyBillingTablesReady, checkClientSecretFile, PAYPAL_WEBHOOK_PATH,
 } from '../src/paypal-billing-mount.mjs';
 import { startCentralService } from '../src/server.mjs';
-import { SubscriptionLifecycle } from '../../../packages/control-plane/dist/index.js';
+import { PLAN_CATALOGUE, SubscriptionLifecycle } from '../../../packages/control-plane/dist/index.js';
 import {
   paypalSigner, subscriptionEvent, saleCompletedEvent, fakePayPalApi, WEBHOOK_ID, CERT_URL, PAYPAL_PLAN, ORG,
 } from '../../../packages/control-plane/test/helpers/paypal-fixtures.mjs';
@@ -22,7 +22,7 @@ const CLIENT_SECRET = 'EGnHDxD_qRPdaLdZz8iCr8N7_MzF-test-only';
 const ON = {
   TITAN_BILLING_PROVIDER: 'paypal',
   TITAN_PAYPAL_WEBHOOK_ID: WEBHOOK_ID,
-  TITAN_PAYPAL_PLAN_MAP: JSON.stringify({ [PAYPAL_PLAN]: 'example_field_plus' }),
+  TITAN_PAYPAL_PLAN_MAP: JSON.stringify({ [PAYPAL_PLAN]: 'sorted_standard_ai' }),
   TITAN_PAYPAL_CLIENT_ID: 'AYSq3RDGsmBLJE-test-only',
   TITAN_PAYPAL_CLIENT_SECRET_FILE: SECRET_PATH,
 };
@@ -73,7 +73,7 @@ test('when on, one error names every missing or invalid setting and never a valu
     assert.doesNotMatch(error.message, /TITAN_PAYPAL_API_BASE/, 'the API base defaults to live');
     return true;
   });
-  for (const map of ['not json', '[]', '{}', '{"P-1":"no_such_plan"}', '{"P 1":"example_field_plus"}', '{"P-1":7}']) {
+  for (const map of ['not json', '[]', '{}', '{"P-1":"no_such_plan"}', '{"P 1":"sorted_standard_ai"}', '{"P-1":"example_field_plus"}', '{"P-1":7}']) {
     assert.throws(() => readPayPalBillingSettings({ ...ON, TITAN_PAYPAL_PLAN_MAP: map }), (error) => /TITAN_PAYPAL_PLAN_MAP/.test(error.message) && !error.message.includes(map), map);
   }
   for (const days of ['0', '91', '7.5', 'seven', '-1']) {
@@ -82,7 +82,7 @@ test('when on, one error names every missing or invalid setting and never a valu
   assert.throws(() => readPayPalBillingSettings({ ...ON, TITAN_PAYPAL_WEBHOOK_ID: 'has spaces in it' }), (error) => !error.message.includes('has spaces'));
   const ok = readPayPalBillingSettings({ ...ON, TITAN_PAYPAL_GRACE_DAYS: '14' });
   assert.deepEqual(ok, {
-    webhookId: WEBHOOK_ID, planMap: { [PAYPAL_PLAN]: 'example_field_plus' }, gracePeriodDays: 14,
+    webhookId: WEBHOOK_ID, planMap: { [PAYPAL_PLAN]: 'sorted_standard_ai' }, gracePeriodDays: 14,
     apiBase: 'https://api-m.paypal.com', clientId: ON.TITAN_PAYPAL_CLIENT_ID, clientSecretFile: SECRET_PATH,
   });
   assert.equal(readPayPalBillingSettings(ON).gracePeriodDays, 7);
@@ -227,7 +227,11 @@ test('startup refuses a bad API base, a missing, loose or empty secret file, and
   const placeholder = template.match(/^# TITAN_PAYPAL_PLAN_MAP=(.*)$/m)[1];
   assert.match(placeholder, /REPLACE/);
   assert.throws(() => readPayPalBillingSettings({ ...ON, TITAN_PAYPAL_PLAN_MAP: placeholder }), (e) => /TITAN_PAYPAL_PLAN_MAP/.test(e.message) && /REPLACE/.test(e.message) && !e.message.includes('ASSISTANT'));
-  assert.throws(() => readPayPalBillingSettings({ ...ON, TITAN_PAYPAL_PLAN_MAP: JSON.stringify({ [PAYPAL_PLAN]: 'example_field_plus', 'P-replace_me': 'example_desk_plan' }) }), /still contains REPLACE/);
+  assert.throws(() => readPayPalBillingSettings({ ...ON, TITAN_PAYPAL_PLAN_MAP: JSON.stringify({ [PAYPAL_PLAN]: 'sorted_standard_ai', 'P-replace_me': 'supercharged_standard_ai' }) }), /still contains REPLACE/);
+  // With each placeholder replaced by a PayPal-shaped id, the template's map is accepted and names every catalogue plan.
+  const filled = placeholder.replace(/P-REPLACE_([A-Z_]+)/g, (_, name) => `P-${name.replace(/_/g, '')}0001`);
+  const settings = readPayPalBillingSettings({ ...ON, TITAN_PAYPAL_PLAN_MAP: filled });
+  assert.deepEqual(Object.values(settings.planMap).sort(), Object.keys(PLAN_CATALOGUE.plans).sort());
 
   const mount = (fs) => createPayPalBillingMount({ env: ON, pool: fakePool(), verifyReady: async () => {}, fetch: certFetch().fetch, ...fs });
   const refused = [

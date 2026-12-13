@@ -7,7 +7,7 @@ import { selfSignedCertificate } from './self-signed-cert.mjs';
 export const WEBHOOK_ID = '1JE4291016473214C';
 export const CERT_URL = 'https://api.sandbox.paypal.com/v1/notifications/certs/CERT-360caa42-fca2a594-a5cafa77';
 export const PAYPAL_PLAN = 'P-5ML4271244454362WXNWU5NQ';
-export const PAYPAL_PLAN_MAP = Object.freeze({ [PAYPAL_PLAN]: 'example_field_plus' });
+export const PAYPAL_PLAN_MAP = Object.freeze({ [PAYPAL_PLAN]: 'sorted_standard_ai' });
 export const ORG = '33333333-3333-4333-8333-333333333333';
 
 /** One signer per test file: a fresh key and certificate, and a delivery builder. */

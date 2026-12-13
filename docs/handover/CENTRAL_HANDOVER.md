@@ -148,8 +148,9 @@ Mapped (in `packages/control-plane/product-entitlement-map.json`):
 
 Gaps (must be decided before go-live):
 - `session:continue` is checked on every session for all apps, but no registry entry or plan grants it. Central would deny it. OPEN.
-- Scheduled has no application id, so no keys. OPEN, and needs a migration.
-- Plan ids are placeholders (`example_*`). OPEN: real plan ids and prices.
+- Scheduled, Synced and Solo have no application id, so no keys; their plans grant nothing yet. OPEN, and needs a migration.
+- Plans and prices: decided 2026-12-13 (`docs/SUBSCRIPTIONS.md`, 22 plans in `plan-catalogue.ts`). OPEN: Front Desk plan
+  level writer and site binding, Skilled per-course sales, Unlimited AI fair-use scope, Smart Task limit enforcement.
 - Subscription states: trial, active, past_due (named `grace` in code), cancelled, expired. OPEN: grace length and owner, cancel now or at period end, reactivation, trial length, refunds and chargebacks, expiry sweep.
 
 Entitlement overrides: company ids are lower-cased once before any rollout decision (fixed in pass 4).

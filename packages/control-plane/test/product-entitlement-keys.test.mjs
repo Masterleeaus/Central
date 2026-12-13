@@ -78,7 +78,7 @@ test('default deny: no subscription means no entitlement for any product', async
 });
 
 test('default deny: a product the plan does not cover is revoked and denied', async () => {
-  const entitlements = APPS.map(app => entitlementFor(PLAN_CATALOGUE, activeSnapshot('example_field_plus'), app));
+  const entitlements = APPS.map(app => entitlementFor(PLAN_CATALOGUE, activeSnapshot('sorted_standard_ai'), app));
   assert.deepEqual(await decide(entitlements, 'desk', 'session:open'), { allowed: false, reason: 'entitlement_missing' });
   assert.deepEqual(await decide(entitlements, 'academy', 'session:open'), { allowed: false, reason: 'entitlement_missing' });
   assert.equal((await decide(entitlements, 'field', 'session:open')).allowed, true);
@@ -86,9 +86,9 @@ test('default deny: a product the plan does not cover is revoked and denied', as
 
 test('default deny: cancelled without an access end, refunded and expired all deny every key', async () => {
   const snapshots = [
-    { state: 'cancelled', planId: 'example_field_plus', addOnIds: [] },
-    { state: 'refunded', planId: 'example_field_plus', addOnIds: [] },
-    { state: 'expired', planId: 'example_field_plus', addOnIds: [] },
+    { state: 'cancelled', planId: 'sorted_standard_ai', addOnIds: [] },
+    { state: 'refunded', planId: 'sorted_standard_ai', addOnIds: [] },
+    { state: 'expired', planId: 'sorted_standard_ai', addOnIds: [] },
   ];
   for (const snapshot of snapshots) {
     const entitlements = [entitlementFor(PLAN_CATALOGUE, snapshot, 'field')];
@@ -97,16 +97,16 @@ test('default deny: cancelled without an access end, refunded and expired all de
 });
 
 test('default deny: a lapsed trial or grace window denies with entitlement_expired', async () => {
-  const trial = entitlementFor(PLAN_CATALOGUE, { state: 'trial', planId: 'example_desk_plan', addOnIds: [], trialEndsAt: PAST }, 'desk');
+  const trial = entitlementFor(PLAN_CATALOGUE, { state: 'trial', planId: 'supercharged_standard_ai', addOnIds: [], trialEndsAt: PAST }, 'desk');
   assert.deepEqual(await decide([trial], 'desk', 'agents:read'), { allowed: false, reason: 'entitlement_expired' });
-  const grace = entitlementFor(PLAN_CATALOGUE, { state: 'grace', planId: 'example_academy_plus', addOnIds: [], graceEndsAt: PAST }, 'academy');
+  const grace = entitlementFor(PLAN_CATALOGUE, { state: 'grace', planId: 'skilled_course', addOnIds: [], graceEndsAt: PAST }, 'academy');
   assert.deepEqual(await decide([grace], 'academy', 'learners:read'), { allowed: false, reason: 'entitlement_expired' });
 });
 
-test('the academy plus plan adds learners:read and desk plan adds agents:read, the two keys the basic plans lacked', () => {
-  const academy = PLAN_CATALOGUE.plans.example_academy_plus.products.academy;
-  assert.ok(academy.includes('learners:read'));
-  assert.ok(!PLAN_CATALOGUE.plans.example_academy_basic.products.academy.includes('learners:read'));
-  const desk = PLAN_CATALOGUE.plans.example_desk_plan.products.desk;
-  assert.ok(desk.includes('agents:read'));
+test('each app plan grants session:open plus every mapped key of its application, whatever its AI option', () => {
+  for (const option of ['byo_keys', 'standard_ai', 'unlimited_ai']) {
+    assert.deepEqual([...PLAN_CATALOGUE.plans[`sorted_${option}`].products.field], ['clients:read', 'jobs:read', 'session:open', 'team:read', 'visits:read']);
+    assert.deepEqual([...PLAN_CATALOGUE.plans[`supercharged_${option}`].products.desk], ['agents:read', 'communications:read', 'session:open']);
+  }
+  assert.deepEqual([...PLAN_CATALOGUE.plans.skilled_course.products.academy], ['certificates:read', 'courses:read', 'learners:read', 'session:open']);
 });

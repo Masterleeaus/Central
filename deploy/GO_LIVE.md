@@ -215,12 +215,32 @@ WordPress plugin, are in [Connect your apps](../docs/CONNECT_YOUR_APPS.md).
 ## Step 10: turn on PayPal billing
 
 Billing stays off until this step. Do it in the PayPal sandbox first (developer.paypal.com, **Sandbox**), then again with
-the **Live** app. Details and every setting are in [SUBSCRIPTIONS.md](../docs/SUBSCRIPTIONS.md#paypal). Before you start,
-the plan catalogue needs real plans for Assistant and Agent Team (an open owner decision; today it holds only `example_*`
-placeholders), because `TITAN_PAYPAL_PLAN_MAP` can only point at plans the catalogue has.
+the **Live** app. Details and every setting are in [SUBSCRIPTIONS.md](../docs/SUBSCRIPTIONS.md#paypal). The plans and
+prices are the owner's decision of 2026-12-13 ([plans and prices](../docs/SUBSCRIPTIONS.md#plans-and-prices-owner-decision-2026-12-13)).
 
-1. [admin] In PayPal, create the two subscription plans: Assistant (A$29 a month) and Agent Team (A$99 a month). Note
-   each plan id (it starts `P-`).
+1. [admin] In PayPal, create one subscription plan per Central plan id below, at the price shown (A$ a month, GST
+   included). Note each PayPal plan id (it starts `P-`) beside its Central plan id. You may leave out plans you are not
+   selling yet; only mapped plans can be bought.
+
+   | Central plan id | A$ | Central plan id | A$ |
+   |---|---|---|---|
+   | `frontdesk_assistant_light` | 19 | `frontdesk_agent_team_light` | 79 |
+   | `frontdesk_assistant_standard` | 29 | `frontdesk_agent_team_standard` | 99 |
+   | `frontdesk_assistant_heavy` | 39 | `frontdesk_agent_team_heavy` | 129 |
+   | `scheduled_byo_keys` | 49 | `sorted_byo_keys` | 49 |
+   | `scheduled_standard_ai` | 59 | `sorted_standard_ai` | 59 |
+   | `scheduled_unlimited_ai` | 89 | `sorted_unlimited_ai` | 99 |
+   | `supercharged_byo_keys` | 99 | `synced_byo_keys` | 49 |
+   | `supercharged_standard_ai` | 129 | `synced_standard_ai` | 59 |
+   | `supercharged_unlimited_ai` | 179 | `synced_unlimited_ai` | 99 |
+   | `solo_byo_keys` | 49 | `skilled_course` | 59 per course |
+   | `solo_standard_ai` | 79 | | |
+   | `solo_unlimited_ai` | 149 | | |
+
+   Know before you sell: Sorted, Supercharged and Skilled plans grant access in Central. Scheduled, Synced and Solo
+   plans are recorded but grant nothing yet (no application id), and Front Desk plans do not change the site's plan
+   level yet. `skilled_course` is per course; how a course is sold through PayPal is still open. See SUBSCRIPTIONS.md.
+
 2. [admin] Under **Webhooks**, add `https://titanzero.pro/billing/paypal/webhook` with these events:
    `BILLING.SUBSCRIPTION.ACTIVATED`, `BILLING.SUBSCRIPTION.UPDATED`, `BILLING.SUBSCRIPTION.RE-ACTIVATED`,
    `BILLING.SUBSCRIPTION.SUSPENDED`, `BILLING.SUBSCRIPTION.CANCELLED`, `BILLING.SUBSCRIPTION.EXPIRED`,
@@ -237,7 +257,7 @@ In the editor that the block opens, remove the `#` in front of the PayPal lines 
 |---|---|
 | `TITAN_BILLING_PROVIDER` | `paypal` |
 | `TITAN_PAYPAL_WEBHOOK_ID` | The webhook id from 2 |
-| `TITAN_PAYPAL_PLAN_MAP` | `{"<Assistant plan id>":"<catalogue plan>","<Agent Team plan id>":"<catalogue plan>"}`. A plan id still containing `REPLACE` stops Central on purpose. |
+| `TITAN_PAYPAL_PLAN_MAP` | One entry per PayPal plan from 1: `{"<PayPal plan id>":"<Central plan id>", ...}`, for example `{"P-1AB...":"sorted_standard_ai"}`. The commented line in `deploy/env.example` lists every Central plan id with a `P-REPLACE_...` key; put each real PayPal plan id in its place. A plan id still containing `REPLACE` stops Central on purpose. |
 | `TITAN_PAYPAL_CLIENT_ID` | The client id from 3 |
 | `TITAN_PAYPAL_CLIENT_SECRET_FILE` | `/etc/titan-central-secrets/paypal-client-secret` |
 | `TITAN_PAYPAL_API_BASE` | `https://api-m.sandbox.paypal.com` while testing with the sandbox app; delete the line for live |

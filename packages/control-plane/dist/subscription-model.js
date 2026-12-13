@@ -1,4 +1,4 @@
-import { resolveGrants } from './plan-catalogue.js';
+import { frontDeskPlanLevel, resolveGrants } from './plan-catalogue.js';
 export const SUBSCRIPTION_STATES = ['trial', 'active', 'grace', 'cancelled', 'refunded', 'expired'];
 export function isSubscriptionState(value) {
     return typeof value === 'string' && SUBSCRIPTION_STATES.includes(value);
@@ -76,4 +76,23 @@ export function mapSubscriptionToEntitlements(snapshot, catalogue) {
         }
         return { applicationId, state: features ? access.state : 'revoked', features: [], expiresAt: null };
     });
+}
+/** What a Front Desk site's plan_level (GET /api/tzfd/entitlements, contract tzfd-entitlements/1) should be for one
+ * subscription snapshot. The paid level holds in trial, active, grace and in cancelled with an access end, until
+ * `until`; refunded, expired and cancelled without an access end return the site to the free plugin. Pure: nothing
+ * writes titan.front_desk_sites.plan_level from billing yet (docs/SUBSCRIPTIONS.md). Throws SubscriptionMappingError
+ * for a plan that is not a Front Desk plan, and CatalogueError for an unknown plan. */
+export function frontDeskPlanLevelForSnapshot(snapshot, catalogue) {
+    const level = frontDeskPlanLevel(catalogue, snapshot.planId);
+    if (level === null)
+        throw new SubscriptionMappingError(`plan "${snapshot.planId}" is not a Front Desk plan`);
+    switch (snapshot.state) {
+        case 'trial': return { planLevel: level, until: required(snapshot, 'trialEndsAt') };
+        case 'active': return { planLevel: level, until: required(snapshot, 'periodEndsAt') };
+        case 'grace': return { planLevel: level, until: required(snapshot, 'graceEndsAt') };
+        case 'cancelled': return snapshot.accessEndsAt ? { planLevel: level, until: snapshot.accessEndsAt } : { planLevel: 'free', until: null };
+        case 'refunded':
+        case 'expired': return { planLevel: 'free', until: null };
+        default: throw new SubscriptionMappingError('unknown subscription state');
+    }
 }
