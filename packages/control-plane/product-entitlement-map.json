@@ -1,6 +1,6 @@
 {
   "_about": "Maps each product's entitlement keys to a Central subscription entitlement (issue #104). A key is the action a product checks. A Central entitlement is an application id plus a feature name stored in titan.entitlements.features. Status: mapped = used in code and mapped; pending = owner decision needed, not invented here. Checked by test/product-entitlement-map.test.mjs. Decided in code 2026-12-10.",
-  "planStatus": "Real plans, owner decision 2026-12-13 (docs/SUBSCRIPTIONS.md, src/plan-catalogue.ts). Each mapped key lists the catalogue plans that grant it under plans. Scheduled, Synced, Solo and Front Desk plans grant no entitlement yet (pending, below).",
+  "planStatus": "Real plans, owner decision 2026-12-13 (docs/SUBSCRIPTIONS.md, src/plan-catalogue.ts). Each mapped key lists the catalogue plans that grant it under plans. Scheduled, Synced and Solo use their canonical id as application id (integration before go-live, 2026-12-13): session:open plus the keys the product registry declares (Scheduled: bookings:read). Front Desk plans grant no entitlement (pending, below).",
   "products": {
     "sorted": {
       "displayName": "Sorted",
@@ -173,24 +173,84 @@
     },
     "scheduled": {
       "displayName": "Scheduled",
-      "applicationId": null,
-      "status": "pending",
-      "ownerDecision": "Scheduled has no application id, so it has no entitlement row. Its plans (scheduled_byo_keys, scheduled_standard_ai, scheduled_unlimited_ai) record the subscription and grant nothing yet. Owner to decide: its entitlement keys, an application id (ApplicationId plus a titan.entitlements CHECK migration). Its declared capability bookings:read is not confirmed as an entitlement key.",
-      "keys": {}
+      "applicationId": "scheduled",
+      "keys": {
+        "session:open": {
+          "centralEntitlement": {
+            "applicationId": "scheduled",
+            "feature": "session:open"
+          },
+          "status": "mapped",
+          "plans": [
+            "scheduled_byo_keys",
+            "scheduled_standard_ai",
+            "scheduled_unlimited_ai"
+          ]
+        },
+        "bookings:read": {
+          "centralEntitlement": {
+            "applicationId": "scheduled",
+            "feature": "bookings:read"
+          },
+          "status": "mapped",
+          "plans": [
+            "scheduled_byo_keys",
+            "scheduled_standard_ai",
+            "scheduled_unlimited_ai"
+          ]
+        },
+        "session:continue": {
+          "centralEntitlement": null,
+          "status": "pending",
+          "ownerDecision": "Used in code (apps/control-api/src/session-security.mjs checks it on every session). Not in the registry and not granted by any catalogue plan, so Central would deny it as feature_denied. Owner decision: add it to the registry and plans, or change the check."
+        }
+      }
     },
     "synced": {
       "displayName": "Synced (SyncedAt.Work)",
-      "applicationId": null,
-      "status": "pending",
-      "ownerDecision": "Registered as a product on 2026-12-13 with no application id, so it has no entitlement row. Its plans (synced_byo_keys, synced_standard_ai, synced_unlimited_ai) record the subscription and grant nothing yet. Owner to decide: its entitlement keys and an application id (ApplicationId plus a titan.entitlements CHECK migration).",
-      "keys": {}
+      "applicationId": "synced",
+      "keys": {
+        "session:open": {
+          "centralEntitlement": {
+            "applicationId": "synced",
+            "feature": "session:open"
+          },
+          "status": "mapped",
+          "plans": [
+            "synced_byo_keys",
+            "synced_standard_ai",
+            "synced_unlimited_ai"
+          ]
+        },
+        "session:continue": {
+          "centralEntitlement": null,
+          "status": "pending",
+          "ownerDecision": "Used in code (apps/control-api/src/session-security.mjs checks it on every session). Not in the registry and not granted by any catalogue plan, so Central would deny it as feature_denied. Owner decision: add it to the registry and plans, or change the check."
+        }
+      }
     },
     "solo": {
       "displayName": "Solo (SoloAt.Work)",
-      "applicationId": null,
-      "status": "pending",
-      "ownerDecision": "Registered as a product on 2026-12-13 with no application id, so it has no entitlement row. Its plans (solo_byo_keys, solo_standard_ai, solo_unlimited_ai) record the subscription and grant nothing yet. Owner to decide: its entitlement keys and an application id (ApplicationId plus a titan.entitlements CHECK migration).",
-      "keys": {}
+      "applicationId": "solo",
+      "keys": {
+        "session:open": {
+          "centralEntitlement": {
+            "applicationId": "solo",
+            "feature": "session:open"
+          },
+          "status": "mapped",
+          "plans": [
+            "solo_byo_keys",
+            "solo_standard_ai",
+            "solo_unlimited_ai"
+          ]
+        },
+        "session:continue": {
+          "centralEntitlement": null,
+          "status": "pending",
+          "ownerDecision": "Used in code (apps/control-api/src/session-security.mjs checks it on every session). Not in the registry and not granted by any catalogue plan, so Central would deny it as feature_denied. Owner decision: add it to the registry and plans, or change the check."
+        }
+      }
     },
     "frontdesk": {
       "displayName": "Front Desk (WordPress plugin)",

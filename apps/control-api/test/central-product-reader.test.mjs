@@ -24,13 +24,13 @@ function setup({membership='active',grant='active',links=true,fail=false,withhel
   const reader=createCentralProductReader({pool,getCompanyName:async()=> 'Example Co'});
   return {reader,calls};
 }
-test('trusted snapshot authorises all three mapped products',async()=>{
+test('trusted snapshot authorises every mapped product',async()=>{
   const {reader,calls}=setup();
   const result=await reader({identityId:'subject-1',companyId:ID});
   assert.equal(result.authorised,true);
-  assert.deepEqual(result.products,[{id:'sorted',status:'allowed'},{id:'supercharged',status:'allowed'},{id:'lms',status:'allowed'},{id:'scheduled',status:'allowed'}]);
+  assert.deepEqual(result.products,[{id:'sorted',status:'allowed'},{id:'supercharged',status:'allowed'},{id:'lms',status:'allowed'},{id:'scheduled',status:'allowed'},{id:'synced',status:'allowed'},{id:'solo',status:'allowed'}]);
   const apps=calls.filter(c=>c.sql.includes('FROM titan.entitlements')).map(c=>c.args[1]);
-  assert.deepEqual(apps,['field','desk','academy','scheduled']);
+  assert.deepEqual(apps,['field','desk','academy','scheduled','synced','solo']);
   assert.equal(calls.filter(c=>c.sql==='SET LOCAL ROLE titan_trusted_reader').length,1);
   assert.deepEqual(calls.find(c=>c.sql.includes('set_config'))?.args,[ID]);
   assert.equal(calls.filter(c=>c.sql==='COMMIT').length,1);
@@ -51,15 +51,15 @@ test('scheduled entitlement is decided independently of the other products',asyn
   const {reader,calls}=setup({withheldGrants:['scheduled']});
   const result=await reader({identityId:'subject-1',companyId:ID});
   assert.equal(result.authorised,true);
-  assert.deepEqual(result.products,[{id:'sorted',status:'allowed'},{id:'supercharged',status:'allowed'},{id:'lms',status:'allowed'},{id:'scheduled',status:'denied'}]);
-  assert.equal(calls.filter(c=>c.sql.includes('FROM titan.local_account_links')).length,3);
+  assert.deepEqual(result.products,[{id:'sorted',status:'allowed'},{id:'supercharged',status:'allowed'},{id:'lms',status:'allowed'},{id:'scheduled',status:'denied'},{id:'synced',status:'allowed'},{id:'solo',status:'allowed'}]);
+  assert.equal(calls.filter(c=>c.sql.includes('FROM titan.local_account_links')).length,5);
 });
 test('scheduled without a verified local account link is unavailable, never launchable',async()=>{
   const {reader}=setup({withheldLinks:['scheduled']});
   const result=await reader({identityId:'subject-1',companyId:ID});
   assert.equal(result.authorised,true);
   assert.deepEqual(result.products.find(p=>p.id==='scheduled'),{id:'scheduled',status:'unavailable'});
-  assert.deepEqual(result.products.filter(p=>p.id!=='scheduled').map(p=>p.status),['allowed','allowed','allowed']);
+  assert.deepEqual(result.products.filter(p=>p.id!=='scheduled').map(p=>p.status),['allowed','allowed','allowed','allowed','allowed']);
 });
 test('revoked membership denies scheduled too, with no entitlement or link lookups',async()=>{
   const {reader,calls}=setup({membership:'revoked'});
@@ -94,4 +94,11 @@ test('untrusted company name response fails closed',async()=>{
   })},getCompanyName:async()=>''});
   assert.deepEqual(await badReader({identityId:'subject-1',companyId:ID}),{authorised:false});
   assert.equal(calls.length,0);
+});
+
+test('synced and solo are decided independently under their canonical ids',async()=>{
+  const {reader,calls}=setup({withheldGrants:['synced'],withheldLinks:['solo']});
+  const result=await reader({identityId:'subject-1',companyId:ID});
+  assert.deepEqual(result.products.slice(4),[{id:'synced',status:'denied'},{id:'solo',status:'unavailable'}]);
+  assert.deepEqual(calls.filter(c=>c.sql.includes('FROM titan.local_account_links')).map(c=>c.args[2]),['field','desk','academy','scheduled','solo']);
 });

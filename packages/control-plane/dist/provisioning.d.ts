@@ -1,8 +1,15 @@
-import type { ApplicationId, MembershipRole } from './contracts.js';
+import type { GrantApplicationId, MembershipRole } from './contracts.js';
 import type { SqlPool, MemberState, GrantState } from './postgres.js';
-/** Application of an entitlement or link. 'scheduled' passes validation only on a provisioner built with
- * { scheduled: true }; by default it is refused, as before. */
-export type ProvisionedApplicationId = ApplicationId | 'scheduled';
+/** Application of an entitlement or link. 'scheduled', 'synced' and 'solo' pass validation only on a provisioner built
+ * with { scheduled: true }, { synced: true } or { solo: true } respectively; by default each is refused, as before.
+ * Synced and Solo need migration 0045 (their CHECK constraints). */
+export type ProvisionedApplicationId = GrantApplicationId;
+/** Which non-legacy applications a provisioner accepts. Every flag defaults to false. */
+export interface ProvisionerOptions {
+    scheduled?: boolean;
+    synced?: boolean;
+    solo?: boolean;
+}
 export type ProvisioningCommand = {
     kind: 'identity';
     id: string;
@@ -118,10 +125,10 @@ export interface ProvisioningContext {
 export declare class CentralProvisioner {
     private readonly pool;
     private readonly apps;
-    /** options.scheduled accepts 'scheduled' entitlements and links (migration 0039). Default false. */
-    constructor(pool: SqlPool, options?: {
-        scheduled?: boolean;
-    });
+    private readonly sessionApps;
+    /** options.scheduled accepts 'scheduled' entitlements and links (migration 0039); options.synced and options.solo accept
+     * theirs (migration 0045). Each defaults to false. */
+    constructor(pool: SqlPool, options?: ProvisionerOptions);
     apply(context: ProvisioningContext, command: ProvisioningCommand): Promise<'created' | 'updated' | 'replayed'>;
     /** True only when this exact request (same ID and same digest) was already applied. Reads the audit row and
     * writes nothing. TrustedProvisioningService calls it before assertion verification, so an identical retry of an

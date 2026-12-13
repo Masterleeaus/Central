@@ -1,4 +1,4 @@
-import type { CentralRepository, Identity, Organisation, Membership, AppEntitlement, LocalAccountLink, ApplicationId } from './contracts.js';
+import type { CentralRepository, Identity, Organisation, Membership, AppEntitlement, LocalAccountLink, GrantApplicationId } from './contracts.js';
 /** Adapter boundary: accepts a node-postgres Pool/PoolClient shaped object without importing pg.
  * All queries are parameterised; never interpolate tenant, identity, or role values into SQL. */
 export interface SqlQueryResult {
@@ -20,8 +20,9 @@ export declare class PostgresCentralRepository implements CentralRepository {
     identityBySubject(subject: string): Promise<Identity | undefined>;
     organisation(id: string): Promise<Organisation | undefined>;
     memberships(identityId: string, organisationId: string): Promise<readonly Membership[]>;
-    entitlements(organisationId: string, applicationId: ApplicationId): Promise<readonly AppEntitlement[]>;
-    localLinks(identityId: string, organisationId: string, applicationId: ApplicationId): Promise<readonly LocalAccountLink[]>;
+    /** Accepts every grant application id: the access check passes legacy ids; billing and the launcher also read scheduled, synced and solo. */
+    entitlements(organisationId: string, applicationId: GrantApplicationId): Promise<readonly AppEntitlement[]>;
+    localLinks(identityId: string, organisationId: string, applicationId: GrantApplicationId): Promise<readonly LocalAccountLink[]>;
 }
 /** Every access decision must use one connection and one snapshot; no concurrent pool queries.
  * The transaction runs as titan_trusted_reader (SET LOCAL ROLE; the login role must be a member but

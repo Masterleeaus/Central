@@ -8,6 +8,7 @@ import { createServer as createNetServer } from 'node:net';
 import { readFile } from 'node:fs/promises';
 import {
   createPayPalBillingMount, readBillingProviderGate, readPayPalBillingSettings, verifyBillingTablesReady, checkClientSecretFile, PAYPAL_WEBHOOK_PATH,
+  readCanonicalGrants, verifyCanonicalGrantsReady,
 } from '../src/paypal-billing-mount.mjs';
 import { startCentralService } from '../src/server.mjs';
 import { PLAN_CATALOGUE, SubscriptionLifecycle } from '../../../packages/control-plane/dist/index.js';
@@ -116,6 +117,42 @@ test('the readiness check reads both billing tables as titan_trusted_writer and 
   await assert.rejects(verifyBillingTablesReady(failing), /no table/);
   assert.equal(statements.at(-1), 'ROLLBACK');
   assert.equal(released, 2);
+});
+
+test('TITAN_BILLING_CANONICAL_GRANTS: empty by default, a distinct list of scheduled, synced and solo otherwise', () => {
+  assert.deepEqual(readCanonicalGrants({}), []);
+  assert.deepEqual(readCanonicalGrants({ TITAN_BILLING_CANONICAL_GRANTS: '' }), []);
+  assert.deepEqual(readCanonicalGrants({ TITAN_BILLING_CANONICAL_GRANTS: 'solo, scheduled' }), ['scheduled', 'solo']);
+  assert.deepEqual(readCanonicalGrants({ TITAN_BILLING_CANONICAL_GRANTS: 'scheduled,synced,solo' }), ['scheduled', 'synced', 'solo']);
+  for (const bad of ['field', 'sorted', 'frontdesk', 'synced,synced', 'synced,', 'Synced', 'all']) {
+    assert.throws(() => readCanonicalGrants({ TITAN_BILLING_CANONICAL_GRANTS: bad }), /invalid TITAN_BILLING_CANONICAL_GRANTS/, bad);
+  }
+});
+
+test('canonical grants readiness reads the entitlements CHECK and refuses a database without 0045', async () => {
+  const withDef = (def) => ({ connect: async () => ({ query: async () => ({ rows: [{ def }] }), release() {} }) });
+  const before = "CHECK ((application_id = ANY (ARRAY['desk'::text, 'field'::text, 'academy'::text, 'scheduled'::text])))";
+  const after = "CHECK ((application_id = ANY (ARRAY['desk'::text, 'field'::text, 'academy'::text, 'scheduled'::text, 'synced'::text, 'solo'::text])))";
+  await verifyCanonicalGrantsReady(withDef(before), ['scheduled']);
+  await assert.rejects(verifyCanonicalGrantsReady(withDef(before), ['scheduled', 'synced']), /does not accept synced/);
+  await verifyCanonicalGrantsReady(withDef(after), ['scheduled', 'synced', 'solo']);
+  let touched = false;
+  await verifyCanonicalGrantsReady({ connect: async () => { touched = true; } }, []);
+  assert.equal(touched, false, 'no grants, no query');
+});
+
+test('the mount hands the canonical grants to the lifecycle and opens the provisioner for them only', async () => {
+  let seen;
+  const base = { pool: fakePool(), ...secretFs(), verifyReady: async () => {}, createLifecycle: (options) => { seen = options; return { handle: async () => ({ status: 'duplicate' }) }; } };
+  await createPayPalBillingMount({ ...base, env: ON });
+  assert.deepEqual([...seen.canonicalGrants], [], 'off by default');
+  await createPayPalBillingMount({ ...base, env: { ...ON, TITAN_BILLING_CANONICAL_GRANTS: 'scheduled,solo' }, verifyCanonicalReady: async () => {} });
+  assert.deepEqual([...seen.canonicalGrants], ['scheduled', 'solo']);
+  const ctx = { actorSubject: 'billing:paypal', authorityReference: 'test', requestId: '00000000-0000-4000-8000-000000000001' };
+  const ent = (applicationId) => ({ kind: 'entitlement', id: '00000000-0000-4000-8000-000000000002', organisationId: ORG, applicationId, features: ['session:open'] });
+  await assert.rejects(seen.provisioning.apply(ctx, ent('synced')), /invalid entitlement/);
+  await assert.rejects(createPayPalBillingMount({ ...base, env: { ...ON, TITAN_BILLING_CANONICAL_GRANTS: 'synced' }, verifyCanonicalReady: async () => { throw new Error('old CHECK'); } }),
+    /TITAN_BILLING_CANONICAL_GRANTS: database not ready \(apply migrations 0039 and 0045\)/);
 });
 
 /** An enabled route on a local HTTP server, with the lifecycle on fakes: in-memory ledger, fake control database. */

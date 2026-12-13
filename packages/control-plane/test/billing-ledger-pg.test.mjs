@@ -59,6 +59,18 @@ test('advancing the position is a conditional upsert that refuses to move backwa
   assert.equal(r.log.some(l => l.text === 'COMMIT'), false);
 });
 
+test('advancing records the plan id and access end (migration 0044), null when not given', async () => {
+  const r = recordingPool(() => ({ rows: [{ state: 'active' }], rowCount: 1 }));
+  await new PostgresBillingLedger(r.pool).withSubscriptionLock('fake-billing', 'sub_1', async (tx) => {
+    await tx.advance('fake-billing', 'sub_1', { organisationId: '33333333-3333-4333-8333-333333333333', state: 'active', positionAt: KEY.occurredAt, positionEventId: 'evt_1', planId: 'sorted_standard_ai', accessUntil: '2026-12-01T00:00:00.000Z' });
+    await tx.advance('fake-billing', 'sub_1', { organisationId: '33333333-3333-4333-8333-333333333333', state: 'active', positionAt: KEY.occurredAt, positionEventId: 'evt_2' });
+  });
+  const upserts = r.log.filter(l => l.text.includes('ON CONFLICT (provider, subscription_id)'));
+  assert.match(upserts[0].text, /plan_id=EXCLUDED\.plan_id,\s+access_until=EXCLUDED\.access_until/);
+  assert.deepEqual(upserts[0].params.slice(6), ['sorted_standard_ai', '2026-12-01T00:00:00.000Z']);
+  assert.deepEqual(upserts[1].params.slice(6), [null, null]);
+});
+
 test('finishing an event records the disposition, reason and request ids, and requires the row to exist', async () => {
   const r = recordingPool((text) => (text.startsWith('UPDATE titan.billing_events') ? { rows: [], rowCount: 1 } : { rows: [], rowCount: 1 }));
   await new PostgresBillingLedger(r.pool).withSubscriptionLock('fake-billing', 'sub_1', async (tx) => {

@@ -13,12 +13,13 @@
   },
   "scripts": {
     "build": "npm run build --workspace=@titan-central/control-plane && npm run build --workspace=@titan-central/launcher",
-    "test": "npm run build && npm run test --workspace=@titan-central/control-plane && npm run test --workspace=@titan-central/control-api && npm run test --workspace=@titan-central/launcher && node --test packages/config-engine/test/*.test.mjs && npm run test:logto-provision && npm run test:conformance",
+    "test": "npm run build && npm run test --workspace=@titan-central/control-plane && npm run test --workspace=@titan-central/control-api && npm run test --workspace=@titan-central/launcher && node --test packages/config-engine/test/*.test.mjs && npm run test:logto-provision && npm run test:products && npm run test:conformance",
     "test:conformance": "node --test tests/conformance/scheduled/scheduled-conformance.test.mjs tests/conformance/scheduled/booking-conformance.test.mjs tests/conformance/events/signing-vector.test.mjs tests/conformance/events/event-doc-sync.test.mjs",
     "test:preflight": "python3 -m unittest discover -s deploy/tests",
     "test:cross-product-contract": "node --test tools/cross-product-contract/examples.test.mjs",
     "test:cross-repo-audit": "node --test tests/cross-repo-integration-audit.test.mjs",
     "test:logto-provision": "node --test tools/logto-provision/test/*.test.mjs",
+    "test:products": "node --test tests/product-integration-consistency.test.mjs",
     "logto:provision": "node tools/logto-provision/cli.mjs",
     "start": "npm run start --workspace=@titan-central/control-api"
   }

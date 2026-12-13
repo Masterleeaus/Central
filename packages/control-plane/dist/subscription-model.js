@@ -25,6 +25,9 @@ export class SubscriptionMappingError extends Error {
     constructor(message) { super(message); this.name = 'SubscriptionMappingError'; }
 }
 export const APPLICATION_IDS = Object.freeze(['field', 'desk', 'academy']);
+/** Applications with no legacy id. A change is produced for one only when the plan or an add-on grants it, so a plan
+ * for a legacy application maps exactly as before (one change per legacy application). */
+export const CANONICAL_GRANT_APPLICATION_IDS = Object.freeze(['scheduled', 'synced', 'solo']);
 /** Access states grant features while the expiry allows. Anything else grants nothing. */
 const ACCESS_GRANT_STATES = new Set(['active', 'trialing']);
 export function isAccessGrantState(state) { return ACCESS_GRANT_STATES.has(state); }
@@ -41,7 +44,8 @@ function required(snapshot, field) {
  *  - cancelled -> active until accessEndsAt when given; otherwise revoked now (TO DECIDE)
  *  - refunded  -> revoked, no features
  *  - expired   -> expired, no features
- * An application that the plan and add-ons do not cover is always revoked with no features.
+ * An application that the plan and add-ons do not cover is always revoked with no features. Scheduled, Synced and
+ * Solo appear only when the plan or an add-on grants them.
  * Throws SubscriptionMappingError or CatalogueError; the caller must treat both as a rejected event. */
 export function mapSubscriptionToEntitlements(snapshot, catalogue) {
     const grants = resolveGrants(catalogue, snapshot.planId, snapshot.addOnIds);
@@ -69,7 +73,8 @@ export function mapSubscriptionToEntitlements(snapshot, catalogue) {
             break;
         default: throw new SubscriptionMappingError('unknown subscription state');
     }
-    return APPLICATION_IDS.map((applicationId) => {
+    const applications = [...APPLICATION_IDS, ...CANONICAL_GRANT_APPLICATION_IDS.filter(id => grants.has(id))];
+    return applications.map((applicationId) => {
         const features = grants.get(applicationId);
         if (features && features.length > 0 && access.granting) {
             return { applicationId, state: access.state, features: [...features], expiresAt: access.expiresAt };
@@ -77,10 +82,25 @@ export function mapSubscriptionToEntitlements(snapshot, catalogue) {
         return { applicationId, state: features ? access.state : 'revoked', features: [], expiresAt: null };
     });
 }
+/** When access from one subscription snapshot ends: the trial, period, grace or paid access end, or null when the
+ * snapshot gives no access (refunded, expired, cancelled without an access end). Recorded on the billing ledger
+ * (titan.billing_subscriptions.access_until, migration 0044) so Smart Task limits can find the current plan.
+ * Throws SubscriptionMappingError when a required date is missing. */
+export function subscriptionAccessUntil(snapshot) {
+    switch (snapshot.state) {
+        case 'trial': return required(snapshot, 'trialEndsAt');
+        case 'active': return required(snapshot, 'periodEndsAt');
+        case 'grace': return required(snapshot, 'graceEndsAt');
+        case 'cancelled': return snapshot.accessEndsAt ?? null;
+        case 'refunded':
+        case 'expired': return null;
+        default: throw new SubscriptionMappingError('unknown subscription state');
+    }
+}
 /** What a Front Desk site's plan_level (GET /api/tzfd/entitlements, contract tzfd-entitlements/1) should be for one
  * subscription snapshot. The paid level holds in trial, active, grace and in cancelled with an access end, until
- * `until`; refunded, expired and cancelled without an access end return the site to the free plugin. Pure: nothing
- * writes titan.front_desk_sites.plan_level from billing yet (docs/SUBSCRIPTIONS.md). Throws SubscriptionMappingError
+ * `until`; refunded, expired and cancelled without an access end return the site to the free plugin. Pure: the
+ * billing route passes the result to the Front Desk plan level writer (docs/SUBSCRIPTIONS.md). Throws SubscriptionMappingError
  * for a plan that is not a Front Desk plan, and CatalogueError for an unknown plan. */
 export function frontDeskPlanLevelForSnapshot(snapshot, catalogue) {
     const level = frontDeskPlanLevel(catalogue, snapshot.planId);

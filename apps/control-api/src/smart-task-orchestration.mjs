@@ -14,10 +14,17 @@
  * in step with this file. Stores: createMemorySmartTaskStore (here) and createPostgresSmartTaskStore
  * (smart-task-orchestration-pg.mjs, migration 0040). Store methods receive the organisation id as a last argument so a
  * database store can scope every read and write to that organisation.
+ *
+ * Limits (migration 0044, smart-task-limits.mjs): a task may name the product (app) it runs for. Each new task with a
+ * product is counted per organisation, product and Australia/Melbourne day and month, in the same write as the task.
+ * With a `limits` source, the organisation's current plan for that product sets the limit, a task without a product is
+ * refused (product_required), and a task over the limit is refused (daily_limit_reached, monthly_limit_reached).
  */
+import { SMART_TASK_LIMIT_CODES, SMART_TASK_PRODUCTS, usageCounters } from './smart-task-limits.mjs';
 
-/** Version of the task, event and receipt shapes in this file. Bump it when any of them changes. */
-export const SMART_TASK_CONTRACT_VERSION = '0.1.0';
+/** Version of the task, event and receipt shapes in this file. Bump it when any of them changes.
+ * 0.2.0: tasks carry productId (string or null); limit refusals. */
+export const SMART_TASK_CONTRACT_VERSION = '0.2.0';
 
 export const DEFAULT_APPROVAL_TTL_MS = 15 * 60 * 1000;
 export const DEFAULT_MAX_ATTEMPTS = 3;
@@ -47,12 +54,25 @@ export const SMART_TASK_EDGES = Object.freeze([
  ['paused', 'failed'], // resume after the approval window has passed
 ].map((edge) => Object.freeze(edge)));
 
-/** Refusal with a stable code. Stores throw it for stale_version, duplicate_task and invalid_request. */
+/** Refusal with a stable code. Stores throw it for stale_version, duplicate_task, invalid_request and the limit codes.
+ * A limit refusal carries detail: { productId, period, periodStart, limit }. */
 export class SmartTaskError extends Error {
- constructor(code, message = code) {
+ constructor(code, message = code, detail = undefined) {
   super(message);
   this.name = 'SmartTaskError';
   this.code = code;
+  if (detail) this.detail = detail;
+ }
+}
+
+const usageKey = (organisationId, c) => `${organisationId}\u0000${c.productId}\u0000${c.period}\u0000${c.periodStart}`;
+/** Throws the limit refusal for the first counter that is full. */
+function checkUsage(read, organisationId, usage) {
+ for (const c of usage) {
+  if (c.limit !== null && (read(usageKey(organisationId, c)) ?? 0) >= c.limit) {
+   throw new SmartTaskError(SMART_TASK_LIMIT_CODES[c.period], SMART_TASK_LIMIT_CODES[c.period],
+    { productId: c.productId, period: c.period, periodStart: c.periodStart, limit: c.limit });
+  }
  }
 }
 
@@ -65,24 +85,43 @@ export function createMemorySmartTaskStore() {
  const tasks = new Map();
  const events = new Map();
  const results = new Map();
+ const usage = new Map();
+ const putSync = (task, expectedVersion) => {
+  const current = tasks.get(task.taskId);
+  if ((current ? current.version : 0) !== expectedVersion) throw new SmartTaskError('stale_version');
+  tasks.set(task.taskId, structuredClone(task));
+ };
+ const appendSync = (event) => {
+  // Keyed by eventId, so a replayed write does not create a second event.
+  if (!events.has(event.eventId)) events.set(event.eventId, structuredClone(event));
+ };
  return {
   async get(taskId) {
    const t = tasks.get(taskId);
    return t ? structuredClone(t) : null;
   },
-  async put(task, expectedVersion) {
-   const current = tasks.get(task.taskId);
-   if ((current ? current.version : 0) !== expectedVersion) throw new SmartTaskError('stale_version');
-   tasks.set(task.taskId, structuredClone(task));
+  async put(task, expectedVersion) { putSync(task, expectedVersion); },
+  async appendEvent(event) { appendSync(event); },
+  /** put and appendEvent together, and for a new task the usage counters. A database store does all in one transaction.
+   * The check, the writes and the counts run without yielding, so concurrent creates cannot lose a count. */
+  async putWithEvent(task, expectedVersion, event, { usage: counters } = {}) {
+   const counted = expectedVersion === 0 && Array.isArray(counters) ? counters : [];
+   if (counted.length === 0) {
+    await this.put(task, expectedVersion);
+    await this.appendEvent(event);
+    return;
+   }
+   checkUsage((k) => usage.get(k), task.organisationId, counted);
+   putSync(task, expectedVersion);
+   appendSync(event);
+   for (const c of counted) usage.set(usageKey(task.organisationId, c), (usage.get(usageKey(task.organisationId, c)) ?? 0) + 1);
   },
-  async appendEvent(event) {
-   // Keyed by eventId, so a replayed write does not create a second event.
-   if (!events.has(event.eventId)) events.set(event.eventId, structuredClone(event));
-  },
-  /** put and appendEvent together. A database store does both in one transaction. */
-  async putWithEvent(task, expectedVersion, event) {
-   await this.put(task, expectedVersion);
-   await this.appendEvent(event);
+  /** Usage counters of one organisation: [{ productId, period, periodStart, used }]. */
+  async listUsage(organisationId) {
+   return [...usage.entries()].filter(([k]) => k.startsWith(`${organisationId}\u0000`)).map(([k, used]) => {
+    const [, productId, period, periodStart] = k.split('\u0000');
+    return { productId, period, periodStart, used };
+   });
   },
   async recall(taskId, key) {
    return results.get(`${taskId}\u0000${key}`) ?? null;
@@ -105,8 +144,9 @@ export function countCompletedTasks(tasks) {
 }
 
 export function createSmartTaskOrchestrator({ store = createMemorySmartTaskStore(), isEnabled = async () => false,
- now = () => Date.now(), onEvent = () => {} } = {}) {
+ now = () => Date.now(), onEvent = () => {}, limits = null } = {}) {
  if (!store || typeof store.get !== 'function') throw TypeError('store required');
+ if (limits !== null && typeof limits?.allowanceFor !== 'function') throw TypeError('limits needs allowanceFor');
 
  async function run(command, { organisationId, taskId, idempotencyKey, actorId }, work) {
   if (!(await isEnabled({ organisationId }))) return { ok: false, code: 'feature_disabled' };
@@ -126,7 +166,7 @@ export function createSmartTaskOrchestrator({ store = createMemorySmartTaskStore
    if (command !== 'create' && (!task || task.organisationId !== organisationId)) return { ok: false, code: 'not_found' };
    result = await work(task);
   } catch (err) {
-   if (err instanceof SmartTaskError) return { ok: false, code: err.code };
+   if (err instanceof SmartTaskError) return { ok: false, code: err.code, ...(err.detail ? { detail: err.detail } : {}) };
    throw err;
   }
   if (idempotencyKey) await store.remember(taskId, replayKey, result, organisationId);
@@ -152,9 +192,13 @@ export function createSmartTaskOrchestrator({ store = createMemorySmartTaskStore
   return { ok: true, task: next };
  }
 
- /** Task and event in one write when the store supports it (PostgreSQL: one transaction). */
- async function save(task, expectedVersion, event) {
-  if (typeof store.putWithEvent === 'function') return store.putWithEvent(task, expectedVersion, event);
+ /** Task and event in one write when the store supports it (PostgreSQL: one transaction), with the usage counters of a
+  * new task. A store without putWithEvent cannot count, so it cannot take a counted task. */
+ async function save(task, expectedVersion, event, usage = null) {
+  if (typeof store.putWithEvent === 'function') {
+   return usage ? store.putWithEvent(task, expectedVersion, event, { usage }) : store.putWithEvent(task, expectedVersion, event);
+  }
+  if (usage) throw TypeError('a store without putWithEvent cannot count smart tasks');
   await store.put(task, expectedVersion);
   await store.appendEvent(event);
  }
@@ -164,8 +208,9 @@ export function createSmartTaskOrchestrator({ store = createMemorySmartTaskStore
  }
 
  return {
-  /** Create a task in requested. Policy is copied from Front Desk: scope, attempts, approval window, compensation. */
-  async create({ organisationId, taskId, actorId, policy = {}, idempotencyKey }) {
+  /** Create a task in requested. Policy is copied from Front Desk: scope, attempts, approval window, compensation.
+   * productId: the app the task runs for (SMART_TASK_PRODUCTS). Counted, and limited by the plan when limits is set. */
+  async create({ organisationId, taskId, actorId, policy = {}, productId = null, idempotencyKey }) {
    return run('create', { organisationId, taskId, actorId, idempotencyKey }, async () => {
     const existing = await store.get(taskId, organisationId);
     if (existing) throw new SmartTaskError('duplicate_task');
@@ -176,17 +221,25 @@ export function createSmartTaskOrchestrator({ store = createMemorySmartTaskStore
     if (!Number.isSafeInteger(approvalTtlMs) || approvalTtlMs < 1000 || approvalTtlMs > 86_400_000) {
      throw new SmartTaskError('invalid_policy');
     }
+    if (productId !== null && !SMART_TASK_PRODUCTS.includes(productId)) throw new SmartTaskError('invalid_request');
+    if (productId === null && limits) throw new SmartTaskError('product_required');
+    const at = now();
+    let usage = null;
+    if (productId !== null) {
+     const allowance = limits ? await limits.allowanceFor({ organisationId, productId }) : null;
+     usage = usageCounters({ productId, allowance, atMs: at });
+    }
     const task = {
-     taskId, organisationId, requestedBy: actorId, state: 'requested', version: 1, attempts: 0,
+     taskId, organisationId, productId, requestedBy: actorId, state: 'requested', version: 1, attempts: 0,
      policy: { scope: policy.scope, maxAttempts, approvalTtlMs, compensatable: policy.compensatable === true },
      approval: null, receipt: null, pausedFrom: null, reason: null,
-     createdAt: new Date(now()).toISOString(), updatedAt: new Date(now()).toISOString(),
+     createdAt: new Date(at).toISOString(), updatedAt: new Date(at).toISOString(),
     };
     const event = {
      eventId: `${taskId}:1`, type: 'smart_task.requested', organisationId, taskId, from: null, to: 'requested',
      at: task.createdAt, contractVersion: SMART_TASK_CONTRACT_VERSION,
     };
-    await save(task, 0, event);
+    await save(task, 0, event, usage);
     try { onEvent(event); } catch { /* ignored */ }
     return { ok: true, task: await store.get(taskId, organisationId) };
    });

@@ -13,6 +13,12 @@ import {
   checkTenantReference,
   inspectProductContract,
   allApplications,
+  allGrantApplications,
+  getGrantApplication,
+  CANONICAL_APPLICATION_IDS,
+  oidcCallbackPath,
+  oidcLogoutPath,
+  REQUIRED_CAPABILITIES,
   ProductRegistryError,
   LEGACY_TO_PRODUCT,
   planLookup,
@@ -232,6 +238,25 @@ test('legacy application ids are unchanged by the registry', () => {
   assert.deepEqual(allApplications().map((a) => a.label), ['Titan Field', 'Titan Desk', 'Titan Academy']);
 });
 
+test('every product is a grant application: legacy ids for the legacy three, canonical ids for the rest', () => {
+  assert.deepEqual(allGrantApplications().map((a) => a.id), ['field', 'desk', 'academy', 'scheduled', 'synced', 'solo']);
+  assert.deepEqual([...CANONICAL_APPLICATION_IDS], ['scheduled', 'synced', 'solo']);
+  for (const def of PRODUCT_DEFINITIONS) {
+    const appId = def.legacyId ?? def.id;
+    const app = getGrantApplication(appId);
+    assert.ok(app, `${def.id} has a grant application`);
+    assert.equal(app.callbackPath, oidcCallbackPath(appId));
+    assert.equal(oidcLogoutPath(appId), `/auth/titan/${appId}/logout`);
+    if (def.legacyId !== null) continue;
+    // Canonical applications grant session:open plus exactly the domain capabilities the registry declares.
+    const declared = def.capabilities.filter((c) => !REQUIRED_CAPABILITIES.includes(c));
+    assert.deepEqual([...app.defaultActions.owner].sort(), ['session:open', ...declared].sort(), def.id);
+    assert.deepEqual([...app.defaultActions.learner], [], def.id);
+  }
+  assert.equal(getGrantApplication('sorted'), undefined, 'a canonical id of a legacy product is not an application id');
+  assert.equal(getGrantApplication('toString'), undefined);
+});
+
 // Contract inspection
 
 test('inspection passes when version and capabilities match', () => {
@@ -318,7 +343,10 @@ test('link name scheduled resolves to the scheduled product; legacy link names k
   assert.equal(LINK_APPLICATION_TO_PRODUCT.field, 'sorted');
   assert.equal(LINK_APPLICATION_TO_PRODUCT.desk, 'supercharged');
   assert.equal(LINK_APPLICATION_TO_PRODUCT.academy, 'lms');
-  assert.deepEqual(Object.keys(LINK_APPLICATION_TO_PRODUCT).sort(), ['academy', 'desk', 'field', 'scheduled']);
+  assert.deepEqual(Object.keys(LINK_APPLICATION_TO_PRODUCT).sort(), ['academy', 'desk', 'field', 'scheduled', 'solo', 'synced']);
+  assert.equal(LINK_APPLICATION_TO_PRODUCT.synced, 'synced');
+  assert.equal(LINK_APPLICATION_TO_PRODUCT.solo, 'solo');
+  assert.equal(Object.hasOwn(LINK_APPLICATION_TO_PRODUCT, 'sorted'), false, 'canonical ids of legacy products are not link names');
   assert.equal(Object.hasOwn(LEGACY_TO_PRODUCT, 'scheduled'), false);
 });
 
@@ -366,9 +394,10 @@ for (const [id, repo] of [['synced', 'Masterleeaus/Synced'], ['solo', 'Masterlee
     assert.ok(findDefinitionProblems(without).some((p) => p.code === 'missing_product' && p.message.endsWith(id)));
   });
 
-  test(`${id} has no service origin and is not in the legacy-keyed views`, () => {
+  test(`${id} has no service origin by default, links under its own id and is not in the legacy-keyed views`, () => {
     assert.equal(resolveProduct(buildProductRegistry({ serviceOrigins: {}, trustedOrigins: [] }), id).serviceOrigin, null);
-    assert.equal(Object.hasOwn(LINK_APPLICATION_TO_PRODUCT, id), false);
+    assert.equal(LINK_APPLICATION_TO_PRODUCT[id], id);
+    assert.equal(Object.hasOwn(LEGACY_TO_PRODUCT, id), false);
     assert.deepEqual(Object.keys(originsForLegacyIds(registry())).sort(), ['academy', 'desk', 'field']);
   });
 }

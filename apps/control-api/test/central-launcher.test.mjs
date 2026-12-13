@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import {createCentralLauncherHandler,renderCentralLauncher,validateLauncherDestinations} from '../src/central-launcher.mjs';
 const companyId='00000000-0000-4000-8000-000000000001';
 const destinations={sorted:'https://sorted.example/',supercharged:'https://supercharged.example/',lms:'https://lms.example/',scheduled:'https://scheduled.example/'};
-const products=[{id:'sorted',status:'allowed'},{id:'supercharged',status:'denied'},{id:'lms',status:'unavailable'},{id:'scheduled',status:'denied'}];
+const products=[{id:'sorted',status:'allowed'},{id:'supercharged',status:'denied'},{id:'lms',status:'unavailable'},{id:'scheduled',status:'denied'},{id:'synced',status:'denied'},{id:'solo',status:'denied'}];
+const tail=[{id:'synced',status:'denied'},{id:'solo',status:'denied'}];
 const data={authorised:true,company:{id:companyId,name:'Example & Co'},products};
 function fakeRes(){return {status:null,headers:null,body:null,writeHead(status,headers){this.status=status;this.headers=headers},end(body){this.body=body}}}
 const make = (overrides={}) => createCentralLauncherHandler({resolveSession:async()=>({identityId:'user_1',companyId}),readProducts:async()=>data,destinations,...overrides});
@@ -29,7 +30,7 @@ test('a mismatched company or revoked membership fails closed',async()=>{
 });
 test('scheduled is rendered as its own product with a distinct decision',async()=>{
   const res=fakeRes();
-  const allowedAll=[{id:'sorted',status:'allowed'},{id:'supercharged',status:'allowed'},{id:'lms',status:'allowed'},{id:'scheduled',status:'allowed'}];
+  const allowedAll=[{id:'sorted',status:'allowed'},{id:'supercharged',status:'allowed'},{id:'lms',status:'allowed'},{id:'scheduled',status:'allowed'},...tail];
   await make({readProducts:async()=>({...data,products:allowedAll})})({url:'/central',method:'GET'},res);
   assert.equal(res.status,200);
   assert.match(res.body,/<h2>Scheduled<\/h2>/);
@@ -39,7 +40,7 @@ test('scheduled is rendered as its own product with a distinct decision',async()
 test('scheduled navigation is not authorisation: a denied scheduled decision never links',async()=>{
   const res=fakeRes();
   await make({readProducts:async()=>({...data,products:[
-    {id:'sorted',status:'allowed'},{id:'supercharged',status:'allowed'},{id:'lms',status:'allowed'},{id:'scheduled',status:'denied'}
+    {id:'sorted',status:'allowed'},{id:'supercharged',status:'allowed'},{id:'lms',status:'allowed'},{id:'scheduled',status:'denied'},...tail
   ]})})({url:'/central',method:'GET'},res);
   assert.equal(res.status,200);
   assert.doesNotMatch(res.body,/Open Scheduled|scheduled\.example/);
@@ -49,7 +50,7 @@ test('allowed scheduled without a configured destination is unavailable, not lau
   const res=fakeRes();
   const {scheduled:_omitted,...withoutScheduled}=destinations;
   await make({destinations:withoutScheduled,readProducts:async()=>({...data,products:[
-    {id:'sorted',status:'allowed'},{id:'supercharged',status:'allowed'},{id:'lms',status:'allowed'},{id:'scheduled',status:'allowed'}
+    {id:'sorted',status:'allowed'},{id:'supercharged',status:'allowed'},{id:'lms',status:'allowed'},{id:'scheduled',status:'allowed'},...tail
   ]})})({url:'/central',method:'GET'},res);
   assert.equal(res.status,200);
   assert.doesNotMatch(res.body,/Open Scheduled/);
@@ -65,7 +66,7 @@ test('unknown product identifiers are rejected, including non-canonical schedule
   assert.throws(()=>validateLauncherDestinations({scheduled:'https://scheduled.example/',field:'https://field.example/'}),TypeError);
   assert.throws(()=>validateLauncherDestinations({Scheduled:'https://scheduled.example/'}),TypeError);
   assert.throws(()=>renderCentralLauncher({company:{id:companyId,name:'Example'},
-    products:[...products.slice(0,3),{id:'Scheduled',status:'allowed'}],destinations}),TypeError);
+    products:[...products.slice(0,3),{id:'Scheduled',status:'allowed'},...tail],destinations}),TypeError);
 });
 test('malformed decision fails unavailable, never grants',async()=>{
   const res=fakeRes();await make({readProducts:async()=>({...data,products:[...products,{id:'sorted',status:'allowed'}]})})({url:'/central',method:'GET'},res);
@@ -115,4 +116,16 @@ test('malformed launcher URL cannot throw past HTTP handler',async()=>{
  assert.equal(result,true);
  assert.equal(res.status,400);
  assert.equal(res.body,'Invalid URL');
+});
+
+test('synced and solo render as their own products and link only when allowed and configured',async()=>{
+  const res=fakeRes();
+  await make({destinations:{...destinations,synced:'https://app.syncedat.work/'},readProducts:async()=>({...data,products:[
+    ...products.slice(0,4),{id:'synced',status:'allowed'},{id:'solo',status:'allowed'}]})})({url:'/central',method:'GET'},res);
+  assert.equal(res.status,200);
+  assert.match(res.body,/<h2>Synced<\/h2><p>Available<\/p><\/div><a href="https:\/\/app\.syncedat\.work\/"/);
+  assert.match(res.body,/<h2>Solo<\/h2><p>Unavailable<\/p>/,'allowed without a destination never links');
+  assert.doesNotMatch(res.body,/Open Solo/);
+  assert.throws(()=>validateLauncherDestinations({solo:'http://app.soloat.work/'}),TypeError);
+  assert.throws(()=>validateLauncherDestinations({synced:'https://same.example/',solo:'https://same.example/'}),TypeError);
 });

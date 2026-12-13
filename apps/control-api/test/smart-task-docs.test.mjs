@@ -4,6 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { SMART_TASK_CONTRACT_VERSION, SMART_TASK_EDGES, SMART_TASK_STATES } from '../src/smart-task-orchestration.mjs';
+import { SMART_TASK_LIMIT_CODES, SMART_TASK_LIMIT_TIME_ZONE } from '../src/smart-task-limits.mjs';
 
 const doc = readFileSync(new URL('../../../docs/SMART_TASKS.md', import.meta.url), 'utf8');
 const source = readFileSync(new URL('../src/smart-task-orchestration.mjs', import.meta.url), 'utf8');
@@ -37,9 +38,17 @@ test('every refusal code in the code is documented, and no other', () => {
     ...[...source.matchAll(/refuse\(task, 'failed', '([a-z_]+)'/g)].map((m) => m[1]),
     // Thrown by the stores (memory: stale_version; PostgreSQL: duplicate_task, stale_version, invalid_request).
     'stale_version', 'duplicate_task', 'invalid_request',
+    // Plan limits (smart-task-limits.mjs), thrown by both stores.
+    ...Object.values(SMART_TASK_LIMIT_CODES),
   ]);
   const line = doc.split('\n').findIndex((l) => l.startsWith('Codes:'));
   const codesText = doc.split('\n').slice(line, line + 3).join(' ');
   const documented = new Set([...codesText.matchAll(/`([a-z_]+)`/g)].map((m) => m[1]));
   assert.deepEqual([...documented].sort(), [...inCode].sort());
+});
+
+test('the documented limit codes and calendar are the ones the code uses', () => {
+  const limits = section('Limits');
+  for (const code of Object.values(SMART_TASK_LIMIT_CODES)) assert.match(limits, new RegExp(`\`${code}\``));
+  assert.match(limits, new RegExp(SMART_TASK_LIMIT_TIME_ZONE.replace('/', '\\/')));
 });

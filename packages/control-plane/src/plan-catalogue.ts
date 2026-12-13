@@ -1,17 +1,20 @@
 /** Declared plan and add-on catalogue (issue #35). Data lives in code and is validated when this module loads.
- * A plan or add-on may grant features only in applications that exist in the application registry, and
- * only the features that registry declares for that application. Nothing else can reach an entitlement.
+ * A plan or add-on may grant features only in applications that exist in the application registry
+ * (allGrantApplications: field, desk, academy, scheduled, synced, solo), and only the features that registry declares
+ * for that application. Nothing else can reach an entitlement.
  *
  * Plans and prices: owner decision 2026-12-13 (docs/SUBSCRIPTIONS.md). Each plan carries an `offer`: price and
  * description data for display and reference only. Central never charges from it; the amount charged is the PayPal
  * plan's own price. PayPal plan ids map to these plan ids through TITAN_PAYPAL_PLAN_MAP, never the other way round.
  *
  * Grants: Sorted (field), Supercharged (desk) and Skilled (academy) grant session:open plus every key mapped in
- * product-entitlement-map.json. Front Desk, Scheduled, Synced and Solo have no application id in applications.ts, so
- * their plans grant no entitlement yet; each says why in `offer.pendingGrants`. Their keys are not invented here.
+ * product-entitlement-map.json. Scheduled, Synced and Solo grant session:open plus the keys their registry entry
+ * declares (Scheduled: bookings:read), under their canonical ids (integration before go-live, 2026-12-13). The billing
+ * lifecycle writes those three only when TITAN_BILLING_CANONICAL_GRANTS names them (off by default, migration 0045).
+ * Front Desk is a WordPress plugin, not an application, so its plans grant no entitlement (`offer.pendingGrants`).
  */
-import { allApplications } from './applications.js';
-import type { ApplicationId } from './contracts.js';
+import { allGrantApplications } from './applications.js';
+import type { GrantApplicationId } from './contracts.js';
 
 /** Products the owner prices (2026-12-13). Display grouping only; grants are keyed by application id. */
 export const CATALOGUE_PRODUCTS = ['frontdesk', 'scheduled', 'supercharged', 'sorted', 'synced', 'solo', 'skilled'] as const;
@@ -66,7 +69,7 @@ export interface PlanOffer {
 
 export interface CatalogueEntry {
   /** Features granted per application. Every key must be a known application. Empty only with offer.pendingGrants. */
-  readonly products: Readonly<Partial<Record<ApplicationId, readonly string[]>>>;
+  readonly products: Readonly<Partial<Record<GrantApplicationId, readonly string[]>>>;
   /** Price and description (display only). Required on every declared plan; optional in test catalogues. */
   readonly offer?: PlanOffer;
 }
@@ -88,13 +91,13 @@ export class CatalogueError extends Error {
 const ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 
 /** Features an application may grant: exactly the actions its registry declares (any role). */
-export function knownFeatures(applicationId: ApplicationId): ReadonlySet<string> {
-  const app = allApplications().find(a => a.id === applicationId);
+export function knownFeatures(applicationId: GrantApplicationId): ReadonlySet<string> {
+  const app = allGrantApplications().find(a => a.id === applicationId);
   if (!app) return new Set();
   return new Set(Object.values(app.defaultActions).flatMap(actions => [...actions]));
 }
 
-const KNOWN_APPLICATIONS: ReadonlySet<string> = new Set(allApplications().map(a => a.id));
+const KNOWN_APPLICATIONS: ReadonlySet<string> = new Set(allGrantApplications().map(a => a.id));
 
 const has = (o: object, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 const isText = (v: unknown, max = 200): v is string => typeof v === 'string' && v.trim() === v && v.length > 0 && v.length <= max;
@@ -187,18 +190,18 @@ export function validateCatalogue(input: unknown, options: ValidateOptions = {})
       const pending = rawOffer !== undefined && typeof (rawOffer as { pendingGrants?: unknown }).pendingGrants === 'string';
       if (entries.length === 0 && !pending) problems.push(`${label}: must grant at least one product`);
       if (entries.length > 0 && pending) problems.push(`${label}: pendingGrants is only for a plan that grants no product`);
-      const copy: Partial<Record<ApplicationId, readonly string[]>> = {};
+      const copy: Partial<Record<GrantApplicationId, readonly string[]>> = {};
       for (const [app, features] of entries) {
         if (!KNOWN_APPLICATIONS.has(app)) { problems.push(`${label}: unknown product "${app}"`); continue; }
         if (!Array.isArray(features) || features.length === 0) { problems.push(`${label}: product "${app}" must list features`); continue; }
-        const allowed = knownFeatures(app as ApplicationId);
+        const allowed = knownFeatures(app as GrantApplicationId);
         const unique = new Set<string>();
         for (const f of features) {
           if (typeof f !== 'string' || !allowed.has(f)) problems.push(`${label}: feature ${JSON.stringify(f)} is not declared for product "${app}"`);
           else if (unique.has(f)) problems.push(`${label}: feature "${f}" repeated for "${app}"`);
           else unique.add(f);
         }
-        copy[app as ApplicationId] = Object.freeze([...unique].sort());
+        copy[app as GrantApplicationId] = Object.freeze([...unique].sort());
       }
       out[id] = Object.freeze({ products: Object.freeze(copy), ...(offer ? { offer } : {}) });
     }
@@ -212,7 +215,7 @@ export function validateCatalogue(input: unknown, options: ValidateOptions = {})
 }
 
 /** Grants for one subscription: the plan plus any add-ons, merged per application. Unknown ids throw. */
-export function resolveGrants(catalogue: PlanCatalogue, planId: string, addOnIds: readonly string[]): ReadonlyMap<ApplicationId, readonly string[]> {
+export function resolveGrants(catalogue: PlanCatalogue, planId: string, addOnIds: readonly string[]): ReadonlyMap<GrantApplicationId, readonly string[]> {
   const plan = Object.prototype.hasOwnProperty.call(catalogue.plans, planId) ? catalogue.plans[planId] : undefined;
   if (!plan) throw new CatalogueError([`unknown plan "${planId}"`]);
   const sources: CatalogueEntry[] = [plan];
@@ -224,9 +227,9 @@ export function resolveGrants(catalogue: PlanCatalogue, planId: string, addOnIds
     if (!addOn) throw new CatalogueError([`unknown add-on "${id}"`]);
     sources.push(addOn);
   }
-  const merged = new Map<ApplicationId, Set<string>>();
+  const merged = new Map<GrantApplicationId, Set<string>>();
   for (const source of sources) {
-    for (const [app, features] of Object.entries(source.products) as [ApplicationId, readonly string[]][]) {
+    for (const [app, features] of Object.entries(source.products) as [GrantApplicationId, readonly string[]][]) {
       const set = merged.get(app) ?? new Set<string>();
       features.forEach(f => set.add(f));
       merged.set(app, set);
@@ -236,7 +239,7 @@ export function resolveGrants(catalogue: PlanCatalogue, planId: string, addOnIds
 }
 
 /** Applications a plan and its add-ons grant features in. A plan with pending grants covers none. Unknown ids throw. */
-export function coveredApplications(catalogue: PlanCatalogue, planId: string, addOnIds: readonly string[]): ReadonlySet<ApplicationId> {
+export function coveredApplications(catalogue: PlanCatalogue, planId: string, addOnIds: readonly string[]): ReadonlySet<GrantApplicationId> {
   return new Set(resolveGrants(catalogue, planId, addOnIds).keys());
 }
 
@@ -260,13 +263,13 @@ export function frontDeskPlanLevel(catalogue: PlanCatalogue, planId: string): Fr
 const SORTED_KEYS = ['session:open', 'clients:read', 'jobs:read', 'visits:read', 'team:read'];
 const SUPERCHARGED_KEYS = ['session:open', 'communications:read', 'agents:read'];
 const SKILLED_KEYS = ['session:open', 'courses:read', 'learners:read', 'certificates:read'];
+const SCHEDULED_KEYS = ['session:open', 'bookings:read'];
+const SYNCED_KEYS = ['session:open'];
+const SOLO_KEYS = ['session:open'];
 
 const OWN_KEYS: SmartTaskAllowance = { kind: 'own_keys' };
 const STANDARD_AI: SmartTaskAllowance = { kind: 'daily_limit', perDay: STANDARD_AI_SMART_TASKS_PER_DAY, scope: 'per_app' };
 const UNLIMITED_AI: SmartTaskAllowance = { kind: 'monthly_fair_use', perMonth: UNLIMITED_AI_FAIR_USE_SMART_TASKS_PER_MONTH, scope: UNLIMITED_AI_FAIR_USE_SCOPE };
-
-const NO_APPLICATION_ID = (name: string): string =>
-  `${name} has no application id in applications.ts, so Central has no entitlement row for it yet. Its keys are an owner decision; none are invented.`;
 
 const FRONT_DESK_ASSISTANT_INCLUDED = [
   'Answers site enquiries',
@@ -283,7 +286,7 @@ const FRONT_DESK_AGENT_TEAM_INCLUDED = [
   'Approved follow-ups and callbacks',
   'Asks the owner before decisions',
 ];
-const FRONT_DESK_PENDING = 'Front Desk is a WordPress plugin, not a Central application. A paid plan is shown to the site as plan_level on GET /api/tzfd/entitlements; writing that level from billing is not built yet (docs/SUBSCRIPTIONS.md).';
+const FRONT_DESK_PENDING = 'Front Desk is a WordPress plugin, not a Central application. A paid plan is shown to the site as plan_level on GET /api/tzfd/entitlements; the PayPal route writes that level when TITAN_FRONT_DESK_BILLING_ENABLED=1 (docs/SUBSCRIPTIONS.md).';
 
 function frontDeskPlan(level: FrontDeskPlanLevel, usage: FrontDeskUsageLevel, dollars: number): CatalogueEntry {
   const team = level === 'agent_team';
@@ -334,11 +337,11 @@ const DECLARED: PlanCatalogueDefinition = {
     frontdesk_agent_team_light: frontDeskPlan('agent_team', 'light', 79),
     frontdesk_agent_team_standard: frontDeskPlan('agent_team', 'standard', 99),
     frontdesk_agent_team_heavy: frontDeskPlan('agent_team', 'heavy', 129),
-    ...appPlans({ product: 'scheduled', name: 'Scheduled', grants: {}, pending: NO_APPLICATION_ID('Scheduled (ScheduledAt.Work)'), prices: [49, 59, 89] }),
+    ...appPlans({ product: 'scheduled', name: 'Scheduled', grants: { scheduled: SCHEDULED_KEYS }, prices: [49, 59, 89] }),
     ...appPlans({ product: 'supercharged', name: 'Supercharged', grants: { desk: SUPERCHARGED_KEYS }, prices: [99, 129, 179] }),
     ...appPlans({ product: 'sorted', name: 'Sorted', grants: { field: SORTED_KEYS }, prices: [49, 59, 99] }),
-    ...appPlans({ product: 'synced', name: 'Synced', grants: {}, pending: NO_APPLICATION_ID('Synced (SyncedAt.Work)'), prices: [49, 59, 99] }),
-    ...appPlans({ product: 'solo', name: 'Solo', grants: {}, pending: NO_APPLICATION_ID('Solo (SoloAt.Work)'), prices: [49, 79, 149] }),
+    ...appPlans({ product: 'synced', name: 'Synced', grants: { synced: SYNCED_KEYS }, prices: [49, 59, 99] }),
+    ...appPlans({ product: 'solo', name: 'Solo', grants: { solo: SOLO_KEYS }, prices: [49, 79, 149] }),
     skilled_course: {
       products: { academy: SKILLED_KEYS },
       offer: {

@@ -135,10 +135,12 @@ export function readFlagChangeSetting(env) {
  * fails startup even when the operator plane is off. Names only in messages, never values.
  *   TITAN_FIELD_ORIGIN, TITAN_DESK_ORIGIN, TITAN_ACADEMY_ORIGIN: product service origins (legacy variable names,
  *     mapped to Sorted, Supercharged and LMS). Set all three together or none.
+ *   TITAN_SCHEDULED_ORIGIN, TITAN_SYNCED_ORIGIN, TITAN_SOLO_ORIGIN: optional service origins of the products with no legacy id.
  *   TITAN_PRODUCT_TRUSTED_ORIGINS: comma-separated operator allowlist. Required whenever an origin is set.
  * With nothing set, the registry is returned with no origins and nothing is validated against the network.
  */
-const PRODUCT_ORIGIN_VARIABLES = Object.freeze({ sorted: 'TITAN_FIELD_ORIGIN', supercharged: 'TITAN_DESK_ORIGIN', lms: 'TITAN_ACADEMY_ORIGIN', scheduled: 'TITAN_SCHEDULED_ORIGIN' });
+// Synced and Solo (integration before go-live, 2026-12-13) are optional like Scheduled: each must be on the allowlist when set.
+const PRODUCT_ORIGIN_VARIABLES = Object.freeze({ sorted: 'TITAN_FIELD_ORIGIN', supercharged: 'TITAN_DESK_ORIGIN', lms: 'TITAN_ACADEMY_ORIGIN', scheduled: 'TITAN_SCHEDULED_ORIGIN', synced: 'TITAN_SYNCED_ORIGIN', solo: 'TITAN_SOLO_ORIGIN' });
 const PRODUCT_TRUSTED_ORIGINS_VARIABLE = 'TITAN_PRODUCT_TRUSTED_ORIGINS';
 // The three historical OIDC plans remain an atomic group. Scheduled is optional and never enters their legacy plan lookup.
 const LEGACY_ORIGIN_NAMES = [PRODUCT_ORIGIN_VARIABLES.sorted, PRODUCT_ORIGIN_VARIABLES.supercharged, PRODUCT_ORIGIN_VARIABLES.lms];

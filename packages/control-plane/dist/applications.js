@@ -15,6 +15,25 @@ const registry = {
 };
 export function getApplication(id) { return registry[id]; }
 export function allApplications() { return Object.values(registry); }
+/** Post-sign-out landing a product registers next to its callback (deploy/logto-applications.json). */
+export function oidcLogoutPath(id) { return `/auth/titan/${id}/logout`; }
+/**
+ * Products with no legacy application id (integration before go-live, 2026-12-13). They are granted by plans and carry
+ * entitlements, links and session revocations under their canonical id, but the access check route and the legacy
+ * OIDC plan stay limited to field, desk and academy (allApplications). Actions: session:open plus the domain
+ * capabilities the product registry declares (Scheduled declares bookings:read; Synced and Solo declare none yet).
+ */
+const canonicalRegistry = {
+    scheduled: { id: 'scheduled', label: 'Titan Scheduled', oidcClientIdEnv: 'TITAN_SCHEDULED_OIDC_CLIENT_ID', callbackPath: oidcCallbackPath('scheduled'), requiredScopes: common, defaultActions: { owner: ['session:open', 'bookings:read'], admin: ['session:open', 'bookings:read'], manager: ['session:open', 'bookings:read'], member: ['session:open', 'bookings:read'], learner: [] } },
+    synced: { id: 'synced', label: 'Titan Synced', oidcClientIdEnv: 'TITAN_SYNCED_OIDC_CLIENT_ID', callbackPath: oidcCallbackPath('synced'), requiredScopes: common, defaultActions: { owner: ['session:open'], admin: ['session:open'], manager: ['session:open'], member: ['session:open'], learner: [] } },
+    solo: { id: 'solo', label: 'Titan Solo', oidcClientIdEnv: 'TITAN_SOLO_OIDC_CLIENT_ID', callbackPath: oidcCallbackPath('solo'), requiredScopes: common, defaultActions: { owner: ['session:open'], admin: ['session:open'], manager: ['session:open'], member: ['session:open'], learner: [] } },
+};
+export const CANONICAL_APPLICATION_IDS = Object.freeze(['scheduled', 'synced', 'solo']);
+/** Every application a plan may grant: the three legacy applications, then scheduled, synced and solo. */
+export function allGrantApplications() { return [...Object.values(registry), ...Object.values(canonicalRegistry)]; }
+export function getGrantApplication(id) {
+    return Object.hasOwn(registry, id) ? registry[id] : Object.hasOwn(canonicalRegistry, id) ? canonicalRegistry[id] : undefined;
+}
 export function makeOidcRedirect(baseUrl, appId) {
     const url = new URL(baseUrl);
     if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/')

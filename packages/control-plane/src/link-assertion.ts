@@ -9,7 +9,7 @@
  * Pure module: no network, no environment reads. The nonce store is injected (PostgreSQL in production).
  */
 import { createPublicKey, verify as verifySignature, type KeyObject } from 'node:crypto';
-import type { ApplicationId } from './contracts.js';
+import type { GrantApplicationId } from './contracts.js';
 import { LINK_APPLICATION_TO_PRODUCT, PRODUCT_IDS, type ProductId } from './product-registry.js';
 import type { SqlPool } from './postgres.js';
 import type { VerifyLocalLink } from './trusted-provisioning.js';
@@ -56,8 +56,8 @@ export interface LinkNonceStore {
 }
 
 export interface LinkAssertionExpectation {
-  /** Application id of the account being linked (legacy id, or 'scheduled'). Must map to the asserting product. */
-  applicationId: ApplicationId | 'scheduled';
+  /** Application id of the account being linked (legacy id, or scheduled, synced or solo). Must map to the asserting product. */
+  applicationId: GrantApplicationId;
   /** Central identity subject (Logto subject) resolved by Central from identities.id. */
   logtoSubject: string;
   /** Logto organisation ID resolved by Central from organisations.id. */

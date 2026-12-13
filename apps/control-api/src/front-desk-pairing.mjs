@@ -11,13 +11,15 @@ import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import {createRateLimiter} from './rate-limit.mjs';
 import {isCompanyUuid,isSiteId,planSiteBinding} from './front-desk-company-mapping.mjs';
 import {MAX_LIFETIME_SECONDS,signFrontDeskPairingResponse} from './front-desk-signature.mjs';
+import {effectiveSitePlanLevel} from './front-desk-plan-levels.mjs';
 
 export const PAIR_PATH='/api/tzfd/pair';
 export const ENTITLEMENTS_PATH='/api/tzfd/entitlements';
 const PAIR_CONTRACT='central-pairing/1';
 const ENTITLEMENTS_CONTRACT='tzfd-entitlements/1';
 /** Plan levels the entitlement endpoint returns (migration 0031). Paid levels come from the Front Desk plans in the
- * plan catalogue (frontDeskPlanLevelForSnapshot); nothing writes them from billing yet (docs/SUBSCRIPTIONS.md). */
+ * plan catalogue (frontDeskPlanLevelForSnapshot), written by the billing route when TITAN_FRONT_DESK_BILLING_ENABLED=1
+ * (front-desk-plan-levels.mjs, docs/SUBSCRIPTIONS.md). */
 export const FRONT_DESK_PLAN_LEVELS=Object.freeze(['free','assistant','agent_team']);
 const PLAN_LEVELS=FRONT_DESK_PLAN_LEVELS;
 /** Owner default to confirm: a pairing code is valid for 15 minutes after it is minted. */
@@ -86,12 +88,16 @@ function checkSignedHeaders(req,contract,now){
 
 /** Store contract (implemented by the Postgres adapter and by the test fake):
  *  findPairingCode(codeSha256) -> {organisationId, expiresAtMs, consumed} | null
- *  findSite(siteId) -> {siteId, organisationId, status, planLevel, secretSha256} | null
+ *  findSite(siteId) -> {siteId, organisationId, status, planLevel, planLevelUntil, secretSha256} | null
+ *     planLevelUntil: epoch ms when a paid level ends, or null (migration 0044)
  *  completePairing({codeSha256, siteId, organisationId, secretSha256, nowMs}) -> boolean
  *     atomically: marks the code consumed (only if unconsumed and unexpired), and creates or rotates the site row.
  *     Returns false when the code was used or expired by then, or the site is bound to another company.
- *  recordNonce(key, expiresAtMs) -> boolean  (true only the first time the key is seen) */
-export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now(),logger=()=>{},signing:signingConfig,
+ *  recordNonce(key, expiresAtMs) -> boolean  (true only the first time the key is seen)
+ * planLevels (optional, TITAN_FRONT_DESK_BILLING_ENABLED=1): refresh({organisationId, siteId, nowMs}) -> level. The
+ * entitlement read recomputes the company's level from its Front Desk subscriptions, so a lapsed subscription with no
+ * billing event returns the site to 'free'. Without it, or if it fails, a stored level past plan_level_until reads 'free'. */
+export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now(),logger=()=>{},signing:signingConfig,planLevels,
  ipLimit={limit:20,windowMs:60_000},siteLimit={limit:60,windowMs:60_000}}={}){
  if(!store||typeof store.findPairingCode!=='function'||typeof store.completePairing!=='function'||
     typeof store.findSite!=='function'||typeof store.recordNonce!=='function')throw new TypeError('front desk store required');
@@ -188,7 +194,16 @@ export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now
    respond(res,409,{error:'replayed'});return;
   }
   if(!PLAN_LEVELS.includes(row.planLevel)){respond(res,503,{error:'entitlement_unavailable'});return;}
-  respond(res,200,{contract:ENTITLEMENTS_CONTRACT,site,plan_level:row.planLevel},
+  let level=effectiveSitePlanLevel(row,now);
+  if(planLevels){
+   try{
+    const refreshed=await planLevels.refresh({organisationId:row.organisationId,siteId:site,nowMs:now});
+    if(PLAN_LEVELS.includes(refreshed))level=refreshed;
+   }catch{
+    try{logger('front_desk_plan_level',{outcome:'refresh_failed'});}catch{/* logging never alters a request */}
+   }
+  }
+  respond(res,200,{contract:ENTITLEMENTS_CONTRACT,site,plan_level:level},
    {'x-tzfd-timestamp':String(Math.floor(now/1000))});
  }
 
@@ -275,7 +290,7 @@ export function createMemoryFrontDeskStore(){
   },
   async provisionSite({siteId,organisationId,secretSha256}){
    if(sites.has(siteId))return false;
-   sites.set(siteId,{siteId,organisationId,status:'provisioned',planLevel:'free',secretSha256,pairedAt:null,rotatedAt:null});
+   sites.set(siteId,{siteId,organisationId,status:'provisioned',planLevel:'free',planLevelUntil:null,secretSha256,pairedAt:null,rotatedAt:null});
    return true;
   },
   async completePairing({codeSha256,siteId,organisationId,secretSha256,nowMs}){
@@ -306,11 +321,16 @@ export function createMemoryFrontDeskStore(){
    nonces.add(key);
    return true;
   },
-  /** Test helper: sets a site's plan level, as the owner or billing will do. */
-  setPlanLevel(siteId,planLevel){
+  /** Sets a site's plan level and its end (epoch ms or null), as the billing writer does (front-desk-plan-levels.mjs). */
+  setPlanLevel(siteId,planLevel,untilMs=null){
    if(!PLAN_LEVELS.includes(planLevel))throw new TypeError('invalid plan level');
+   if(planLevel==='free'&&untilMs!==null)throw new TypeError('free has no end');
    const s=sites.get(siteId);if(!s)throw new TypeError('unknown site');
-   s.planLevel=planLevel;
+   s.planLevel=planLevel;s.planLevelUntil=untilMs;
+  },
+  /** Sites of one company, for the in-memory plan level writer. */
+  listOrganisationSites(organisationId){
+   return [...sites.values()].filter((s)=>s.organisationId===organisationId).map((s)=>({...s}));
   },
  };
 }

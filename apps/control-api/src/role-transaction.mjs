@@ -4,9 +4,9 @@
  * to the pool is back on the login role.
  * If the transaction state cannot be confirmed (BEGIN failed, or ROLLBACK failed after an error),
  * the connection is destroyed on release instead of being reused. */
-export const DATABASE_ROLES = Object.freeze(['titan_trusted_reader', 'titan_trusted_writer', 'titan_central_oidc', 'titan_front_desk_pairing']);
+export const DATABASE_ROLES = Object.freeze(['titan_trusted_reader', 'titan_trusted_writer', 'titan_central_oidc', 'titan_front_desk_pairing', 'titan_front_desk_billing']);
 /** Roles that serve unauthenticated public routes get a short statement timeout. */
-const TIMED_ROLES = new Set(['titan_central_oidc', 'titan_front_desk_pairing']);
+const TIMED_ROLES = new Set(['titan_central_oidc', 'titan_front_desk_pairing', 'titan_front_desk_billing']);
 
 export async function withRoleTransaction(pool, role, task) {
   if (!DATABASE_ROLES.includes(role)) throw new TypeError('invalid database role');

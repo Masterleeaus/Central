@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { allApplications } from '../dist/applications.js';
+import { allGrantApplications } from '../dist/applications.js';
 import { PLAN_CATALOGUE } from '../dist/plan-catalogue.js';
 
 // Issue #104: the product entitlement map must agree with the code. Every key a product checks is in the map,
@@ -12,8 +12,8 @@ const here = dirname(fileURLToPath(import.meta.url));
 const root = join(here, '..', '..', '..');
 const map = JSON.parse(readFileSync(join(here, '..', 'product-entitlement-map.json'), 'utf8'));
 
-// Keys the control-plane registry declares for each application (every role).
-const registryKeys = Object.fromEntries(allApplications().map(a => [a.id, new Set(Object.values(a.defaultActions).flatMap(list => [...list]))]));
+// Keys the control-plane registry declares for each application (every role), Scheduled, Synced and Solo included.
+const registryKeys = Object.fromEntries(allGrantApplications().map(a => [a.id, new Set(Object.values(a.defaultActions).flatMap(list => [...list]))]));
 
 // Keys the apps send as access actions. The launcher sends ACCESS_ACTION for every product; control-api
 // sends literal action names ("session:open") in its session and service-decision code.

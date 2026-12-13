@@ -3,7 +3,7 @@
  * The per-subscription lock is a session advisory lock held on one connection for the whole task, so the
  * ledger transactions and the provisioning transactions (their own connections) never wait on each other's row locks.
  */
-import type { ApplicationId } from './contracts.js';
+import type { GrantApplicationId } from './contracts.js';
 import { type SqlPool } from './postgres.js';
 import type { BillingLedger, EntitlementReader, EntitlementRow, LedgerTx } from './subscription-lifecycle.js';
 export declare class PostgresBillingLedger implements BillingLedger {
@@ -15,5 +15,5 @@ export declare class PostgresBillingLedger implements BillingLedger {
 export declare class PostgresEntitlementReader implements EntitlementReader {
     private readonly pool;
     constructor(pool: SqlPool);
-    entitlement(organisationId: string, applicationId: ApplicationId): Promise<EntitlementRow | undefined>;
+    entitlement(organisationId: string, applicationId: GrantApplicationId): Promise<EntitlementRow | undefined>;
 }
