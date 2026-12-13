@@ -1,5 +1,6 @@
 // Postgres adapter test for the privacy ledger store (migration 0034). Needs a throwaway database with migration 0034
-// applied and titan.organisations present. Without PRIVACY_LEDGER_TEST_DATABASE_URL the suite is skipped.
+// applied and titan.organisations present. Without PRIVACY_LEDGER_TEST_DATABASE_URL the suite is skipped. Migration 0034
+// grants no role yet, so the URL must log in as the database owner (CI uses the postgres user on titan_stores_ci).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -8,6 +9,10 @@ import { createPrivacyPgStore } from '../src/privacy-ledger-pg.mjs';
 
 const URL_ = process.env.PRIVACY_LEDGER_TEST_DATABASE_URL;
 const skip = URL_ ? false : 'PRIVACY_LEDGER_TEST_DATABASE_URL not set';
+// CI sets TITAN_REQUIRE_DB_TESTS=1 so a missing database fails this file instead of skipping its tests.
+if (skip && process.env.TITAN_REQUIRE_DB_TESTS === '1') {
+  throw new Error(`database test required but cannot run: ${skip}`);
+}
 // Loaded only when a database is configured, so skipped runs do not need the pg package.
 async function makePool(connectionString) {
   const { default: pg } = await import('pg');
@@ -20,7 +25,10 @@ const admin = { subject: 'usr_admin', role: 'admin', scopes: ['consent:manage'] 
 async function fixture(pool) {
   const org = randomUUID();
   const other = randomUUID();
-  await pool.query('INSERT INTO titan.organisations (id) VALUES ($1), ($2)', [org, other]);
+  await pool.query(
+    "INSERT INTO titan.organisations (id, logto_organisation_id, state) VALUES ($1, $2, 'active'), ($3, $4, 'active')",
+    [org, `pl-${org}`, other, `pl-${other}`],
+  );
   return { org, other };
 }
 

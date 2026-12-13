@@ -191,7 +191,7 @@ test('the async ledger writes to and reads from the real Postgres table',{skip:U
  const pool=new pg.Pool({connectionString:URL_});
  try{
   const org=randomUUID();
-  await pool.query('INSERT INTO titan.organisations (id) VALUES ($1)',[org]);
+  await pool.query("INSERT INTO titan.organisations (id, logto_organisation_id, state) VALUES ($1, $2, 'active')",[org,`pla-${org}`]);
   const l=asyncLedger({store:createPrivacyPgStore(pool)});
   assert.equal((await grant(l,{organisationId:org})).ok,true);
   const [entry]=await l.store.list(org);

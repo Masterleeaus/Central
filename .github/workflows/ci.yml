@@ -154,6 +154,15 @@ jobs:
           psql -X -v ON_ERROR_STOP=1 "$TITAN_CI_DATABASE_URL" -c "CREATE DATABASE titan_flags_ci"
           python3 tools/migrate.py --database-url "postgresql://postgres:${CI_DB_PASSWORD}@localhost:5432/titan_flags_ci"
           psql -X -v ON_ERROR_STOP=1 "postgresql://postgres:${CI_DB_PASSWORD}@localhost:5432/titan_flags_ci" -c "GRANT titan_trusted_writer, titan_trusted_reader TO titan_central_app"
+      # The Front Desk pairing and privacy ledger PostgreSQL store tests write sites, codes, organisations and ledger rows.
+      # They get their own migrated database for the same reason as the feature-flag tests (the reconciliation audit reads
+      # every row in titan_central). The pairing tests log in as titan_central_app, so they go through migration 0037's
+      # role, grants and RLS. The privacy ledger has no granted role yet (migration 0034), so its tests log in as postgres.
+      - name: Provision isolated store test database (Front Desk pairing, privacy ledger)
+        run: |
+          psql -X -v ON_ERROR_STOP=1 "$TITAN_CI_DATABASE_URL" -c "CREATE DATABASE titan_stores_ci"
+          python3 tools/migrate.py --database-url "postgresql://postgres:${CI_DB_PASSWORD}@localhost:5432/titan_stores_ci"
+          psql -X -v ON_ERROR_STOP=1 "postgresql://postgres:${CI_DB_PASSWORD}@localhost:5432/titan_stores_ci" -c "GRANT titan_trusted_writer, titan_trusted_reader TO titan_central_app"
       # Runs before any other SQL or test writes data: test_login_role_path.py requires a freshly migrated
       # database and refuses to run once titan tables hold rows (CI run 43678602824).
       # Runs after migrations because the feature-flag tests need migrations 0001-0009 and 0013.
@@ -163,6 +172,8 @@ jobs:
         working-directory: apps/control-api
         env:
           TITAN_FLAG_TEST_DATABASE_URL: postgresql://titan_central_app:${{ env.CI_DB_PASSWORD }}@localhost:5432/titan_flags_ci
+          FRONT_DESK_TEST_DATABASE_URL: postgresql://titan_central_app:${{ env.CI_DB_PASSWORD }}@localhost:5432/titan_stores_ci
+          PRIVACY_LEDGER_TEST_DATABASE_URL: postgresql://postgres:${{ env.CI_DB_PASSWORD }}@localhost:5432/titan_stores_ci
           TITAN_REQUIRE_DB_TESTS: '1'
         run: node --test test/*.test.mjs
       - name: Multi-company product selection PostgreSQL replay and app namespace isolation
@@ -181,6 +192,8 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/activity_events.sql "$TITAN_CI_DATABASE_URL"
       - name: Session revocation RLS tests (two organisations)
         run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/session_revocation_rls.sql "$TITAN_CI_DATABASE_URL"
+      - name: Front Desk pairing role, grants and RLS (migration 0037)
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/front_desk_pairing_grants.sql "$TITAN_CI_DATABASE_URL"
 
 
       # The draft shared-schema chain is a separate clean-install path until #43 reconciles it.

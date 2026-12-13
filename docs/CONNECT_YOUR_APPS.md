@@ -86,7 +86,7 @@ Repository: [Titan-Zero-Trades-Front-Desk](https://github.com/Masterleeaus/Titan
 3. The site owner creates a pairing code in SuperchargedAt.Work, then enters it on the plugin's **AI Services** page and taps **Connect**.
 4. The status shows connected, the company and the expiry. Local bookings keep working if Central is offline.
 
-**Central side:** `POST /api/tzfd/pair` (`front-desk-pairing.mjs`, merged in [#191](https://github.com/Masterleeaus/Central/pull/191)) speaks `central-pairing/1` and never returns a secret, which matches the plugin. The other version, [#190](https://github.com/Masterleeaus/Central/pull/190), was closed. The route is built and tested but not yet switched on in `server.mjs`; issue #189 tracks that.
+**Central side:** `POST /api/tzfd/pair` (`front-desk-pairing.mjs`, merged in [#191](https://github.com/Masterleeaus/Central/pull/191)) speaks `central-pairing/1` and never returns a secret, which matches the plugin. The other version, [#190](https://github.com/Masterleeaus/Central/pull/190), was closed. The route is mounted by `server.mjs` only when `TITAN_FRONT_DESK_PAIRING_ENABLED=1` (off by default); settings are in [FRONT_DESK_PAIRING.md](integration/FRONT_DESK_PAIRING.md).
 
 **Optional, signing in to wp-admin with your Central login:** this is separate from pairing. Install a standard OpenID Connect client plugin on the WordPress site, create one more **Traditional web** application in the Logto console, and paste the redirect URI that the plugin shows on its settings page. Use issuer `https://auth.titanzero.io/oidc`, scopes `openid profile email`. Keep at least one local WordPress administrator so you can still sign in if Logto is down.
 
