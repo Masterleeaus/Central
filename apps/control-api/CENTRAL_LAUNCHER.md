@@ -17,9 +17,16 @@ following dependencies are implemented and verified.
 - Configure destinations through server-owned HTTPS origins, not user input.
 - Rendered links are **navigation**, not authorization. Each product must still
   enforce its own server-side access and current entitlements.
-- The launcher deliberately does not implement company switching. Implement
-  issue #32's one-use, reverified organisation selection first. Never switch
-  a company by changing a query string or reusing the old company session.
+- Company switching (issue #44) is `/central/switch-company`, mounted with the
+  Central browser router (`TITAN_CENTRAL_BROWSER_ENABLED=1`). `GET` lists the
+  signed-in person's other eligible companies and issues one-use selection
+  state bound to the current session. `POST` needs the trusted `Origin`,
+  `Sec-Fetch-Site: same-origin` and no query string (as logout does),
+  rechecks live membership through the organisation selection coordinator,
+  then rotates the Central session: the old session is revoked and a new
+  cookie is set. A company the person is not a member of is refused. Never
+  switch a company by changing a query string or reusing the old company
+  session. Code: `src/central-company-switch.mjs`.
 - Sign-in and logout must use a registered OIDC callback and issue/revoke an
   independent Central session. Do not treat product session cookies as Central
   sessions.

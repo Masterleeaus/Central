@@ -1,10 +1,30 @@
 # Customer onboarding and product provisioning (issue #41)
 
-Status: design note from a code read on branch agent/w5-15. No code was changed. Nothing in this note is a claim that the issue is done.
+Status: design note, updated on branch worker/onboarding. Nothing in this note is a claim that the issue is done.
 
 ## Summary
 
-The core state machine exists and has tests. It is not reachable by anyone yet. There is no HTTP route, no CLI, no UI, no production owner-proof verifier, and no code that wires the onboarding service to the real provisioning stack at startup. The issue's acceptance criteria are therefore met at the service and database level only, and not end to end.
+The state machine, an owner-proof verifier, HTTP routes and the startup wiring now exist and have tests. The routes are off by default. Set `TITAN_ONBOARDING_ENABLED=1` on Central to mount them; it needs the operator plane, a database and link key sets (`TITAN_LINK_KEYS_FILE` or `TITAN_LINK_KEYS_JSON`), and startup fails if any is missing. No end-to-end run against a real database and Logto has been done.
+
+## Routes (apps/control-api/src/onboarding-http.mjs)
+
+All take a Logto bearer token. The owner is always the token's subject, never a body field.
+
+- `POST /v1/onboarding`: owner starts (or retries) an onboarding.
+- `GET /v1/onboarding/{id}`: owner reads progress and per-product results.
+- `POST /v1/onboarding/{id}/owner-proof`: owner sends `{"evidence": "..."}`.
+- `POST /v1/onboarding/provision`: operator provisions (same request body as start).
+- `POST /v1/onboarding/{id}/rollback`: operator rolls back a failed onboarding.
+
+Operator routes need the same operator authority as `/v1/admin`. Errors are fixed codes only. Digests are never returned. The routes share the per-IP rate limit.
+
+## Owner proof (packages/control-plane/src/onboarding-owner-proof.ts)
+
+The owner proves control by sending a product-signed link assertion, checked by the existing LinkAssertionVerifier (no new crypto). Evidence is JSON with exactly `applicationId`, `localUserId`, `localAccountId` and `assertion`. The assertion's subject and organisation must be the onboarding's own. Its nonce is spent, so an assertion works once. The stored digest covers the onboarding, the product's key set, the nonce and the assertion hash.
+
+## Scheduled
+
+Scheduled is a fourth product. It is off unless `TITAN_SCHEDULED_ORIGIN` and `TITAN_SCHEDULED_AUDIENCE` are set (the same gate as `scheduled-settings.mjs`). When off, start and provision refuse it and the provisioner refuses Scheduled commands. Migration 0039 lets the database accept `scheduled` in onboarding, entitlement, link and link review rows. Central sign-in eligibility still counts only Field, Desk and Academy entitlements.
 
 ## Steps (as designed in code)
 
@@ -50,11 +70,11 @@ Lower-level provisioning in apps/control-api/src (admin.mjs, operator-config.mjs
 
 ## What is missing
 
-1. No production owner-proof verifier. The only implementations are test stubs (`verify: async () => undefined`). Without one, proveOwner always fails, so no onboarding can reach verified.
-2. No API surface. No route in apps/control-api/src, no CLI, no UI calls start, proveOwner, provision, rollback or progress.
-3. No composition. Nothing builds OnboardingService with the real TrustedProvisioningService, CentralProvisioner, Logto checks and Postgres store.
+1. Done: owner-proof verifier (see above).
+2. Done: HTTP routes. There is still no CLI or UI.
+3. Done: composition in operator-config.mjs (OnboardingService, Postgres store, TrustedProvisioningService, CentralProvisioner, Logto checks), limited to the command kinds onboarding needs.
 4. No product-side reporting. The per-product result is produced by the central provisioner. Nothing lets a product report its own success or failure.
-5. No owner-facing progress view over HTTP. progressForOwner exists in the service only.
+5. Done: owner progress over HTTP (`GET /v1/onboarding/{id}`).
 6. No retry policy beyond manual resume. No limit on attempts, no backoff, no alert on a stuck failed onboarding.
 7. No end-to-end test. No test runs the full flow from start to provisioned through real routes, with a real database and Logto.
 8. No support or operator process for rollback in the runbook.
@@ -63,9 +83,9 @@ Lower-level provisioning in apps/control-api/src (admin.mjs, operator-config.mjs
 
 These change behaviour. Each one has a default in the code or in this note, so work can continue, but each needs sign-off.
 
-1. Owner proof evidence. What counts as proof that the owner controls the identity: a fresh Logto login, a one-time code sent to a verified address, or an operator check? The code leaves this open. Default in this note: a fresh authenticated Logto session, recorded as a digest.
+1. Owner proof evidence. What counts as proof that the owner controls the identity: a fresh Logto login, a one-time code sent to a verified address, or an operator check? The code leaves this open. Default in code now: a product-signed link assertion for the owner's own product account, recorded as a digest. A fresh Logto session alone is not accepted.
 2. Who can start an onboarding. The operator only, or the customer through self-serve? Default in code: the owner can start and prove, the operator alone can provision and roll back.
-3. Products in the first release. Code allows desk, field and academy. Confirm all three are in scope for the first release.
+3. Products in the first release. Code allows desk, field and academy, and Scheduled when Scheduled is configured. Confirm which are in scope.
 4. Existing account linking. Include it in the first release, or defer? It needs a product-signed assertion from each product. Default in this note: defer, so the first flow creates new accounts only.
 5. Rollback policy. Only an operator can roll back, and only once, from failed. Confirm this, and say what happens to a customer who never resolves a failed onboarding.
 6. Required business fields. Code accepts only the organisation name and the Logto organisation ID. Confirm no other field (for example country or billing contact) is needed now.

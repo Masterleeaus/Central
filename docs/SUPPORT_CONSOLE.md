@@ -1,8 +1,9 @@
 # Support console read API (issue #39)
 
 Status: read-only API and tests. Mounted only when the operator plane is on AND both `TITAN_SUPPORT_ROLE_IDS` and
-`TITAN_SUPPORT_GRANT_KEY` are set (see `deploy/env.example`). Otherwise `/v1/support/` answers 404. Not a UI. Product
-health and provisioning progress are not available yet and are reported as unavailable.
+`TITAN_SUPPORT_GRANT_KEY` are set (see `deploy/env.example`). Otherwise `/v1/support/` answers 404. Not a UI. Live
+product health is available when `TITAN_SUPPORT_PRODUCT_PROBES=1` (off by default). Provisioning progress is not
+available yet and is reported as unavailable.
 
 ## Routes
 
@@ -61,13 +62,33 @@ Those attempts are written to the structured log only (`support_lookup_unmatched
 - `sources.central`: live, read from Central's database on the request, in one snapshot.
 - `sources.activity`: live.
 - `products[].health`: live only when a product status provider is supplied and answers in time. Otherwise
-  `unavailable` with reason `not_integrated`, `product_unreachable`, `timeout` or `invalid_response`. Product responses
-  are reduced to a status and a checked-at time. No other product field is kept.
+  `unavailable` with reason `not_integrated`, `not_configured`, `product_unreachable`, `timeout` or `invalid_response`.
+  Product responses are reduced to a status, a checked-at time and, when the status is not `ok`, a reason code from the
+  probe list. No other product field is kept.
 - `products[].provisioning` and `sources.productProvisioning`: always `unavailable` (`not_integrated`) in this round.
 - `degraded`: true whenever any product section is not live. Central data is still returned in full.
 - There is no cache of Central or product status in this round, so no field is labelled cached.
 
 Product outages never block the grant, authority or audit checks, which run before the product calls.
+
+## Product health probes
+
+`apps/control-api/src/support-product-status.mjs` wires `probeProduct` (see `docs/PRODUCT_REGISTRY.md`) in as the
+status provider. It is built only when `TITAN_SUPPORT_PRODUCT_PROBES=1`; unset or `0` leaves health `not_integrated`,
+and any other value stops startup. Setting it without the support variables also stops startup.
+
+- Each overview read probes each product at its registered origin: `GET /titan/v1/health`, then `GET /titan/v1/version`.
+  Products with no registered origin are not probed and show `unavailable` / `not_configured`.
+- Status: `ok` when both pass; `degraded` when health passes and the version check fails (reason, for example
+  `contract_incompatible`); `down` when health fails (reason `timeout`, `network_error`, `redirect`, `http_status`,
+  `body_too_large`, `invalid_body` or `health_not_ok`).
+- Timeouts: 600 ms per probe request, and the console bounds the whole call at 1500 ms (`timeout`).
+- Nothing about the organisation, the operator or the grant is sent to the product. No credentials are sent.
+  Redirects are not followed. Bodies are capped at 4096 bytes and never returned.
+- The probe is a service-level check, the same for every organisation, so it exposes no tenant data. It runs only
+  after the role, grant and audit checks pass. Its result is never read by access checks.
+- Probes use plain `fetch`, not the Logto metrics wrapper. There is no cache: every overview read probes again, bounded
+  by the per-operator rate limit.
 
 ## Rate limit
 
@@ -85,6 +106,8 @@ Verified against PostgreSQL 16 (see the issue #39 report).
 
 ## Not in this round
 
-- A product status provider and provisioning progress from the products (depends on #29 and the product APIs).
+- Provisioning progress from the products (depends on #29 and the product APIs).
+- Product-side health and version endpoints. The probe paths are DRAFT until each product repository serves them; until
+  then a probed product shows `down` (`http_status` or `network_error`).
 - Any write path beyond audit records, and any exceptional-action permission (the issue asks for a separate
   permission and confirmation; none is designed here).

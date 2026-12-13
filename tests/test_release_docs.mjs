@@ -161,3 +161,52 @@ test('every path cited as staging checklist evidence exists in the repository', 
     }
   }
 });
+
+// Issue #160 task 1: the six public brands, mapped only to names and hosts the repository already holds.
+const BRANDS = ['Supercharged', 'Sorted', 'Skilled', 'Synced', 'Scheduled', 'Solo'];
+const hostnames = JSON.parse(read('deploy/hostnames.json'));
+const siteLine = read('docs/INTERSERVER_RELEASE_ARCHITECTURE.md').split('\n').find((line) => line.includes('Actual SaaS domain routing'));
+const knownSites = new Set([...siteLine.matchAll(/`([a-z.]+)`/g)].map((m) => m[1]));
+const decidedHosts = new Set(hostnames.products.filter((p) => p.status === 'decided').map((p) => p.host));
+const unconfirmedHosts = new Set(hostnames.products.filter((p) => p.status !== 'decided').map((p) => p.host));
+const registryIds = [...read('packages/control-plane/src/product-registry.ts')
+  .match(/export const PRODUCT_IDS = \[([^\]]+)\]/)[1].matchAll(/'([a-z]+)'/g)].map((m) => m[1]);
+const brandRows = () => tableRows(matrix, '## Brand map (issue #160 task 1)');
+
+// Returns why a brand row breaks the rules, or [] when it is sound.
+function brandRowProblems([brand, site, appHost, product, authority, upgrade]) {
+  const problems = [];
+  if (site !== 'TO DECIDE' && !knownSites.has(site)) problems.push(`${brand}: site ${site} is not a known site`);
+  if (!appHost.startsWith('TO DECIDE') && !decidedHosts.has(appHost)) problems.push(`${brand}: app host ${appHost} is not decided`);
+  for (const host of unconfirmedHosts) {
+    if (appHost.includes(host) && !appHost.startsWith('TO DECIDE')) problems.push(`${brand}: ${host} is unconfirmed`);
+  }
+  const id = product === 'none' ? null : product.split(' ')[0];
+  if (id !== null && !registryIds.includes(id)) problems.push(`${brand}: product ${id} is not in the registry`);
+  if (id === null && upgrade !== 'no') problems.push(`${brand}: a plugin app upgrade needs a backend product`);
+  if (id !== null && !authority.startsWith('Backend authority')) problems.push(`${brand}: a backend product is an authority`);
+  if (!['yes', 'no'].includes(upgrade)) problems.push(`${brand}: upgrade must be yes or no`);
+  return problems;
+}
+
+test('brand map lists the six public brands once, in the issue order', () => {
+  assert.deepEqual(brandRows().map((row) => row[0]), BRANDS);
+});
+
+test('brand map uses only known sites, decided hosts and registry product ids', () => {
+  assert.deepEqual(brandRows().flatMap(brandRowProblems), []);
+});
+
+test('brand map has four plugin app upgrades and every registry product appears once', () => {
+  const rows = brandRows();
+  assert.deepEqual(rows.filter((row) => row[5] === 'yes').map((row) => row[0]), ['Supercharged', 'Sorted', 'Skilled', 'Scheduled']);
+  const ids = rows.map((row) => row[3]).filter((cell) => cell !== 'none').map((cell) => cell.split(' ')[0]);
+  assert.deepEqual([...ids].sort(), [...registryIds].sort());
+});
+
+test('brand map rules reject an invented host, an unconfirmed host and an unknown product', () => {
+  assert.notDeepEqual(brandRowProblems(['Solo', 'soloat.work', 'TO DECIDE', 'none', 'TO DECIDE', 'no']), []);
+  assert.notDeepEqual(brandRowProblems(['Skilled', 'skilledat.work', 'lms.titanzero.io', 'lms (academy)', 'Backend authority', 'yes']), []);
+  assert.notDeepEqual(brandRowProblems(['Solo', 'TO DECIDE', 'TO DECIDE', 'solo (none)', 'Backend authority', 'yes']), []);
+  assert.notDeepEqual(brandRowProblems(['Synced', 'TO DECIDE', 'TO DECIDE', 'none', 'Experience surface', 'yes']), []);
+});

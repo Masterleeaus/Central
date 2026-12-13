@@ -30,7 +30,8 @@ const uuid = (v) => typeof v === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f
 const nonempty = (s, max = 256) => typeof s === 'string' && s.length > 0 && s.length <= max && s.trim() === s && !/[\x00-\x1f\x7f]/.test(s);
 const revision = (v) => Number.isSafeInteger(v) && v >= 1;
 const roles = new Set(['owner', 'admin', 'manager', 'member', 'learner']);
-const apps = new Set(['field', 'desk', 'academy']);
+const LEGACY_APPS = new Set(['field', 'desk', 'academy']);
+const WITH_SCHEDULED = new Set(['field', 'desk', 'academy', 'scheduled']);
 const memberStates = new Set(['active', 'invited', 'suspended', 'revoked']);
 const grantStates = new Set(['active', 'trialing', 'paused', 'expired', 'revoked']);
 /** Compact JWS shape only; the signature itself is verified by TrustedProvisioningService. */
@@ -47,7 +48,7 @@ const isoOrNull = (v) => { if (v === null || v === undefined)
 const isCreate = (c) => c.kind === 'identity' || c.kind === 'organisation' || c.kind === 'membership' || c.kind === 'entitlement' || c.kind === 'link';
 const sameUuid = (a, b) => String(a).toLowerCase() === b.toLowerCase();
 const isUniqueViolation = (e) => e?.code === '23505';
-function validate(c, context) {
+function validate(c, context, apps) {
     if (!uuid(context.requestId) || !nonempty(context.actorSubject) || !nonempty(context.authorityReference, 500))
         throw Error('invalid provisioning authority context');
     if (!uuid(c.id))
@@ -112,11 +113,14 @@ function validate(c, context) {
  */
 export class CentralProvisioner {
     pool;
-    constructor(pool) {
+    apps;
+    /** options.scheduled accepts 'scheduled' entitlements and links (migration 0039). Default false. */
+    constructor(pool, options = {}) {
         this.pool = pool;
+        this.apps = options.scheduled === true ? WITH_SCHEDULED : LEGACY_APPS;
     }
     async apply(context, command) {
-        validate(command, context);
+        validate(command, context, this.apps);
         const conn = await this.pool.connect();
         let begun = false;
         try {
@@ -183,7 +187,7 @@ export class CentralProvisioner {
     * writes nothing. TrustedProvisioningService calls it before assertion verification, so an identical retry of an
     * applied resolution is answered 'replayed' without spending a second nonce. A reused ID with another payload throws. */
     async wasApplied(context, command) {
-        validate(command, context);
+        validate(command, context, this.apps);
         const conn = await this.pool.connect();
         let begun = false;
         try {

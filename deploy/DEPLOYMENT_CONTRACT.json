@@ -57,6 +57,8 @@
   "transitions": [
     {
       "id": "standalone-to-unified",
+      "from": "standalone",
+      "to": "unified",
       "steps": [
         "Freeze writes in the standalone product and take a verified backup of its dedicated database.",
         "Map every legacy tenant key to a titan.companies id through titan.application_company_links, creating rows only for verified keys.",
@@ -70,6 +72,8 @@
     },
     {
       "id": "unified-to-standalone",
+      "from": "unified",
+      "to": "standalone",
       "steps": [
         "Freeze writes for the company or product being exported.",
         "Export rows filtered by company_id into the standalone database, with the same migration chain version.",
@@ -80,6 +84,30 @@
       "status": "not implemented; owner decision required"
     }
   ],
+  "transition_rules": {
+    "invariants": [
+      "company_id is the same before and after a transition. Legacy keys map through titan.application_company_links and are never re-bound to another company.",
+      "Applied migration files are never edited. Source and target are at the same migration chain version before any data moves.",
+      "titan.identities rows are never copied between databases. Each side links accounts to its own identity authority.",
+      "One product moves at a time. Sibling products stay in their current mode.",
+      "Writes for the moving product are frozen from the backup until cutover. Reads may continue.",
+      "Revocations recorded during the freeze (memberships, entitlements, links, sessions) are applied on the target before cutover."
+    ],
+    "preconditions": [
+      "A verified backup of the source database, restored once to a scratch database.",
+      "The clean-install and functional acceptance suites pass on the target.",
+      "Owner approval naming the product, the direction and the rollback window."
+    ],
+    "verification": [
+      "Per-company row counts match between source and target.",
+      "Per-table checksums match between source and target.",
+      "Every legacy key maps to exactly one company_id.",
+      "The cross-product journey suite passes (unified target only)."
+    ],
+    "sessions": "Sessions issued by the source identity authority are not honoured by the target. Users sign in again after cutover.",
+    "rollback_window": "TO DECIDE (owner)",
+    "status": "contract only; no transition has been run. Owner decision and acceptance evidence required."
+  },
   "revocation": {
     "membership_removed": "titan.company_memberships.status becomes revoked. Migration 0023 triggers invalidate titan.central_browser_sessions in the same transaction. Product sessions must be checked on each access decision.",
     "entitlement_removed": "titan.application_entitlements.status is reduced. The product denies company-scoped access on its next access check. A product must not cache an allow decision longer than the owner-approved access-check lifetime (value not yet set).",
@@ -100,7 +128,67 @@
     ],
     "unknown_capability": "Treated as absent. The caller takes its degraded path and does not fail startup.",
     "version_rule": "Major versions must match for a capability to be used. Minor and patch differences are allowed. Callers must ignore unknown additive fields.",
-    "status": "contract only; owner review required"
+    "status": "contract only; owner review required",
+    "probe_source": "packages/control-plane/src/product-probe.ts (probeProduct)",
+    "registry_source": "packages/control-plane/src/product-registry.ts (REQUIRED_CAPABILITIES, PRODUCT_DEFINITIONS, inspectProductContract)",
+    "probe_paths": {
+      "health": "/titan/v1/health",
+      "version": "/titan/v1/version"
+    },
+    "declared_capabilities": {
+      "sorted": [
+        "health",
+        "version",
+        "tenant-link:verify",
+        "jobs:read",
+        "visits:read"
+      ],
+      "supercharged": [
+        "health",
+        "version",
+        "tenant-link:verify",
+        "communications:read",
+        "agents:read"
+      ],
+      "lms": [
+        "health",
+        "version",
+        "tenant-link:verify",
+        "courses:read",
+        "certificates:read"
+      ],
+      "scheduled": [
+        "health",
+        "version",
+        "tenant-link:verify",
+        "bookings:read"
+      ]
+    },
+    "contract_version": "0.1.0-draft for every product (registry)",
+    "current_version_check": "Exact match today: inspectProductContract reports contract_version_mismatch for any reported version that differs from the registry. The major-version rule in version_rule is the target and is not implemented.",
+    "inspection_findings": [
+      "contract_version_missing",
+      "contract_version_mismatch",
+      "missing_capability",
+      "undeclared_capability"
+    ],
+    "probe_failure_reasons": [
+      "not_configured",
+      "timeout",
+      "network_error",
+      "redirect",
+      "http_status",
+      "body_too_large",
+      "invalid_body",
+      "health_not_ok",
+      "contract_incompatible"
+    ],
+    "on_incompatible": "The probe reports healthy: false with reason contract_incompatible. The result is informational: access checks, entitlements and OIDC plans do not read it, and no product fails to start.",
+    "by_mode": {
+      "unified": "Central probes every registered product that has a validated origin. A cross-product feature is used only when the sibling's probe is healthy and the sibling reports that capability.",
+      "standalone": "No sibling origin is configured, so no sibling is probed (reason not_configured). Only the product's own capabilities apply. Every cross-product feature is absent and its degraded path is taken."
+    },
+    "open": "TO DECIDE (owner): whether the version check moves from exact match to the major-version rule."
   },
   "modes": {
     "unified": {

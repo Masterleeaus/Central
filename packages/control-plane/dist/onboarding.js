@@ -16,11 +16,16 @@
  * Owner and accounts. The owner is the authenticated principal's logtoSubject. Nothing matches an identity by
  * email: there is no email field, and the request is refused if one is supplied. A pre-existing product account
  * is linked only with a product-signed assertion, verified by the same path as issue #37.
+ *
+ * Scheduled. 'scheduled' is an optional fourth product, as elsewhere in Central. It is refused unless the service is
+ * built with { scheduledEnabled: true }, which the API does only when Scheduled is configured (TITAN_SCHEDULED_ORIGIN).
  */
 import { createHash } from 'node:crypto';
 import { LinkReviewRequired } from './provisioning.js';
 export const ONBOARDING_STATES = ['pending', 'verified', 'provisioned', 'failed'];
-export const ONBOARDING_APPLICATIONS = ['desk', 'field', 'academy'];
+/** Products an onboarding can select. 'scheduled' is accepted only when the service enables Scheduled. */
+export const ONBOARDING_APPLICATIONS = ['desk', 'field', 'academy', 'scheduled'];
+const LEGACY_ONBOARDING_APPLICATIONS = ['desk', 'field', 'academy'];
 const ALLOWED = {
     pending: ['verified', 'failed'],
     verified: ['provisioned', 'failed'],
@@ -59,7 +64,7 @@ export function derivedUuid(...parts) {
     const x = b.toString('hex');
     return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`;
 }
-function parseRequest(input) {
+function parseRequest(input, allowed) {
     if (!isObject(input))
         bad('request must be an object');
     for (const key of Object.keys(input))
@@ -72,10 +77,10 @@ function parseRequest(input) {
         bad('logtoOrganisationId is invalid');
     if (typeof organisationName !== 'string' || organisationName.length === 0 || organisationName.length > 200 || organisationName !== organisationName.trim() || CONTROL.test(organisationName))
         bad('organisationName is invalid');
-    if (!Array.isArray(products) || products.length < 1 || products.length > 3)
-        bad('products must list one to three products');
-    if (!products.every((p) => ONBOARDING_APPLICATIONS.includes(p)))
-        bad('products must be desk, field or academy');
+    if (!Array.isArray(products) || products.length < 1 || products.length > allowed.length)
+        bad(`products must list one to ${allowed.length} products`);
+    if (!products.every((p) => allowed.includes(p)))
+        bad(`products must be ${allowed.join(', ')}`);
     if (new Set(products).size !== products.length)
         bad('products must be distinct');
     let accounts;
@@ -138,13 +143,15 @@ function assertOwner(owner) {
 }
 export class OnboardingService {
     deps;
+    allowed;
     constructor(deps) {
         this.deps = deps;
+        this.allowed = deps.scheduledEnabled === true ? ONBOARDING_APPLICATIONS : LEGACY_ONBOARDING_APPLICATIONS;
     }
     /** Starts an onboarding. Calling it again with the same key and request returns the same record and writes nothing. */
     async start(owner, input) {
         assertOwner(owner);
-        const request = parseRequest(input);
+        const request = parseRequest(input, this.allowed);
         const store = this.deps.store;
         const digest = requestDigest(owner.logtoSubject, request);
         const existing = await store.findByKey(request.idempotencyKey);
@@ -187,7 +194,7 @@ export class OnboardingService {
             return row;
         if (row.state !== 'pending')
             throw new OnboardingError('invalid_state', `owner proof cannot be recorded while ${row.state}`);
-        const digest = await this.deps.ownerProof.verify({ onboardingId: row.id, logtoSubject: owner.logtoSubject, evidence });
+        const digest = await this.deps.ownerProof.verify({ onboardingId: row.id, logtoSubject: owner.logtoSubject, logtoOrganisationId: row.logtoOrganisationId, evidence });
         if (typeof digest !== 'string' || !DIGEST.test(digest))
             throw new OnboardingError('owner_proof_rejected', 'owner identity proof was not accepted');
         return this.transition(row, { to: 'verified', ownerProofDigest: digest }, { actorSubject: owner.logtoSubject, requestId: derivedUuid('request', row.id, 'owner-proof', digest) });
@@ -197,7 +204,7 @@ export class OnboardingService {
      * The request must be supplied again: its digest is checked, and the assertions are verified at each call. */
     async provision(operator, input) {
         assertOperator(operator);
-        const request = parseRequest(input);
+        const request = parseRequest(input, this.allowed);
         let row = await this.requireByKey(request.idempotencyKey);
         if (requestDigest(row.ownerLogtoSubject, request) !== row.requestDigest)
             throw new OnboardingError('idempotency_conflict', 'request differs from the stored onboarding');

@@ -2,9 +2,11 @@
 
 > Owner decisions 2026-12-09: the contract is central-pairing/1, matching the Front Desk plugin on main. The pairing response does NOT carry the per-site secret. The operator provisions the secret with `provisionSiteSecret` (shown once, only its hash is stored), then the site owner pairs with a code. Pairing only binds a provisioned site; it never creates a secret. The plugin still needs the eight signed response fields and HMAC signature headers (not built here).
 
-Status: receiver side built and tested offline. Not mounted in `server.mjs`. No live exchange has run.
-Code: `apps/control-api/src/front-desk-pairing.mjs` (handler and in-memory store), `front-desk-pairing-pg.mjs` (Postgres
-store, migration `migrations/0031_front_desk_sites.sql`). Tests: `apps/control-api/test/front-desk-pairing*.test.mjs`.
+Status: built and tested. Mounted in `server.mjs` only when `TITAN_FRONT_DESK_PAIRING_ENABLED=1` (off by default). No
+live exchange has run.
+Code: `apps/control-api/src/front-desk-pairing.mjs` (handler, operator steps, in-memory store), `front-desk-pairing-pg.mjs`
+(Postgres store, migrations 0031, 0032, 0037), `front-desk-pairing-mount.mjs` (settings and startup checks). Tests:
+`apps/control-api/test/front-desk-*.test.mjs`, `tests/sql/front_desk_pairing_grants.sql`.
 Identity rules: `FRONT_DESK_COMPANY_IDENTITY_MAPPING.md` (issue #186).
 
 ## Contract (settled 2026-12-09)
@@ -72,18 +74,68 @@ migration defaults it to `free`.
 Errors: 400 for bad headers, 401 for a missing, wrong or revoked credential, 409 for a replayed nonce, 503 when the
 stored plan is unknown.
 
+## Operator steps
+
+All are functions in `front-desk-pairing.mjs`, called with the Postgres store. Each takes the site id and the company
+(`organisation_id`), and refuses a site of another company.
+
+- `provisionSiteSecret`: creates the site and returns its secret once. Only the SHA-256 is stored.
+- `rotateSiteSecret`: returns a new secret once and stores only its hash. The old secret stops working at once: the
+  entitlement endpoint answers 401 and pairing answers 503 until the new secret is in the secrets file. Put the new secret
+  in the site's `wp-config.php` and in the secrets file. A revoked site cannot be rotated.
+- `revokeSite`: disconnects a site. Status becomes `revoked` and the secret hash is cleared, so entitlements answer 401
+  and pairing answers 403 without using the code. Revocation is final for that site id: it cannot be paired, rotated or
+  provisioned again. Remove the site from the secrets file too.
+- `mintPairingCode`: one single-use code for a company.
+
+## Database access (migration 0037)
+
+The store runs every statement inside `SET LOCAL ROLE titan_front_desk_pairing` (NOLOGIN, NOINHERIT). The service login
+`titan_central_app` is a member and holds no privilege on the tables itself. Row-level security is enabled and forced on
+all three tables, and PUBLIC has no access.
+
+| Table | The role may | The role may not |
+| --- | --- | --- |
+| `front_desk_sites` | read; insert `provisioned` rows; update status, paired, rotated, revoked and secret hash of a live row | change company, plan level or site id; delete; touch a revoked row |
+| `front_desk_pairing_codes` | read; insert unconsumed codes valid at most 24 h; mark a code consumed once | un-consume; delete |
+| `front_desk_request_nonces` | read; insert; delete expired keys | delete a live key |
+
+A site is looked up by its id before any company is known, as with Central browser sessions (0019), so reads are not
+filtered by company. The company check is in the queries: every update matches the site id and the company.
+
+## Settings (deploy/env.example)
+
+| Variable | Required when on | Meaning |
+| --- | --- | --- |
+| `TITAN_FRONT_DESK_PAIRING_ENABLED` | | `1` mounts both routes. Unset or `0` is off. Anything else fails startup. |
+| `TITAN_FRONT_DESK_FEATURE_ENDPOINT` | yes | https URL returned to the plugin. No credentials, port, query or fragment. |
+| `TITAN_FRONT_DESK_OPERATIONS` | yes | Comma-separated operations signed into the pairing reply, for example `chat,bookings`. |
+| `TITAN_FRONT_DESK_SITE_SECRETS_FILE` | yes | Path to a JSON file `{"<site id>": "<64 hex secret>"}`, owned by the service user, `chmod 600`. Read on each pairing, so a rotation needs no restart. |
+| `TITAN_FRONT_DESK_RESPONSE_LIFETIME_SECONDS` | no | Lifetime of the signed reply, 1 to 3600, default 600. |
+
+The database is the main Central pool (`TITAN_CENTRAL_DATABASE_URL`). With the flag on, startup stops with one message
+naming every missing or invalid setting. It also stops if the secrets file cannot be read, is not valid, or can be read
+by group or other users, or if the service login cannot switch to `titan_front_desk_pairing` and read the three tables.
+
 ## Verification
 
 - `front-desk-pairing.test.mjs`: pairing, single use, expiry, unknown code, site mismatch, company change, rotation,
   replay, stale timestamp, bad contract or nonce, extra fields, body and method limits, per-site entitlements, rate
   limits, https-only endpoint, logs without code or secret. 
-- `front-desk-pairing-pg.test.mjs`: Postgres store against migration 0031 (single use, rotation, company change not
-  burning the code, expiry, nonce once). Skipped unless `FRONT_DESK_TEST_DATABASE_URL` is set. It passed against a
-  throwaway PostgreSQL 16 database with migration 0031 applied.
+- `front-desk-site-lifecycle.test.mjs`: rotate and revoke, old secret refused, other company refused, revocation final.
+- `front-desk-pairing-mount.test.mjs`: off by default, every missing setting named, unsafe secrets file refused, database
+  not ready refused, every store statement inside the role, end to end pair, rotate and revoke, server wiring.
+- `front-desk-pairing-pg.test.mjs`: Postgres store (single use, company change not burning the code, expiry, nonce once,
+  rotate, revoke, no direct privilege for the login). CI runs it on a migrated database `titan_stores_ci`, logged in as
+  `titan_central_app`. Skipped locally unless `FRONT_DESK_TEST_DATABASE_URL` is set.
+- `tests/sql/front_desk_pairing_grants.sql`: role, membership, forced RLS, column grants and each refused write.
+  CI runs it against the migrated database.
 
 ## Not done (owner or later work)
 
-- Mounting the routes in `server.mjs`, and the grants and row-level security for the Postgres store role.
-- A revoke (disconnect) route. The site state is in the table; no handler sets it yet.
+- An admin screen or command for the operator steps. Today they are functions only.
+- The nginx proxy has no location for `/api/tzfd/` yet, and behind the proxy the per-address limit sees one address.
+  Add the location and a proxy rate limit before switching the flag on.
+- Recovery of a revoked site id, and site transfer between companies, are owner decisions.
 - Live staging pairing and entitlements test, which needs the hosted endpoint and the plugin on the agreed contract.
 - Minting codes from an admin screen. The owner decides who mints codes and how they are shown to the site owner.

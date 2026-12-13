@@ -1,6 +1,6 @@
 # Product registry and integration contracts (issue #29)
 
-Status: **partial**. The registry is validated at Titan Central API startup and feeds the admin plans view. The health and version probes exist as an interface and are not scheduled. The per-product request/response contracts are **DRAFT**. Renaming legacy ids and migrating records are **not done**.
+Status: **partial**. The registry is validated at Titan Central API startup and feeds the admin plans view. The health and version probes run from the support console overview when `TITAN_SUPPORT_PRODUCT_PROBES=1` (off by default); they are not scheduled otherwise. The per-product request/response contracts are **DRAFT**. Renaming legacy ids and migrating records are **not done**.
 
 ## Scope and limits
 
@@ -61,7 +61,7 @@ Rules: the three legacy origins are set together or not at all; Scheduled is ind
 - `GET /v1/admin/oidc/plans` adds `productId`, `legacyId` and `displayName` to each application entry. Origins come only from the registry. The response still reports `registrationStatus: not_registered`.
 - Access checks in `access.ts` are **unchanged**. They still take legacy ids (`field`, `desk`, `academy`).
 
-## Health and version probes (interface only)
+## Health and version probes
 
 `packages/control-plane/src/product-probe.ts`, `probeProduct(product, { fetch, timeoutMs, maxBodyBytes })`.
 
@@ -70,6 +70,7 @@ Rules: the three legacy origins are set together or not at all; Scheduled is ind
 - Failures are reason codes: `not_configured`, `timeout`, `network_error`, `redirect`, `http_status`, `body_too_large`, `invalid_body`, `health_not_ok`, `contract_incompatible`. Remote error text is never returned.
 - A product with no validated origin is never fetched.
 - The probe result is informational. It is not read by access checks, entitlements or the plans. A failing probe reports `healthy: false` and changes nothing else. Tests cover this.
+- Runtime caller: the support console overview (`apps/control-api/src/support-product-status.mjs`), only when `TITAN_SUPPORT_PRODUCT_PROBES=1`, and only after the support role, grant and audit checks pass. It probes on each overview read with a 600 ms per-request timeout. See `docs/SUPPORT_CONSOLE.md`.
 
 ## Legacy-to-canonical mapping
 
@@ -89,13 +90,13 @@ Rules: the three legacy origins are set together or not at all; Scheduled is ind
 - **Migrating existing records.** No data is moved. A migration needs a written plan, a dual-read window, and a backfill that the owning products verify.
 - **Verifying tenant keys (owning products).** Sorted must confirm `account_id`, Supercharged must confirm `company_account_id`, and LMS must confirm `companyRef`, each for its own accounts. Central cannot check these from this repository. Until then the keys stay assumptions and no cross-tenant check is backed by a verified key.
 - **Per-product contracts.** Request/response shapes, auth flows (client-credentials audience per product) and the health/version paths are **DRAFT**. They must be agreed with each product's repository owner before they are treated as stable.
-- **Scheduling probes.** Nothing calls `probeProduct` at runtime yet. Deciding where probe results are shown, and how often they run, is a product decision.
+- **Scheduling probes.** `probeProduct` runs only on a support overview read, when `TITAN_SUPPORT_PRODUCT_PROBES=1`. A background schedule, a cache, and showing probe results anywhere else are product decisions.
 - **Product calls.** Nothing in Central calls product service endpoints for data yet.
 - **Product-side verification.** None of this has been checked against the Sorted, Supercharged or Skilled code, which is not attached to this session.
 
 ## Acceptance criteria status (issue #29)
 
-- Central registers and inspects each product from trusted configuration: **partially met**. Origins load and validate at startup and feed the plans view. Probes exist but are not scheduled, and nothing is inspected live.
+- Central registers and inspects each product from trusted configuration: **partially met**. Origins load and validate at startup and feed the plans view. Live inspection runs from the support console when `TITAN_SUPPORT_PRODUCT_PROBES=1` (off by default); the product repositories do not serve the DRAFT probe paths yet, so it has not been run against a live product.
 - Distinct audience and documented contract per product: **partially met**. Audiences are distinct. Contracts are DRAFT and unverified against the product repositories.
 - Tenant and account mapping verified by the owning product: **not met**. The keys are assumptions only.
 - Unknown products, duplicate IDs/origins, untrusted origins and cross-tenant requests rejected: **met for the registry and startup**, covered by `packages/control-plane/test/product-registry.test.mjs` and `apps/control-api/test/product-registry-config.test.mjs`. Cross-tenant rejection is a pure check (`checkTenantReference`) and is not yet enforced on any product request path.
@@ -106,7 +107,7 @@ Rules: the three legacy origins are set together or not at all; Scheduled is ind
 | Contract | Version | Status |
 | --- | --- | --- |
 | Registry module (`product-registry.ts`) | `0.1.0` | Implemented, validated at startup |
-| Probe module (`product-probe.ts`) | `0.1.0` | Implemented, not scheduled |
+| Probe module (`product-probe.ts`) | `0.1.0` | Implemented, called by the support console when enabled |
 | Per-product draft contract (`sorted`, `supercharged`, `lms`, `scheduled`) | `0.1.0-draft` | DRAFT, unverified |
 
 A product whose configured contract version differs from `0.1.0-draft` is reported as `contract_version_mismatch` (inspection) or `contract_incompatible` (probe). A product that reports a different version is not authorised by this registry.

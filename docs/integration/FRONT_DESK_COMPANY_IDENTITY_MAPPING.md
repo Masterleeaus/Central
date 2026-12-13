@@ -1,7 +1,9 @@
 # Front Desk to Central company identity mapping (contract, issue #186)
 
-Status: contract and code for the receiver side. Code: `apps/control-api/src/front-desk-company-mapping.mjs`. Tests:
-`apps/control-api/test/front-desk-company-mapping.test.mjs`. Related: Central #82, #103, #152, #189; Front Desk #285, #347.
+Status: contract and code for the receiver side. Code: `apps/control-api/src/front-desk-company-mapping.mjs` (identifiers,
+binding, tenant context) and `apps/control-api/src/front-desk-pairing.mjs` (`rotateSiteSecret`, `revokeSite`). Tests:
+`apps/control-api/test/front-desk-company-mapping.test.mjs`, `apps/control-api/test/front-desk-site-lifecycle.test.mjs`,
+`tests/sql/front_desk_pairing_grants.sql` (CI, real PostgreSQL). Related: Central #82, #103, #152, #189; Front Desk #285, #347.
 
 ## 1. The rule
 
@@ -31,16 +33,19 @@ The UUID that comes out of step 2 is the value used from then on. It is not buil
 
 ## 4. Site binding
 
-- Central holds one row per site: `site_id` to `organisation_id` (UUID), with `status` (`active` or `revoked`) and
-  `revoked_at`. Migration `migrations/0031_front_desk_sites.sql` defines the site, pairing code and request nonce tables. It grants nothing to any role.
+- Central holds one row per site (`titan.front_desk_sites`): `site_id` to `organisation_id` (UUID), with `status`
+  (`provisioned`, `active` or `revoked`), the SHA-256 of the site secret (`secret_sha256`, present only while
+  provisioned or active), `rotated_at` and `revoked_at`. Migrations `0031_front_desk_sites.sql` and
+  `0032_front_desk_site_provisioning.sql` define it. They grant nothing to any role.
 - Each site has at most one active company. Many sites may belong to one company (one company, several sites).
 - The plugin holds the same `site_id` and the company UUID it was paired with. The plugin never stores the Central
   company UUID as its own `company_id`.
 - The hosted adapter stores the canonical UUID next to the local integer, keyed by site. It does not rewrite the local
   integer (section 7).
 
-Receiver rule (`resolveRequestCompany`): load the binding for the request's site id. Refuse when it is missing,
-revoked, for another site, or holds a value that is not a UUID. If the request names a company, it must equal the
+Receiver rule (`resolveRequestCompany`): load the binding for the request's site id. Refuse when it is missing, not
+`active` (a provisioned site that is not paired yet is refused with `revoked_mapping` too), for another site, or holds a
+value that is not a UUID. If the request names a company, it must equal the
 binding's UUID. An integer named in the request is refused with `site_local_id_not_company`.
 
 ## 5. Tenant context contract `tzfd-tenant-context/1`
@@ -55,30 +60,77 @@ Central (or the hosted adapter) issues a signed context for one site. Its fields
 | `companyId` | Canonical company UUID. An integer is refused. |
 | `issuedAt`, `expiresAt` | UTC instants ending in `Z`. Lifetime at most 300 seconds. Clock skew allowed 60 seconds. |
 | `nonce` | 32 lower-case hex characters. Single use for the site until `expiresAt`. |
+| `scope` | What the context allows. Tokens separated by one space, sorted, no duplicates, at least one (section 5.1). |
 
 Signature: HMAC-SHA256, lower-case hex, over the canonical JSON of the context (the signing format in `docs/EVENTS.md`,
 Signing), keyed with that site's secret (the same per-site secret as pairing, issue #189). The verifier checks, in
-order: shape, contract, company id, audience, site, signature (constant time), time window, nonce replay. The nonce
-is recorded only after every other check passes.
+order: shape, contract, company id, audience, site, signature (constant time), scope, time window, nonce replay. The
+nonce is recorded only after every other check passes. A context without `scope`, or with any extra field, is refused
+as `invalid_context`.
 
 Refusal reasons: `invalid_site`, `invalid_context`, `unsupported_contract`, `site_local_id_not_company`,
-`invalid_company`, `audience_mismatch`, `site_mismatch`, `bad_signature`, `from_future`, `expired`, `lifetime_invalid`,
-`replayed`. Refusals are returned as `{ok: false, reason}` and never change state.
+`invalid_company`, `audience_mismatch`, `site_mismatch`, `bad_signature`, `invalid_scope`, `unknown_scope`,
+`scope_not_granted`, `scope_insufficient`, `from_future`, `expired`, `lifetime_invalid`, `replayed`. Refusals are
+returned as `{ok: false, reason}` and never change state. A verified context returns `{ok, companyId, siteId, scope}`.
+
+### 5.1 Scope (least privilege)
+
+Known scopes (`TENANT_CONTEXT_SCOPES`): `entitlements.read` (the entitlements route) and `hosted.request` (the pairing
+`operations` example). No wildcard exists. The receiver passes two settings to `verifyTenantContext`:
+
+- `grantedScopes`: the scopes this site is allowed. Required, non-empty, known scopes only.
+- `requiredScope`: the one scope this request needs. Required, and it must be in `grantedScopes`.
+
+Wrong receiver settings throw (a configuration error, fail closed). For a correctly signed context:
+
+| Context scope | Result |
+| --- | --- |
+| Malformed (empty, unsorted, duplicate, wrong separator, upper case, not a string) | `invalid_scope` |
+| Holds a token that is not a known scope | `unknown_scope` |
+| Holds a known scope the site is not granted (widened) | `scope_not_granted` |
+| Does not include `requiredScope` | `scope_insufficient` |
+
+Scope is checked after the signature, so a caller without the site secret cannot learn what a site is granted. Example:
+
+```json
+{"audience":"tzfd-front-desk","companyId":"0b9e4c1a-2d3f-4a5b-8c6d-7e8f9a0b1c2d","contract":"tzfd-tenant-context/1",
+ "expiresAt":"2026-06-01T10:04:00.000Z","issuedAt":"2026-06-01T10:00:00.000Z","nonce":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+ "scope":"hosted.request","siteId":"site-one"}
+```
+
+`scope` was added to `tzfd-tenant-context/1` before any issuer or route exists, so no live context lacks it.
+
+TO DECIDE (owner): which scopes each site or plan level is granted, where the grant is stored, and whether the two
+scope names are final once Front Desk (#285, #347) agrees the hosted operations.
 
 ## 6. Lifecycle of a site binding
 
-| Event | Result |
-| --- | --- |
-| Connect (first pairing) | `planSiteBinding` returns `create`. A binding and a per-site secret are created. |
-| Re-pair, same company | `rotate`. A new secret replaces the old one. The old secret stops verifying. |
-| Company change | `company_change_required`. Refused. The owner must disconnect first. Any reassignment is an explicit owner action, not a re-pair. |
-| Disconnect | Binding status becomes `revoked` and the secret is cleared. Local bookings, customers and integer ids stay as they are. |
-| Key rotation | Same as re-pair (`rotate`). No change to the binding. |
-| Plugin upgrade or downgrade | The binding and ids do not change. Contract versions are negotiated; an unknown version is refused. |
-| Recovery | After a revoke, a new pairing code creates a new binding (`create`). The old context and nonces expire. |
+This is what the code does today. Pairing is `front-desk-pairing.mjs` (issue #189); rotation and disconnect are
+`rotateSiteSecret` and `revokeSite` in the same file, operator functions with no route. The pairing and entitlement
+routes are mounted only with `TITAN_FRONT_DESK_PAIRING_ENABLED=1`.
 
-Company change, the recovery route for a lost secret, and retention of revoked rows are owner decisions. Their defaults
-above are recorded here until the owner decides.
+| Event | What the code does |
+| --- | --- |
+| Provision (operator) | `provisionSiteSecret` creates the row as `provisioned`, already bound to one company, and returns the site secret once. Only its SHA-256 is stored. A site id that already has a row (any status) is refused. |
+| Connect (first pairing) | A single-use code minted for the same company moves the site to `active`. Pairing never creates, rotates or returns a secret. A code for another company gets 409 `company_change_required` and the code is not used up. |
+| Re-pair, same company | Allowed while `active`. `planSiteBinding` returns `rotate` (name kept for the log); nothing changes but the used code. The secret stays the same. |
+| Company change | Refused with 409 `company_change_required`. No function moves a site to another company. |
+| Key rotation | `rotateSiteSecret` (provisioned or active site, same company) returns a new secret once, replaces the stored hash and sets `rotated_at`. The old secret stops at once: entitlements answer 401, tenant contexts fail `bad_signature`, and pairing answers 503 `secret_unavailable` until the signing config holds the new secret. Binding and company do not change. |
+| Disconnect | `revokeSite` (provisioned or active site, same company) sets `revoked`, clears the secret hash and sets `revoked_at`. The binding then resolves to `revoked_mapping`, pairing is refused and entitlements answer 401. Returns `false` for an unknown site, another company's site or one already revoked. Local bookings, customers and integer ids are not touched. |
+| Plugin upgrade or downgrade | The binding and ids do not change. Contract strings are matched exactly (`central-pairing/1`, `tzfd-entitlements/1`, `tzfd-tenant-context/1`). There is no version negotiation: an unknown version is refused. |
+| Recovery | A lost secret on a live site: `rotateSiteSecret`. A revoked site: no code path. It cannot be paired, rotated or provisioned again under the same site id. |
+
+Both lifecycle functions take the caller's company UUID (from a verified Central session) and change a site only when it
+is bound to that company. An integer company id is refused.
+
+TO DECIDE (owner), not built:
+
+- Which company may claim a site, and who may provision, rotate or revoke one (owner, operator or both).
+- Company change: whether a site may ever move to another company, and how (disconnect then re-provision, or a reviewed
+  reassignment).
+- Recovery after a revoke: whether a revoked site id can be provisioned again, and for which company.
+- How long revoked rows are kept.
+- How the plugin receives a rotated secret (the operator enters it today, as at provisioning).
 
 ## 7. Local identity is kept
 
@@ -92,7 +144,9 @@ above are recorded here until the owner decides.
 
 `apps/control-api/test/front-desk-company-mapping.test.mjs` covers:
 
-- valid mapping and a valid signed context resolving to the UUID;
+- valid mapping and a valid signed context resolving to the UUID and its scope;
+- scope: missing, malformed, unknown, widened beyond the grant, not covering the request, checked after the signature,
+  and receiver settings that are missing or unknown;
 - wrong company (`company_mismatch`), and an altered company id that breaks the signature;
 - cross-site access (a context for another site, and a binding for another site);
 - missing mapping and revoked mapping;
@@ -103,9 +157,14 @@ above are recorded here until the owner decides.
 - company change refused on re-pair;
 - a verifier with no usable secret refuses to run.
 
+`apps/control-api/test/front-desk-site-lifecycle.test.mjs` covers rotation (new secret once, hash only, old secret
+refused), revoke (then refused, revocation final) and refusal for another company. `tests/sql/front_desk_pairing_grants.sql`
+checks the database role, grants and row-level security in CI (migration 0037).
+
 ## 9. Not done here
 
 - The migration does not create grants or row-level security. The owner must approve the role that reads it.
-- No route is mounted. The pairing route (issue #189) uses this contract once mounted.
+- No route is mounted. The pairing route (issue #189) uses this contract once mounted. No rotate or revoke route exists.
+- No issuer for `tzfd-tenant-context/1` exists yet; only the verifier.
 - The Front Desk plugin's `central-pairing/1` wire format and this `tzfd-tenant-context/1` context are not the same
   contract. The plugin side must be aligned before a live exchange (see `docs/integration/` and issue #189).

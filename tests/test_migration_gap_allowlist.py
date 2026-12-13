@@ -21,7 +21,12 @@ NAME_RE = re.compile(r'^(\d{4})_[A-Za-z0-9_-]+\.sql$')
 
 # OWNER DECISION NEEDED: whether 0029 is filled or stays retired. Do not add a file at 0029 or
 # renumber any migration until the migration ledger has been checked (see the audit document).
-KNOWN_GAPS = frozenset({29})
+# 0038 was reserved for the company identity work (#186), which needed no migration; retired, never used
+# (database/README.md).
+KNOWN_GAPS = frozenset({29, 38})
+
+# No numbers are reserved for parallel changes now.
+RESERVED_IN_FLIGHT = frozenset()
 
 
 def read_versions():
@@ -56,7 +61,7 @@ class MigrationGapAllowlistTests(unittest.TestCase):
 
     def test_no_gap_outside_the_allowlist(self):
         gaps = find_gaps(self.versions)
-        new_gaps = [g for g in gaps if g not in KNOWN_GAPS]
+        new_gaps = [g for g in gaps if g not in KNOWN_GAPS and g not in RESERVED_IN_FLIGHT]
         self.assertEqual(new_gaps, [], f'new gap in migrations/ (not allow-listed): {new_gaps}')
 
     def test_allowlisted_gaps_are_still_gaps(self):

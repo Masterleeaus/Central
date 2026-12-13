@@ -151,6 +151,34 @@ await a reviewed transactional migration plan. Never silently
 rename `titan.identities.state` to `status`, treat unrelated
 UUIDs as equal or autoapprove legacy links.
 
+## State versus status map (issue #182)
+
+The legacy chain (`migrations/`) names lifecycle columns `state`. The canonical chain (`database/migrations/`)
+names them `status`. The values below are copied from the CHECK constraints in the file that defines each column last.
+`tests/test_state_status_map.py` reads those constraints and fails if this table drifts from them.
+
+| Legacy column | Legacy values (file) | Canonical column | Canonical values (file) | Rule |
+| --- | --- | --- | --- | --- |
+| `titan.identities.state` | active, blocked (0001) | `titan.identities.status` | active, blocked (0001) | Rename only. Same values. |
+| `titan.organisations.state` | active, suspended (0001) | `titan.companies.status` | active, suspended, closed (0001) | Same value kept. `closed` exists only in canonical. The organisation id maps to a company id only through a `verified` row in `titan.central_legacy_company_links`; ids are never copied. |
+| `titan.memberships.state` | active, invited, suspended, revoked (0001) | `titan.company_memberships.status` | active, invited, suspended, revoked (0001) | Same values. |
+| `titan.entitlements.state` | active, trialing, paused, expired, revoked (0001) | `titan.application_entitlements.status` | active, trialing, paused, expired, revoked (0001) | Same values. Application ids map `field` to `sorted`, `desk` to `supercharged`, `academy` to `lms`. |
+| `titan.local_account_links.state` | verified, revoked (0001) | `titan.application_user_links.status` | verified, revoked (0001) | Same values. |
+| none | none | `titan.central_legacy_company_links.status` | pending, verified, revoked (0003) | New mapping table. Only `verified` gives access. |
+
+Legacy lifecycle columns with no canonical table yet. They stay in the legacy chain until their owner moves them:
+
+| Legacy column | Values (file) |
+| --- | --- |
+| `titan.outbox_events.status` | pending, published, dead (0012) |
+| `titan.link_reviews.state` | open, approved, rejected (0018) |
+| `titan.billing_subscriptions.state` | trial, active, grace, cancelled, refunded, expired (0015) |
+| `titan.onboardings.state` | pending, verified, provisioned, failed (0017) |
+| `titan.front_desk_sites.status` | provisioned, active, revoked (0032) |
+
+Backfill checks for these columns are in `tools/plan_company_backfill.py` and `tools/audit_company_reconciliation.py`.
+The cutover and rollback plan, and a backfill run on staging data, are still open (owner).
+
 ## Read-only company reconciliation audit — Pass 14
 
 Before approving any company/identity migration, run the standalone audit
@@ -518,3 +546,9 @@ Issue #188 asked whether 0029 was reserved, retired or lost. Findings from git h
 Decision: 0029 is retired and stays unused. Applied migrations are not renumbered. `tests/test_migrate.py` fails on any gap or duplicate in `migrations/` other than the retired 0029.
 
 Owner check still needed: any shared environment where a 0029 row was written to `public.schema_migrations` from the `950d558` file. The runner refuses such a ledger (applied version without a file), so that environment needs a reviewed ledger repair. This repository cannot see those databases.
+
+## Migration number 0038 (retired, 2026-12-13)
+
+0038 was set aside for the Front Desk company identity work (issue #186) while four branches were built side by side.
+That work needed no migration, and 0039 to 0041 were already written against their numbers, so 0038 is retired and
+stays unused, like 0029. No file for 0038 was ever committed or applied.

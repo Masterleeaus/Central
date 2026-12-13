@@ -6,7 +6,7 @@
  * Signing needs config: operations (a non-empty list) and secretForSite(siteId). Without both, pairing is refused
  * before any code is consumed (fail closed).
  * Company identity rules: docs/integration/FRONT_DESK_COMPANY_IDENTITY_MAPPING.md (issue #186).
- * Not mounted by server.mjs: the store adapter, the feature endpoint and the owner's go-live steps are separate. */
+ * Mounted by server.mjs only when TITAN_FRONT_DESK_PAIRING_ENABLED=1 (front-desk-pairing-mount.mjs). */
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import {createRateLimiter} from './rate-limit.mjs';
 import {isCompanyUuid,isSiteId,planSiteBinding} from './front-desk-company-mapping.mjs';
@@ -217,6 +217,32 @@ export async function provisionSiteSecret({store,siteId,organisationId,random=ra
  return secret;
 }
 
+/** Operator step: issues a new secret for a provisioned or active site of this company and returns it ONCE.
+ * Only the SHA-256 is stored, and the old secret stops working at once (entitlements and pairing both check the hash).
+ * The operator replaces the secret in the site's secret store and in Central's site secrets file. A revoked site
+ * cannot be rotated. */
+export async function rotateSiteSecret({store,siteId,organisationId,nowMs=Date.now(),random=randomBytes}={}){
+ if(!isSiteId(siteId))throw new TypeError('invalid site id');
+ if(!isCompanyUuid(organisationId))throw new TypeError('invalid Central company id');
+ if(typeof store?.rotateSiteSecret!=='function')throw new TypeError('front desk store required');
+ const secret=random(32).toString('hex');
+ const ok=await store.rotateSiteSecret({siteId,organisationId,secretSha256:sha256(secret),nowMs});
+ if(!ok)throw new Error('site not found for this company, or revoked');
+ return secret;
+}
+
+/** Operator step: revokes (disconnects) a provisioned or active site of this company. The secret hash is cleared, so
+ * the entitlement endpoint and pairing refuse the site from then on. Revocation is final: the site id cannot be paired
+ * or rotated again. */
+export async function revokeSite({store,siteId,organisationId,nowMs=Date.now()}={}){
+ if(!isSiteId(siteId))throw new TypeError('invalid site id');
+ if(!isCompanyUuid(organisationId))throw new TypeError('invalid Central company id');
+ if(typeof store?.revokeSite!=='function')throw new TypeError('front desk store required');
+ const ok=await store.revokeSite({siteId,organisationId,nowMs});
+ if(!ok)throw new Error('site not found for this company, or already revoked');
+ return true;
+}
+
 /** Mints one single-use pairing code for a business account. Returns the code once; only its hash is stored. */
 export async function mintPairingCode({store,organisationId,ttlSeconds=PAIRING_CODE_TTL_SECONDS,nowMs=Date.now(),
  random=randomBytes,createCode}={}){
@@ -257,6 +283,18 @@ export function createMemoryFrontDeskStore(){
    if(!s||s.status==='revoked'||s.organisationId!==organisationId||s.secretSha256!==secretSha256)return false;
    c.consumed=true;c.siteId=siteId;
    sites.set(siteId,{...s,status:'active',pairedAt:s.pairedAt??nowMs});
+   return true;
+  },
+  async revokeSite({siteId,organisationId,nowMs}){
+   const s=sites.get(siteId);
+   if(!s||s.organisationId!==organisationId||s.status==='revoked')return false;
+   sites.set(siteId,{...s,status:'revoked',secretSha256:null,revokedAt:nowMs});
+   return true;
+  },
+  async rotateSiteSecret({siteId,organisationId,secretSha256,nowMs}){
+   const s=sites.get(siteId);
+   if(!s||s.organisationId!==organisationId||s.status==='revoked'||s.secretSha256===secretSha256)return false;
+   sites.set(siteId,{...s,secretSha256,rotatedAt:nowMs});
    return true;
   },
   /** Test store keeps every key. A real store prunes keys after expiresAtMs. */

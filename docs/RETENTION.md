@@ -3,7 +3,7 @@
 Status: PARTLY DECIDED. Owner decision: **1 year (365 days)** for audit rows (section 1) and activity history (section 6).
 Nothing else in this document is settled policy. Items marked **TO DECIDE**
 need a legal, privacy or owner decision before they are implemented or relied on. Items marked **CURRENT** describe
-behaviour that the code already has. A purge job exists (`tools/retention_purge.py`, migration 0028, issue #16). It is dry-run by default, uses a 365-day cutoff by default, exports rows to a file before any delete, and has not been run against any database.
+behaviour that the code already has. A purge job exists (`tools/retention_purge.py`, migrations 0028 and 0041, issue #16). It is dry-run by default, uses a 365-day cutoff by default, exports rows before any delete (to the `titan.retention_exports` table, owner decision 2026-11-18, or to a file), and has not been run against any live database.
 
 ## Scope
 
@@ -24,7 +24,11 @@ Each provisioning write records `request_id`, `actor_subject` (the Logto subject
   erasure request can be honoured by pseudonymisation rather than deletion while the audit duty runs.
 - **DECIDED (owner):** audit rows are exported to a file before any delete. `tools/retention_purge.py --execute`
   requires `--export-dir` and writes every eligible row to a new 0600 CSV file before its first DELETE.
-- **TO DECIDE (owner):** whether those export files are moved to an external store, and how long they are kept.
+- **DECIDED (owner, 2026-11-18):** the export goes to a database table, `titan.retention_exports` (migration 0041).
+  `--execute --export-table` moves a minimised copy of each row into it and deletes the row in the same
+  transaction (section 7). The file export (`--export-dir`) is kept as an option.
+- **TO DECIDE (owner):** how long export rows are kept, and how long any export files are kept. Nothing deletes
+  export rows today.
 
 Access decisions (allow and deny) are also written to `titan.activity_events` (section 6), one row each. They
 are still in the service log (section 3). Their retention period is the same as for audit rows above: **1 year**
@@ -103,7 +107,8 @@ are still in the service log (section 3). Their retention period is the same as 
 - **Proposed:** a purge run by the owner, outside the application, that removes rows older than the retention period. It must be the only path that deletes rows, must be bounded in batches, and must be recorded. Section 7 describes the job that implements this. It is not run.
 - **DECIDED (owner):** retention period of **1 year**, the same as section 1. Rows are exported to a file before the purge deletes them (section 7). The owner did not state the point
   from which the year is counted; that detail is still open.
-- **TO DECIDE (owner):** whether activity export is needed (for example to a customer's own store) and in what format. The current reader returns one organisation's events, newest first, in pages of 100, and is the basis for any export.
+- **DECIDED (owner, 2026-11-18):** the retention export goes to the database table `titan.retention_exports` (section 7).
+- **TO DECIDE (owner):** whether a separate customer-facing export is needed (for example to a customer's own store) and in what format. The current reader returns one organisation's events, newest first, in pages of 100, and is the basis for any such export.
 - **TO DECIDE (owner):** which roles may read activity. Tenant users should see events their role permits. Support operators should see only what their role permits, and each read should be audited. No operator read path exists yet.
 
 ## 7. Purge job (issue #16)
@@ -118,6 +123,28 @@ are still in the service log (section 3). Their retention period is the same as 
 - **Review:** review the carve-out before applying the migration to any database.
 - Rollback for the migration: `database/retention/rollback_0028.sql`.
 
+## 8. Export table (migration 0041, owner decision 2026-11-18)
+
+- **CURRENT (implemented, not run on a live database):** `tools/retention_purge.py --execute --export-table` calls
+  `titan.retention_export_batch` once per batch. In one transaction, as `titan_retention_purger`, the function copies
+  each row older than the cutoff into `titan.retention_exports` and deletes it. If the copied and deleted counts differ,
+  or a row was already exported, the transaction rolls back and nothing is deleted.
+- **Minimised, like `access-audit.mjs`:** a subject actor (`activity_events.actor_id`, `provisioning_audit.actor_subject`)
+  is kept only as `actor_hash`, the first 32 hex characters of sha256(salt + ':' + subject), the same hash as the access
+  log. The salt is `TITAN_ACCESS_AUDIT_SALT` and must be at least 32 characters. Service actor names are kept.
+  `command_digest` is kept only as its sha256. The free-text `reason` is dropped; only whether it was present is kept.
+  A CHECK refuses an export record that carries the raw keys.
+- **Kept:** source table and key, time, organisation (activity rows), action, target, source product, outcome,
+  correlation id, the already-redacted detail object, and provenance (`recorded_by`, `exported_by`).
+- **Access:** append-only (no UPDATE, DELETE or TRUNCATE for any role, enforced by a trigger), FORCE row-level security.
+  The purger may only insert. A new NOLOGIN role `titan_retention_export_reader` may read; no login is a member.
+  Tenant, trusted writer and trusted reader roles have no access.
+- **Note:** the salt reaches the database as a hex-encoded function argument. Do not run the export with
+  statement logging (`log_statement = all`) switched on, or the salt is written to the server log.
+- **CURRENT (tested):** `tests/sql/retention_export_0041.sql` (CI, real PostgreSQL) and `tests/test_retention_export_table.py`.
+- **Order:** apply 0041 only after 0037 to 0040; `tools/migrate.py` refuses a pending version below an applied one.
+- Rollback: `database/retention/rollback_0041.sql` (it drops the export table, so copy it first).
+
 ## Open items summary
 
 | Item | Owner of decision |
@@ -127,7 +154,8 @@ are still in the service log (section 3). Their retention period is the same as 
 | Whether audit rows hold personal data; pseudonymisation | Legal |
 | Whether access decisions need an audit table | Owner |
 | Longest session lifetime (revocation retention floor) | Owner |
-| Activity history export format and read roles | Owner |
+| Customer-facing activity export format and read roles; who gets `titan_retention_export_reader` | Owner |
+| How long `titan.retention_exports` rows are kept | Owner |
 | Journal retention period; central log store | Owner |
 | Proxy access-log IP retention | Legal |
 | Backup retention and erasure handling | Legal and owner |

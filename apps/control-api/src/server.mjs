@@ -32,6 +32,7 @@ import { createCentralSessionManager } from './central-session.mjs';
 import { createPostgresCentralSessionStore } from './central-session-pg.mjs';
 import { createCentralLogoutLoader } from './central-logout-loader.mjs';
 import { createCanonicalCompanySource } from './central-shared-bootstrap.mjs';
+import { createFrontDeskPairingMount } from './front-desk-pairing-mount.mjs';
 const log = createJsonLogger();
 
 /** TITAN_CONFIG_READ_PRODUCTS: comma-separated products allowed to read flags. Unset means the read endpoint is not served. */
@@ -43,7 +44,7 @@ export function readConfigProducts(env) {
   return list;
 }
 
-export async function startCentralService({env=process.env, loadPg=()=>import('pg'), fetcher, verifyToken:verifyOverride, logger=log,getCompanyName,createBrowserRouter=createCentralBrowserRouter}={}) {
+export async function startCentralService({env=process.env, loadPg=()=>import('pg'), fetcher, verifyToken:verifyOverride, logger=log,getCompanyName,createBrowserRouter=createCentralBrowserRouter,frontDeskMountOptions={}}={}) {
   const {TITAN_CENTRAL_DATABASE_URL, TITAN_OIDC_ISSUER, TITAN_OIDC_JWKS_URI, TITAN_FIELD_AUDIENCE, TITAN_DESK_AUDIENCE, TITAN_ACADEMY_AUDIENCE}=env;
   if (![TITAN_CENTRAL_DATABASE_URL,TITAN_OIDC_ISSUER,TITAN_OIDC_JWKS_URI,TITAN_FIELD_AUDIENCE,TITAN_DESK_AUDIENCE,TITAN_ACADEMY_AUDIENCE].every(Boolean)) throw Error('missing Central service configuration');
   const audiences={field:TITAN_FIELD_AUDIENCE,desk:TITAN_DESK_AUDIENCE,academy:TITAN_ACADEMY_AUDIENCE};
@@ -86,8 +87,8 @@ export async function startCentralService({env=process.env, loadPg=()=>import('p
   const flagStore=createPostgresFlagStore(pool);
   // Operator plane: null unless TITAN_OPERATOR_* is set, in which case /v1/admin/ is mounted. Invalid settings throw here.
   // Support console (issue #39): mounted only when TITAN_SUPPORT_ROLE_IDS and TITAN_SUPPORT_GRANT_KEY are both set.
-  let adminHandler, supportHandler;
-  try { ({adminHandler,supportHandler}=createOperatorPlane({env,verifyToken,metrics,logger:auditLog,fetcher,flags:{registry:flagRegistry,store:flagStore},productRegistry,pool,linkKeySets})); }
+  let adminHandler, supportHandler, onboardingHandler;
+  try { ({adminHandler,supportHandler,onboardingHandler}=createOperatorPlane({env,verifyToken,metrics,logger:auditLog,fetcher,flags:{registry:flagRegistry,store:flagStore},productRegistry,pool,linkKeySets})); }
   catch (e) { throw e; }
   // Service read endpoint: one verifier per product audience, each accepting only urn:titan-central:product:<product>.
   const readProducts=readConfigProducts(env);
@@ -121,10 +122,14 @@ export async function startCentralService({env=process.env, loadPg=()=>import('p
   const authenticateSession=logoutVault?createLogoutSessionAuthenticator({applicationId:'central',vault:logoutVault,
     loadSession:createCentralLogoutLoader({sessionManager:logoutSessions,vault:logoutVault})}):undefined;
   const globalLogout=createGlobalLogoutMount({env,pool,authenticateSession,centralSessions:logoutSessions,logger:auditLog});
-  const centralHandler=createCentralHandler({pool,verifyToken,issuer:TITAN_OIDC_ISSUER,audiences,adminHandler:adminHandler??undefined,supportHandler:supportHandler??undefined,configHandler,configEvaluationHandler,serviceDecisionHandler,globalLogoutHandler:globalLogout?.logoutHandler,logoutLandingHandler:globalLogout?.landingHandler,logger:auditLog});
+  const centralHandler=createCentralHandler({pool,verifyToken,issuer:TITAN_OIDC_ISSUER,audiences,adminHandler:adminHandler??undefined,supportHandler:supportHandler??undefined,onboardingHandler:onboardingHandler??undefined,configHandler,configEvaluationHandler,serviceDecisionHandler,globalLogoutHandler:globalLogout?.logoutHandler,logoutLandingHandler:globalLogout?.landingHandler,logger:auditLog});
+  // Front Desk pairing (issue #189): off unless TITAN_FRONT_DESK_PAIRING_ENABLED=1. When on, missing settings, an unsafe
+  // secrets file or a database without migration 0037 fail startup here, before the service listens.
+  const frontDeskHandler=await createFrontDeskPairingMount({env,pool,logger:auditLog,...frontDeskMountOptions});
   const handler=async (req,res)=>{
     res.on('finish',()=>{try{metrics.observeResponse(res.statusCode);}catch{/* ignore */}});
     if (req.method==='GET' && pathnameOf(req)==='/metrics') return serveMetrics(req,res,metrics);
+    if(frontDeskHandler && await frontDeskHandler(req,res))return;
     if(browserRouter && await browserRouter.handler(req,res))return;
     return centralHandler(req,res);
   };

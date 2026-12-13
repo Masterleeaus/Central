@@ -9,6 +9,9 @@ import {createIdTokenVerifier} from './oidc-id-token.mjs';
 import {createStateSealer,parseStateKey} from './oidc-state-crypto.mjs';
 import {createConcurrencyLimiter} from './concurrency-limit.mjs';
 import {recordActivityInOwnTransaction} from '../../../packages/control-plane/dist/index.js';
+import {createCentralCompanyAuthority} from './central-company-authority.mjs';
+import {createPostgresCompanySelectionStore} from './central-selection-pg.mjs';
+import {createCentralCompanySwitch} from './central-company-switch.mjs';
 
 function secureOrigin(value){
   if(typeof value!=='string')throw new TypeError('secure Central origin required');
@@ -48,9 +51,11 @@ export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,
     jwksUri:env.TITAN_OIDC_JWKS_URI,...(fetcher?{fetcher}:{})
   });
   const launcher=createCentralLauncherService({
-    pool,getCompanyName,destinations:settings.destinations,origin:settings.origin,idTokenVault,
+    pool,getCompanyName,destinations:settings.destinations,origin:settings.origin,idTokenVault,switchEnabled:true,
     ...(launcherStore?{sessionStore:launcherStore}:{})
   });
+  // One selection store for sign-in and company switch: both use the same one-use, browser-bound state (issue #32).
+  const selections=selectionStore??createPostgresCompanySelectionStore({pool,sealer});
   const signIn=createCentralSignInService({
     pool,sessions:launcher.sessions,issuer:env.TITAN_OIDC_ISSUER,
     clientId:env.TITAN_CENTRAL_BROWSER_CLIENT_ID,
@@ -60,9 +65,16 @@ export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,
     redirectCheck:(uri)=>({ok:uri===settings.origin+'/auth/central/callback'}),
     verifyIdToken:verifier,getCompanyName,enableCompanySelection:true,sealer,
     ...(fetcher?{fetcher}:{}),...(stateStore?{stateStore}:{}),
-    ...(selectionStore?{selectionStore}:{}),...(logger?{logger}:{}),
+    selectionStore:selections,...(logger?{logger}:{}),
     // Login outcomes go to the activity history (issue #16). Tests may inject a recorder.
     activityRecorder:activityRecorder??((input)=>recordActivityInOwnTransaction(pool,input))
+  });
+  // Company switch from the launcher (issue #44): membership-checked choice, then session rotation.
+  const authority=createCentralCompanyAuthority({pool,issuer:env.TITAN_OIDC_ISSUER,getCompanyName});
+  const switchCompany=createCentralCompanySwitch({
+    sessions:launcher.sessions,selectionStore:selections,issuer:env.TITAN_OIDC_ISSUER,origin:settings.origin,
+    listEligibleCompanies:authority.listEligibleCompanies,listOrganisations:authority.listOrganisations,
+    recheckCompany:authority.recheckCompany,...(logger?{logger}:{})
   });
   const concurrent=createConcurrencyLimiter(concurrencyLimits);
   return Object.freeze({
@@ -72,6 +84,7 @@ export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,
       if(!release){res.writeHead(429,{'cache-control':'no-store','retry-after':'1'});res.end();return true;}
       try{
         if(await signIn.handler(req,res))return true;
+        if(await switchCompany(req,res))return true;
         return launcher.handler(req,res);
       }finally{release();}
     },

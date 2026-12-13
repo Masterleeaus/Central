@@ -21,6 +21,7 @@
 import { createHmac, randomUUID, timingSafeEqual } from 'node:crypto';
 import { createRateLimiter } from './rate-limit.mjs';
 import { isObject } from './shared-helpers.mjs';
+import { SUPPORT_PROBE_REASONS } from './support-product-status.mjs';
 import {
  findOrganisationById,
  findOrganisationByLogtoId,
@@ -99,7 +100,8 @@ export function createPostgresSupportStore(pool) {
 
 const dateOrNull = (v) => { if (typeof v !== 'string') return null; const t = Date.parse(v); return Number.isFinite(t) ? new Date(t).toISOString() : null; };
 
-/** Product health from another product. Never trusts extra fields: only a status and a checked-at time are kept. */
+/** Product health from another product. Never trusts extra fields: only a status, a checked-at time and, for a status
+ * other than ok, a reason code from a fixed list are kept. A null report means the product has no service origin. */
 async function productSignal(productStatus, productId, organisationId, timeoutMs) {
  if (typeof productStatus !== 'function') return { freshness: 'unavailable', reason: 'not_integrated' };
  let timer;
@@ -108,8 +110,11 @@ async function productSignal(productStatus, productId, organisationId, timeoutMs
    Promise.resolve().then(() => productStatus(productId, organisationId)),
    new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
   ]);
+  if (report === null) return { freshness: 'unavailable', reason: 'not_configured' };
   if (!isObject(report) || !PRODUCT_STATUSES.includes(report.status)) return { freshness: 'unavailable', reason: 'invalid_response' };
-  return { freshness: 'live', status: report.status, checkedAt: dateOrNull(report.checkedAt) };
+  const signal = { freshness: 'live', status: report.status, checkedAt: dateOrNull(report.checkedAt) };
+  if (report.status !== 'ok' && SUPPORT_PROBE_REASONS.includes(report.reason)) signal.reason = report.reason;
+  return signal;
  } catch (e) {
   return { freshness: 'unavailable', reason: e?.message === 'timeout' ? 'timeout' : 'product_unreachable' };
  } finally { clearTimeout(timer); }
@@ -148,7 +153,9 @@ function buildSupportOverview({ central, healthSignals, readAt }) {
  * Support read handler. Returns false for paths outside /v1/support/ so the caller can route on.
  * authoriseSupport(principal) must answer through the existing Logto authoriser, configured with the SUPPORT role IDs.
  * store: {findOrganisationById, findOrganisationByLogtoId, readCentral, recordAudit} (createPostgresSupportStore in production).
- * productStatus(productId, organisationId): optional live product health. Failures and slow answers degrade the view.
+ * productStatus(productId, organisationId): optional live product health (createProbeProductStatus in production, when
+ *   TITAN_SUPPORT_PRODUCT_PROBES=1). Called only after the role, grant and audit checks pass. Failures and slow answers
+ *   degrade the view.
  */
 export function createSupportHandler({
  verifyToken, authoriseSupport, store, grantKey, clock = () => Date.now(), logger = () => {},
