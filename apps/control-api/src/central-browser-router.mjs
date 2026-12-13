@@ -12,6 +12,7 @@ import {recordActivityInOwnTransaction} from '../../../packages/control-plane/di
 import {createCentralCompanyAuthority} from './central-company-authority.mjs';
 import {createPostgresCompanySelectionStore} from './central-selection-pg.mjs';
 import {createCentralCompanySwitch} from './central-company-switch.mjs';
+import {createPostgresLastCompanyChoiceStore} from './company-last-choice.mjs';
 
 function secureOrigin(value){
   if(typeof value!=='string')throw new TypeError('secure Central origin required');
@@ -25,6 +26,9 @@ function config(env){
   const enabled=env.TITAN_CENTRAL_BROWSER_ENABLED;
   if(enabled!==undefined&&enabled!=='0'&&enabled!=='1')throw new TypeError('invalid Central browser feature flag');
   if(enabled!=='1')return null;
+  // Remember the last chosen company (owner decision 2026-12-13). Off unless '1'; needs migration 0042 first.
+  const remember=env.TITAN_CENTRAL_REMEMBER_LAST_COMPANY;
+  if(remember!==undefined&&remember!=='0'&&remember!=='1')throw new TypeError('invalid remember-last-company flag');
   const origin=secureOrigin(env.TITAN_CENTRAL_BROWSER_ORIGIN);
   const redirectUri=env.TITAN_CENTRAL_BROWSER_REDIRECT_URI;
   if(redirectUri!==origin+'/auth/central/callback')throw new TypeError('registered Central callback mismatch');
@@ -37,10 +41,10 @@ function config(env){
     supercharged:env.TITAN_CENTRAL_SUPERCHARGED_ORIGIN,
     lms:env.TITAN_CENTRAL_LMS_ORIGIN
   };
-  return {origin,redirectUri,destinations};
+  return {origin,redirectUri,destinations,rememberLastCompany:remember==='1'};
 }
 export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,fetcher,
-  verifyIdToken,launcherStore,stateStore,selectionStore,logger,activityRecorder,idTokenVault=null,concurrencyLimits={perKey:5,globalLimit:72},clientIp=req=>req.socket?.remoteAddress??'unknown'}={}){
+  verifyIdToken,launcherStore,stateStore,selectionStore,lastChoiceStore,logger,activityRecorder,idTokenVault=null,concurrencyLimits={perKey:5,globalLimit:72},clientIp=req=>req.socket?.remoteAddress??'unknown'}={}){
   const settings=config(env);
   if(!settings)return null;
   if(!pool?.connect||typeof getCompanyName!=='function')
@@ -56,6 +60,8 @@ export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,
   });
   // One selection store for sign-in and company switch: both use the same one-use, browser-bound state (issue #32).
   const selections=selectionStore??createPostgresCompanySelectionStore({pool,sealer});
+  // One last-choice memory for sign-in and company switch, only when the flag is on.
+  const lastChoices=settings.rememberLastCompany?(lastChoiceStore??createPostgresLastCompanyChoiceStore({pool})):null;
   const signIn=createCentralSignInService({
     pool,sessions:launcher.sessions,issuer:env.TITAN_OIDC_ISSUER,
     clientId:env.TITAN_CENTRAL_BROWSER_CLIENT_ID,
@@ -65,7 +71,7 @@ export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,
     redirectCheck:(uri)=>({ok:uri===settings.origin+'/auth/central/callback'}),
     verifyIdToken:verifier,getCompanyName,enableCompanySelection:true,sealer,
     ...(fetcher?{fetcher}:{}),...(stateStore?{stateStore}:{}),
-    selectionStore:selections,...(logger?{logger}:{}),
+    selectionStore:selections,...(lastChoices?{lastChoiceStore:lastChoices}:{}),...(logger?{logger}:{}),
     // Login outcomes go to the activity history (issue #16). Tests may inject a recorder.
     activityRecorder:activityRecorder??((input)=>recordActivityInOwnTransaction(pool,input))
   });
@@ -74,7 +80,7 @@ export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,
   const switchCompany=createCentralCompanySwitch({
     sessions:launcher.sessions,selectionStore:selections,issuer:env.TITAN_OIDC_ISSUER,origin:settings.origin,
     listEligibleCompanies:authority.listEligibleCompanies,listOrganisations:authority.listOrganisations,
-    recheckCompany:authority.recheckCompany,...(logger?{logger}:{})
+    recheckCompany:authority.recheckCompany,...(lastChoices?{lastChoiceStore:lastChoices}:{}),...(logger?{logger}:{})
   });
   const concurrent=createConcurrencyLimiter(concurrencyLimits);
   return Object.freeze({
