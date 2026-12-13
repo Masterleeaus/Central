@@ -24,6 +24,13 @@ export interface ProviderEvent {
 export declare class AdapterParseError extends Error {
     constructor(message: string);
 }
+/** The provider's API could not be reached or answered in a way a later retry may fix. Thrown by an adapter's
+ * `resolve`; the lifecycle lets it through without recording anything, and the route answers 503 so the provider
+ * redelivers. `code` is a fixed outcome code, safe to log; the message never holds a token, secret or body. */
+export declare class ProviderUnavailableError extends Error {
+    readonly code: string;
+    constructor(code: string);
+}
 export interface BillingProviderAdapter {
     /** Stable provider name, stored with every event. */
     readonly name: string;
@@ -31,4 +38,9 @@ export interface BillingProviderAdapter {
     verify(request: ProviderRequest, secret: string, now: Date): WebhookVerification;
     /** Parses a verified body. Throws AdapterParseError for any shape it does not recognise. */
     parse(rawBody: string): ProviderEvent;
+    /** Optional async form of `parse`, for events that need data from the provider's API (for example a renewal, whose
+     * payload carries only a subscription id). When present the lifecycle calls it instead of `parse`, and only after
+     * `verify` succeeded. Throws AdapterParseError for an invalid payload and ProviderUnavailableError for a fault that a
+     * redelivery may fix. */
+    resolve?(rawBody: string): Promise<ProviderEvent>;
 }

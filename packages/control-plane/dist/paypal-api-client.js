@@ -1,0 +1,191 @@
+/** Minimal PayPal REST client for renewals (issue #35): an OAuth2 client-credentials token and one read,
+ * GET /v1/billing/subscriptions/{id}. Used only after a webhook delivery has passed the signature check.
+ *
+ * - apiBase is exactly https://api-m.paypal.com or https://api-m.sandbox.paypal.com.
+ * - A subscription id must match ^I-[A-Za-z0-9]{1,64}$ before any URL is built.
+ * - The fetch function is injected (tests never touch the network); every call uses redirect 'error' and a timeout,
+ *   and a response body over the size cap is refused.
+ * - The token is cached until shortly before it expires. A 401 on the read drops it and tries once more.
+ * - Errors carry fixed codes only. No token, secret or response body ever appears in an error message.
+ */
+import { ProviderUnavailableError } from './billing-adapter.js';
+export const PAYPAL_API_BASES = Object.freeze(['https://api-m.paypal.com', 'https://api-m.sandbox.paypal.com']);
+export const PAYPAL_LIVE_API_BASE = 'https://api-m.paypal.com';
+export const PAYPAL_SUBSCRIPTION_ID = /^I-[A-Za-z0-9]{1,64}$/;
+export const PAYPAL_CLIENT_ID = /^[A-Za-z0-9_-]{1,128}$/;
+export const PAYPAL_CLIENT_SECRET = /^[A-Za-z0-9._~+/=-]{8,512}$/;
+const ACCESS_TOKEN = /^[A-Za-z0-9._~+/=-]{1,4096}$/;
+export function isAllowedPayPalApiBase(value) {
+    return typeof value === 'string' && PAYPAL_API_BASES.includes(value);
+}
+/** PayPal answered that the subscription does not exist. */
+export class PayPalSubscriptionNotFoundError extends Error {
+    constructor() { super('PayPal subscription not found'); this.name = 'PayPalSubscriptionNotFoundError'; }
+}
+/** Reads a response body, refusing more than `max` bytes. Any read failure is a ProviderUnavailableError. */
+async function readCapped(response, max) {
+    try {
+        return await readCappedRaw(response, max);
+    }
+    catch (error) {
+        if (error instanceof ProviderUnavailableError)
+            throw error;
+        throw new ProviderUnavailableError('paypal_api_failed');
+    }
+}
+/** Streams when a web stream is available, so an oversized body is cut off without being read in full. */
+async function readCappedRaw(response, max) {
+    const declared = Number(response.headers?.get?.('content-length'));
+    if (Number.isFinite(declared) && declared > max)
+        throw new ProviderUnavailableError('paypal_response_too_large');
+    const stream = response.body;
+    if (stream && typeof stream.getReader === 'function') {
+        const reader = stream.getReader();
+        const chunks = [];
+        let total = 0;
+        for (;;) {
+            const { done, value } = await reader.read();
+            if (done)
+                break;
+            if (!value)
+                continue;
+            total += value.byteLength;
+            if (total > max) {
+                await reader.cancel().catch(() => { });
+                throw new ProviderUnavailableError('paypal_response_too_large');
+            }
+            chunks.push(value);
+        }
+        return new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks));
+    }
+    const text = await response.text();
+    if (typeof text !== 'string' || Buffer.byteLength(text, 'utf8') > max)
+        throw new ProviderUnavailableError('paypal_response_too_large');
+    return text;
+}
+function jsonObject(text) {
+    try {
+        const value = JSON.parse(text);
+        return value !== null && typeof value === 'object' && !Array.isArray(value) ? value : undefined;
+    }
+    catch {
+        return undefined;
+    }
+}
+export class PayPalApiClient {
+    apiBase;
+    clientId;
+    loadSecret;
+    fetchFn;
+    clock;
+    timeoutMs;
+    maxBodyBytes;
+    marginMs;
+    token;
+    pendingToken;
+    constructor(options) {
+        if (!isAllowedPayPalApiBase(options?.apiBase))
+            throw new Error('PayPal API base must be https://api-m.paypal.com or https://api-m.sandbox.paypal.com');
+        if (typeof options.clientId !== 'string' || !PAYPAL_CLIENT_ID.test(options.clientId))
+            throw new Error('PayPal client id is missing or invalid');
+        if (typeof options.fetch !== 'function')
+            throw new Error('a fetch function is required');
+        const secret = options.clientSecret;
+        if (typeof secret === 'string') {
+            if (!PAYPAL_CLIENT_SECRET.test(secret))
+                throw new Error('PayPal client secret is missing or invalid');
+            this.loadSecret = () => secret;
+        }
+        else if (typeof secret === 'function') {
+            this.loadSecret = secret;
+        }
+        else {
+            throw new Error('PayPal client secret is missing or invalid');
+        }
+        this.apiBase = options.apiBase;
+        this.clientId = options.clientId;
+        this.fetchFn = options.fetch;
+        this.clock = options.clock ?? (() => new Date());
+        this.timeoutMs = options.timeoutMs ?? 5_000;
+        this.maxBodyBytes = options.maxBodyBytes ?? 65_536;
+        this.marginMs = (options.refreshMarginSeconds ?? 300) * 1000;
+    }
+    /** Fetches one subscription. Throws PayPalSubscriptionNotFoundError on 404, ProviderUnavailableError on any other
+     * failure, and TypeError for an id that is not a PayPal subscription id (no request is made). */
+    async getSubscription(subscriptionId) {
+        if (typeof subscriptionId !== 'string' || !PAYPAL_SUBSCRIPTION_ID.test(subscriptionId))
+            throw new TypeError('not a PayPal subscription id');
+        const url = `${this.apiBase}/v1/billing/subscriptions/${subscriptionId}`;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const token = await this.accessToken();
+            const response = await this.call(url, { method: 'GET', headers: { authorization: `Bearer ${token}`, accept: 'application/json' } });
+            if (response.status === 401 && attempt === 0) {
+                this.dropToken(token);
+                continue;
+            }
+            if (response.status === 404)
+                throw new PayPalSubscriptionNotFoundError();
+            if (!response.ok)
+                throw new ProviderUnavailableError('paypal_api_failed');
+            const body = jsonObject(await readCapped(response, this.maxBodyBytes));
+            if (!body)
+                throw new ProviderUnavailableError('paypal_api_failed');
+            return body;
+        }
+        throw new ProviderUnavailableError('paypal_api_failed');
+    }
+    dropToken(value) {
+        if (this.token?.value === value)
+            this.token = undefined;
+    }
+    async accessToken() {
+        const now = this.clock().getTime();
+        if (this.token && now < this.token.until)
+            return this.token.value;
+        this.token = undefined;
+        if (!this.pendingToken)
+            this.pendingToken = this.requestToken().finally(() => { this.pendingToken = undefined; });
+        return this.pendingToken;
+    }
+    async requestToken() {
+        let secret;
+        try {
+            secret = await this.loadSecret();
+        }
+        catch {
+            throw new ProviderUnavailableError('paypal_secret_unreadable');
+        }
+        if (typeof secret !== 'string' || !PAYPAL_CLIENT_SECRET.test(secret))
+            throw new ProviderUnavailableError('paypal_secret_unreadable');
+        const basic = Buffer.from(`${this.clientId}:${secret}`, 'utf8').toString('base64');
+        const response = await this.call(`${this.apiBase}/v1/oauth2/token`, {
+            method: 'POST',
+            headers: { authorization: `Basic ${basic}`, accept: 'application/json', 'content-type': 'application/x-www-form-urlencoded' },
+            body: 'grant_type=client_credentials',
+        });
+        if (!response.ok)
+            throw new ProviderUnavailableError('paypal_token_failed');
+        const body = jsonObject(await readCapped(response, this.maxBodyBytes));
+        const value = body?.['access_token'];
+        const expiresIn = body?.['expires_in'];
+        if (typeof value !== 'string' || !ACCESS_TOKEN.test(value))
+            throw new ProviderUnavailableError('paypal_token_failed');
+        if (typeof expiresIn !== 'number' || !Number.isInteger(expiresIn) || expiresIn <= 0)
+            throw new ProviderUnavailableError('paypal_token_failed');
+        const until = this.clock().getTime() + Math.max(0, expiresIn * 1000 - this.marginMs);
+        // A token that would be stale at once is used for this call only and not cached.
+        this.token = until > this.clock().getTime() ? { value, until } : undefined;
+        return value;
+    }
+    async call(url, init) {
+        try {
+            const response = await this.fetchFn(url, { ...init, redirect: 'error', signal: AbortSignal.timeout(this.timeoutMs) });
+            if (!response || typeof response.status !== 'number')
+                throw new Error('no response');
+            return response;
+        }
+        catch {
+            throw new ProviderUnavailableError('paypal_unreachable');
+        }
+    }
+}

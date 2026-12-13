@@ -2,7 +2,8 @@
  * entitlements only through the provisioning port with the expected revision.
  *
  * Ordering and replay rules (details in docs/SUBSCRIPTIONS.md):
- * - Every delivery is verified over its raw bytes before anything is stored or parsed further.
+ * - Every delivery is verified over its raw bytes before anything is stored or parsed further, and before an adapter's
+ *   optional resolve step calls the provider's API. A ProviderUnavailableError from that step is thrown to the caller.
  * - Events are processed under a per-subscription lock, so two deliveries for one subscription never interleave.
  * - A provider event id seen before with a final disposition is a duplicate and changes nothing.
  * - An event whose (occurredAt, providerEventId) is older than the last applied position is recorded as
@@ -21,7 +22,7 @@ import {
   isAccessGrantState, isAllowedTransition, mapSubscriptionToEntitlements, SubscriptionMappingError,
   type EntitlementChange, type SubscriptionState,
 } from './subscription-model.js';
-import type { BillingProviderAdapter, ProviderEvent, ProviderRequest } from './billing-adapter.js';
+import { ProviderUnavailableError, type BillingProviderAdapter, type ProviderEvent, type ProviderRequest } from './billing-adapter.js';
 import type { WebhookRejectCode } from './webhook-verifier.js';
 
 export type LedgerDisposition = 'pending' | 'applied' | 'ignored_out_of_order' | 'rejected_transition' | 'rejected_invalid' | 'rejected_organisation';
@@ -101,9 +102,13 @@ export class SubscriptionLifecycle {
     const verification = this.options.adapter.verify(request, this.options.secret, now);
     if (!verification.ok) return { status: 'rejected', code: verification.code };
     let event: ProviderEvent;
+    const adapter = this.options.adapter;
     try {
-      event = this.options.adapter.parse(request.rawBody);
-    } catch {
+      // Only a verified delivery reaches here, so an adapter's resolve step never calls the provider for unsigned content.
+      event = typeof adapter.resolve === 'function' ? await adapter.resolve(request.rawBody) : adapter.parse(request.rawBody);
+    } catch (error) {
+      // Nothing is recorded, so the provider's redelivery is processed as new.
+      if (error instanceof ProviderUnavailableError) throw error;
       return { status: 'rejected', code: 'invalid_payload' };
     }
     if (event.provider !== this.options.adapter.name) return { status: 'rejected', code: 'invalid_payload' };

@@ -2,15 +2,24 @@
  * Off unless TITAN_BILLING_PROVIDER=paypal. When on, every setting is checked before the service listens, and startup
  * fails with one message naming each missing or invalid setting (never a value):
  *   TITAN_PAYPAL_WEBHOOK_ID     the webhook id from the PayPal dashboard; it is part of every signed string
- *   TITAN_PAYPAL_PLAN_MAP       JSON object {"<PayPal plan id>": "<catalogue plan id>"}; every value must be a catalogue plan
+ *   TITAN_PAYPAL_PLAN_MAP       JSON object {"<PayPal plan id>": "<catalogue plan id>"}; every value must be a catalogue plan,
+ *                               and a PayPal plan id still containing REPLACE (the env.example placeholder) is refused
  *   TITAN_PAYPAL_GRACE_DAYS     optional, 1 to 90, default 7
+ *   TITAN_PAYPAL_API_BASE       optional, https://api-m.paypal.com (default) or https://api-m.sandbox.paypal.com
+ *   TITAN_PAYPAL_CLIENT_ID      the REST app's client id (renewals read the subscription from PayPal's API)
+ *   TITAN_PAYPAL_CLIENT_SECRET_FILE  path to a file holding only the REST app's secret, chmod 600; read again for each
+ *                               new token, so a rotation needs no restart
  * The route verifies PayPal's signature (certificate fetched from PayPal's API host and cached), then runs
  * SubscriptionLifecycle with the PostgreSQL billing ledger (migration 0015), the organisation-scoped entitlement reader
  * and CentralProvisioner, which writes entitlements, the provisioning audit row and session revocations together.
- * Logs carry outcome codes only, never the body or headers.
+ * A PAYMENT.SALE.COMPLETED delivery (a renewal) is verified first, then the subscription is fetched from PayPal's API
+ * and applied like a subscription event; a fetch failure answers 503 with retry-after so PayPal redelivers.
+ * Logs carry outcome codes only, never the body, headers, tokens or secrets.
  */
+import { readFile as fsReadFile, stat as fsStat } from 'node:fs/promises';
 import {
-  PayPalBillingAdapter, PayPalCertificateCache, PostgresBillingLedger, PostgresEntitlementReader, CentralProvisioner,
+  PayPalBillingAdapter, PayPalCertificateCache, PayPalApiClient, ProviderUnavailableError, isAllowedPayPalApiBase,
+  PAYPAL_LIVE_API_BASE, PAYPAL_CLIENT_ID, PAYPAL_CLIENT_SECRET, PostgresBillingLedger, PostgresEntitlementReader, CentralProvisioner,
   SubscriptionLifecycle, PLAN_CATALOGUE, PAYPAL_HEADERS, PAYPAL_AUTH_ALGORITHM, isAllowedPayPalCertificateUrl,
 } from '../../../packages/control-plane/dist/index.js';
 import { pathnameOf } from './metrics.mjs';
@@ -19,6 +28,9 @@ export const BILLING_PROVIDER_ENV = 'TITAN_BILLING_PROVIDER';
 const WEBHOOK_ID_ENV = 'TITAN_PAYPAL_WEBHOOK_ID';
 const PLAN_MAP_ENV = 'TITAN_PAYPAL_PLAN_MAP';
 const GRACE_DAYS_ENV = 'TITAN_PAYPAL_GRACE_DAYS';
+const API_BASE_ENV = 'TITAN_PAYPAL_API_BASE';
+const CLIENT_ID_ENV = 'TITAN_PAYPAL_CLIENT_ID';
+const CLIENT_SECRET_FILE_ENV = 'TITAN_PAYPAL_CLIENT_SECRET_FILE';
 export const PAYPAL_WEBHOOK_PATH = '/billing/paypal/webhook';
 export const MAX_WEBHOOK_BODY_BYTES = 65_536;
 const WEBHOOK_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -43,6 +55,7 @@ function planMapOf(value, catalogue) {
   if (entries.length === 0) return null;
   for (const [paypalPlanId, planId] of entries) {
     if (!PAYPAL_PLAN_RE.test(paypalPlanId) || typeof planId !== 'string') return null;
+    if (/REPLACE/i.test(paypalPlanId)) return 'placeholder';
     if (!Object.prototype.hasOwnProperty.call(catalogue.plans, planId)) return null;
   }
   return Object.freeze(Object.fromEntries(entries));
@@ -61,13 +74,39 @@ export function readPayPalBillingSettings(env = {}, catalogue = PLAN_CATALOGUE) 
   const webhookId = typeof env[WEBHOOK_ID_ENV] === 'string' && WEBHOOK_ID_RE.test(env[WEBHOOK_ID_ENV]) ? env[WEBHOOK_ID_ENV] : null;
   if (!webhookId) problems.push(`${WEBHOOK_ID_ENV} (the PayPal webhook id)`);
   const planMap = planMapOf(env[PLAN_MAP_ENV], catalogue);
-  if (!planMap) problems.push(`${PLAN_MAP_ENV} (JSON object of PayPal plan id to a catalogue plan id)`);
+  if (planMap === 'placeholder') problems.push(`${PLAN_MAP_ENV} (a PayPal plan id still contains REPLACE: put the real PayPal plan ids in)`);
+  else if (!planMap) problems.push(`${PLAN_MAP_ENV} (JSON object of PayPal plan id to a catalogue plan id)`);
   const gracePeriodDays = graceDaysOf(env[GRACE_DAYS_ENV]);
   if (gracePeriodDays === null) problems.push(`${GRACE_DAYS_ENV} (1 to 90)`);
+  const rawBase = env[API_BASE_ENV];
+  const apiBase = rawBase === undefined || rawBase === '' ? PAYPAL_LIVE_API_BASE : (isAllowedPayPalApiBase(rawBase) ? rawBase : null);
+  if (!apiBase) problems.push(`${API_BASE_ENV} (https://api-m.paypal.com or https://api-m.sandbox.paypal.com)`);
+  const clientId = typeof env[CLIENT_ID_ENV] === 'string' && PAYPAL_CLIENT_ID.test(env[CLIENT_ID_ENV]) ? env[CLIENT_ID_ENV] : null;
+  if (!clientId) problems.push(`${CLIENT_ID_ENV} (the PayPal REST app client id)`);
+  const clientSecretFile = typeof env[CLIENT_SECRET_FILE_ENV] === 'string' && env[CLIENT_SECRET_FILE_ENV].startsWith('/') ? env[CLIENT_SECRET_FILE_ENV] : null;
+  if (!clientSecretFile) problems.push(`${CLIENT_SECRET_FILE_ENV} (absolute path to the file holding the PayPal REST app secret)`);
   if (problems.length) {
     throw new Error(`PayPal billing is on (${BILLING_PROVIDER_ENV}=paypal) but these settings are missing or invalid: ${problems.join('; ')}`);
   }
-  return { webhookId, planMap, gracePeriodDays };
+  return { webhookId, planMap, gracePeriodDays, apiBase, clientId, clientSecretFile };
+}
+
+/** Reads the client secret from its file: the whole file, less one trailing newline. Throws a message without the value. */
+async function readClientSecret(readFile, path) {
+  let text;
+  try { text = await readFile(path, 'utf8'); } catch { throw new Error(`${CLIENT_SECRET_FILE_ENV} cannot be read`); }
+  const secret = typeof text === 'string' ? text.replace(/\r?\n$/, '') : '';
+  if (!PAYPAL_CLIENT_SECRET.test(secret)) throw new Error(`${CLIENT_SECRET_FILE_ENV} does not hold a PayPal client secret`);
+  return secret;
+}
+
+/** Startup check of the secret file: a regular file, not readable or writable by group or other users, with a secret in it. */
+export async function checkClientSecretFile(path, { stat = fsStat, readFile = fsReadFile } = {}) {
+  let info;
+  try { info = await stat(path); } catch { throw new Error(`PayPal billing: ${CLIENT_SECRET_FILE_ENV} cannot be read`); }
+  if (!info?.isFile?.()) throw new Error(`PayPal billing: ${CLIENT_SECRET_FILE_ENV} is not a file`);
+  if ((info.mode & 0o077) !== 0) throw new Error(`PayPal billing: ${CLIENT_SECRET_FILE_ENV} must not be readable or writable by group or other users (chmod 600)`);
+  try { await readClientSecret(readFile, path); } catch (error) { throw new Error(`PayPal billing: ${error.message}`); }
 }
 
 /** Checks that the service login can use the billing tables as titan_trusted_writer (migration 0015). Writes nothing. */
@@ -141,6 +180,12 @@ export function createPayPalWebhookHandler({ lifecycle, certificates, logger = (
     try {
       outcome = await lifecycle.handle({ rawBody, headers });
     } catch (error) {
+      if (error instanceof ProviderUnavailableError) {
+        // PayPal's API could not be read (renewal). Nothing was recorded; PayPal redelivers.
+        log('unavailable', /^[a-z_]{1,64}$/.test(error.code) ? error.code : 'provider_unavailable');
+        send(res, 503, { error: 'temporarily_unavailable' }, { 'retry-after': '60' });
+        return true;
+      }
       // The event stays pending and PayPal redelivers it.
       log('failed', errorClass(error));
       send(res, 500, { error: 'processing_failed' });
@@ -159,21 +204,27 @@ export function createPayPalWebhookHandler({ lifecycle, certificates, logger = (
 }
 
 /** Returns the request handler when TITAN_BILLING_PROVIDER=paypal, or null when billing is off. Throws (fail closed) on
- * any missing or invalid setting, a missing database pool or a database without migration 0015. */
+ * any missing or invalid setting, a client secret file that is unreadable, empty or readable by other users, a missing
+ * database pool or a database without migration 0015. */
 export async function createPayPalBillingMount({ env = {}, pool, logger = () => {}, fetch = globalThis.fetch, clock,
-  catalogue = PLAN_CATALOGUE, verifyReady = verifyBillingTablesReady, createLifecycle } = {}) {
+  catalogue = PLAN_CATALOGUE, verifyReady = verifyBillingTablesReady, createLifecycle, readFile = fsReadFile, stat = fsStat } = {}) {
   if (readBillingProviderGate(env) === null) return null;
   const settings = readPayPalBillingSettings(env, catalogue);
   if (typeof pool?.connect !== 'function') {
     throw new Error('PayPal billing is on but no Central database pool is available (TITAN_CENTRAL_DATABASE_URL)');
   }
   if (typeof fetch !== 'function') throw new Error('PayPal billing is on but no fetch function is available');
+  await checkClientSecretFile(settings.clientSecretFile, { stat, readFile });
   try { await verifyReady(pool); } catch (error) {
     throw new Error('PayPal billing: database not ready (apply migration 0015; the service login needs the titan_trusted_writer role)', { cause: error });
   }
   const certificates = new PayPalCertificateCache({ fetch, ...(clock ? { clock } : {}) });
+  const api = new PayPalApiClient({
+    apiBase: settings.apiBase, clientId: settings.clientId, fetch, ...(clock ? { clock } : {}),
+    clientSecret: () => readClientSecret(readFile, settings.clientSecretFile),
+  });
   const adapter = new PayPalBillingAdapter({
-    certificateFor: (url) => certificates.certificateFor(url), planMap: settings.planMap, gracePeriodDays: settings.gracePeriodDays,
+    certificateFor: (url) => certificates.certificateFor(url), planMap: settings.planMap, gracePeriodDays: settings.gracePeriodDays, api,
   });
   const options = {
     adapter, secret: settings.webhookId, catalogue,

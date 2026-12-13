@@ -3,7 +3,7 @@ import type { GrantState } from './postgres.js';
 import type { ProvisioningCommand, ProvisioningContext } from './provisioning.js';
 import { type PlanCatalogue } from './plan-catalogue.js';
 import { type SubscriptionState } from './subscription-model.js';
-import type { BillingProviderAdapter, ProviderRequest } from './billing-adapter.js';
+import { type BillingProviderAdapter, type ProviderRequest } from './billing-adapter.js';
 import type { WebhookRejectCode } from './webhook-verifier.js';
 export type LedgerDisposition = 'pending' | 'applied' | 'ignored_out_of_order' | 'rejected_transition' | 'rejected_invalid' | 'rejected_organisation';
 export interface SubscriptionRecord {
