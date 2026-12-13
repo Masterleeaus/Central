@@ -5,7 +5,10 @@ import { createLogtoManagementTokenSupplier, LogtoManagementVerifier, createTita
 import {
   CentralProvisioner, LinkAssertionVerifier, TrustedProvisioningService, verifyLinkCommand,
   createPostgresLinkNonceStore, createPostgresCanonicalResolver,
+  OnboardingService, PostgresOnboardingStore, createLinkAssertionOwnerProofVerifier,
 } from '../../../packages/control-plane/dist/index.js';
+import { createOnboardingHandler, readOnboardingGate } from './onboarding-http.mjs';
+import { readScheduledSettings } from './scheduled-settings.mjs';
 import { randomUUID } from 'node:crypto';
 import { createAdminHandler, createLogtoOperatorAuthoriser, OPERATOR_COMMAND_KINDS } from './admin.mjs';
 import { createSupportHandler, createPostgresSupportStore } from './support.mjs';
@@ -156,6 +159,26 @@ function createOperatorProvisioning({ pool, logto, linkKeySets }) {
   return (actor, context, command) => service.apply(actor, context, command);
 }
 
+/** Commands onboarding may send. It creates the identity, organisation and owner membership, grants entitlements,
+ * links existing accounts and, on rollback, revokes them. Nothing else. */
+export const ONBOARDING_COMMAND_KINDS = Object.freeze(['identity', 'organisation', 'membership', 'entitlement', 'link', 'entitlement_update', 'link_revoke']);
+
+/** Onboarding service (issue #41) on the trusted provisioning path. The owner proof and account links are both
+ * checked by the link assertion verifier, so a proof is a product-signed assertion and its nonce is spent once.
+ * Scheduled is accepted only when Scheduled is configured (TITAN_SCHEDULED_ORIGIN and TITAN_SCHEDULED_AUDIENCE). */
+function createOnboarding({ env, pool, logto, linkKeySets, verifyToken, authoriseOperator, logger }) {
+  const scheduledEnabled = readScheduledSettings(env) !== null;
+  const assertionVerifier = new LinkAssertionVerifier(linkKeySets, createPostgresLinkNonceStore(pool));
+  const authorize = async (actor, command) => actor?.operatorAuthorityVerified === true && ONBOARDING_COMMAND_KINDS.includes(command?.kind);
+  const provisioner = new TrustedProvisioningService(
+    new CentralProvisioner(pool, { scheduled: scheduledEnabled }), logto, authorize, createPostgresCanonicalResolver(pool), verifyLinkCommand(assertionVerifier),
+  );
+  const service = new OnboardingService({
+    store: new PostgresOnboardingStore(pool), provisioner, ownerProof: createLinkAssertionOwnerProofVerifier(assertionVerifier), scheduledEnabled,
+  });
+  return createOnboardingHandler({ verifyToken, authoriseOperator, service, logger });
+}
+
 /** Tenant mutation path (POST /v1/admin/tenant/provision): membership and membership_update only. The authority is
  * the tenant policy (organisation owner or admin, Titan delegation rule, live Logto membership and administrator role),
  * re-checked inside TrustedProvisioningService before any SQL. Link assertions are never verified on this route. */
@@ -168,7 +191,8 @@ function createTenantProvisioning({ pool, logto, administrativeRoleIds }) {
 }
 
 /** Builds the operator plane: the /v1/admin/ handler and, when TITAN_SUPPORT_* is set, the /v1/support/ handler (issue #39).
- * Returns { adminHandler, supportHandler }. Both are null when the operator plane is off (routes stay 404).
+ * When TITAN_ONBOARDING_ENABLED=1, also the /v1/onboarding handler (issue #41).
+ * Returns { adminHandler, supportHandler, onboardingHandler }. All are null when the operator plane is off (routes stay 404).
  * Both share one Logto management verifier. flags = { registry, store } is required only for the flag-change route.
  * fetcher and metrics are injectable for tests. Logto calls are counted and timed through timedFetch.
  * Provisioning is wired only when both a database pool and link key sets are supplied; otherwise POST
@@ -176,9 +200,15 @@ function createTenantProvisioning({ pool, logto, administrativeRoleIds }) {
 export function createOperatorPlane({ env, verifyToken, metrics, logger = () => {}, fetcher, flags, pool, linkKeySets = null, productRegistry = loadProductRegistry(env) }) {
   const operator = readOperatorConfig(env);
   const support = readSupportConfig(env);
+  const onboarding = readOnboardingGate(env);
   if (!operator) {
     if (support) throw new Error(`${SUPPORT_ROLE_IDS_VARIABLE} and ${SUPPORT_GRANT_KEY_VARIABLE} require the operator plane`);
-    return { adminHandler: null, supportHandler: null };
+    if (onboarding) throw new Error('TITAN_ONBOARDING_ENABLED requires the operator plane');
+    return { adminHandler: null, supportHandler: null, onboardingHandler: null };
+  }
+  // Onboarding (issue #41) needs a database and link key sets: the owner proof is a product-signed assertion.
+  if (onboarding && (!pool || !Array.isArray(linkKeySets) || linkKeySets.length === 0)) {
+    throw new Error('TITAN_ONBOARDING_ENABLED requires a database pool and link key sets (TITAN_LINK_KEYS_FILE or TITAN_LINK_KEYS_JSON)');
   }
   const flagChanges = readFlagChangeSetting(env);
   if (flagChanges && !flags) throw new Error('flag registry and store required for TITAN_OPERATOR_FLAG_CHANGES');
@@ -228,7 +258,10 @@ export function createOperatorPlane({ env, verifyToken, metrics, logger = () => 
     auditRead: pool ? createOrganisationReadAudit(pool) : undefined,
     origins, productRegistry, logger, flagChange: flagChanges ? createFlagChangeHandler(flags) : undefined,
   });
-  return { adminHandler, supportHandler };
+  const onboardingHandler = onboarding
+    ? createOnboarding({ env, pool, logto: verifier, linkKeySets, verifyToken, authoriseOperator, logger })
+    : null;
+  return { adminHandler, supportHandler, onboardingHandler };
 }
 
 /** The /v1/admin/ handler only, or null when the operator plane is off. See createOperatorPlane. */

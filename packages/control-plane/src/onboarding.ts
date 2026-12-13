@@ -16,6 +16,9 @@
  * Owner and accounts. The owner is the authenticated principal's logtoSubject. Nothing matches an identity by
  * email: there is no email field, and the request is refused if one is supplied. A pre-existing product account
  * is linked only with a product-signed assertion, verified by the same path as issue #37.
+ *
+ * Scheduled. 'scheduled' is an optional fourth product, as elsewhere in Central. It is refused unless the service is
+ * built with { scheduledEnabled: true }, which the API does only when Scheduled is configured (TITAN_SCHEDULED_ORIGIN).
  */
 import { createHash } from 'node:crypto';
 import type { ApplicationId } from './contracts.js';
@@ -25,7 +28,10 @@ import type { TrustedActor } from './trusted-provisioning.js';
 
 export const ONBOARDING_STATES = ['pending', 'verified', 'provisioned', 'failed'] as const;
 export type OnboardingState = (typeof ONBOARDING_STATES)[number];
-export const ONBOARDING_APPLICATIONS = ['desk', 'field', 'academy'] as const satisfies readonly ApplicationId[];
+/** Products an onboarding can select. 'scheduled' is accepted only when the service enables Scheduled. */
+export const ONBOARDING_APPLICATIONS = ['desk', 'field', 'academy', 'scheduled'] as const satisfies readonly (ApplicationId | 'scheduled')[];
+export type OnboardingApplication = (typeof ONBOARDING_APPLICATIONS)[number];
+const LEGACY_ONBOARDING_APPLICATIONS: readonly OnboardingApplication[] = ['desk', 'field', 'academy'];
 export type CoreFailureCode = 'core_provisioning_failed' | 'product_provisioning_failed';
 /** Structured per-product failure. Free text is never stored. `retryable` is true for every code except not_authorised. */
 export type ProductFailureCode = 'not_authorised' | 'conflict' | 'account_link_review' | 'provisioning_unavailable';
@@ -48,8 +54,8 @@ export interface OnboardingRequest {
   idempotencyKey: string;
   logtoOrganisationId: string;
   organisationName: string;
-  products: readonly ApplicationId[];
-  existingAccounts?: Partial<Record<ApplicationId, ExistingAccount>>;
+  products: readonly OnboardingApplication[];
+  existingAccounts?: Partial<Record<OnboardingApplication, ExistingAccount>>;
 }
 
 export interface OnboardingRow {
@@ -59,7 +65,7 @@ export interface OnboardingRow {
   logtoOrganisationId: string;
   ownerLogtoSubject: string;
   organisationName: string;
-  products: readonly ApplicationId[];
+  products: readonly OnboardingApplication[];
   requestDigest: string;
   state: OnboardingState;
   ownerProofDigest?: string;
@@ -71,7 +77,7 @@ export interface OnboardingRow {
 export interface ProductRow {
   onboardingId: string;
   organisationId: string;
-  application: ApplicationId;
+  application: OnboardingApplication;
   accountLinkRequired: boolean;
   outcome: 'succeeded' | 'failed';
   failureCode?: ProductFailureCode;
@@ -94,7 +100,7 @@ export interface TrustedProvisioningPort {
 /** Decides whether evidence proves the owner controls ownerSubject now. Returns a SHA-256 hex digest of the
  * evidence, which is what gets stored, or undefined when the proof is not accepted. */
 export interface OwnerProofVerifier {
-  verify(input: { onboardingId: string; logtoSubject: string; evidence: string }): Promise<string | undefined>;
+  verify(input: { onboardingId: string; logtoSubject: string; logtoOrganisationId: string; evidence: string }): Promise<string | undefined>;
 }
 
 /** Onboarding state access. Every write runs in one transaction that also sets the actor and request for the audit trigger.
@@ -123,7 +129,11 @@ export class OnboardingError extends Error {
   constructor(readonly code: OnboardingErrorCode, message: string) { super(message); this.name = 'OnboardingError'; }
 }
 
-export interface OnboardingDeps { store: OnboardingStore; provisioner: TrustedProvisioningPort; ownerProof: OwnerProofVerifier; }
+export interface OnboardingDeps {
+  store: OnboardingStore; provisioner: TrustedProvisioningPort; ownerProof: OwnerProofVerifier;
+  /** Accept 'scheduled' as a product. Default false. */
+  scheduledEnabled?: boolean;
+}
 
 export interface OnboardingView extends OnboardingRow { productResults: ProductRow[]; }
 
@@ -145,31 +155,31 @@ export function derivedUuid(...parts: string[]): string {
   return `${x.slice(0, 8)}-${x.slice(8, 12)}-${x.slice(12, 16)}-${x.slice(16, 20)}-${x.slice(20, 32)}`;
 }
 
-function parseRequest(input: unknown): OnboardingRequest {
+function parseRequest(input: unknown, allowed: readonly OnboardingApplication[]): OnboardingRequest {
   if (!isObject(input)) bad('request must be an object');
   for (const key of Object.keys(input)) if (!KEYS.has(key)) bad(`unsupported field: ${key}`);
   const { idempotencyKey, logtoOrganisationId, organisationName, products, existingAccounts } = input;
   if (typeof idempotencyKey !== 'string' || !/^[A-Za-z0-9._:-]{16,128}$/.test(idempotencyKey)) bad('idempotencyKey must be 16 to 128 safe characters');
   if (typeof logtoOrganisationId !== 'string' || logtoOrganisationId.length === 0 || logtoOrganisationId.length > 256 || CONTROL.test(logtoOrganisationId)) bad('logtoOrganisationId is invalid');
   if (typeof organisationName !== 'string' || organisationName.length === 0 || organisationName.length > 200 || organisationName !== organisationName.trim() || CONTROL.test(organisationName)) bad('organisationName is invalid');
-  if (!Array.isArray(products) || products.length < 1 || products.length > 3) bad('products must list one to three products');
-  if (!products.every((p): p is ApplicationId => (ONBOARDING_APPLICATIONS as readonly string[]).includes(p as string))) bad('products must be desk, field or academy');
+  if (!Array.isArray(products) || products.length < 1 || products.length > allowed.length) bad(`products must list one to ${allowed.length} products`);
+  if (!products.every((p): p is OnboardingApplication => (allowed as readonly string[]).includes(p as string))) bad(`products must be ${allowed.join(', ')}`);
   if (new Set(products).size !== products.length) bad('products must be distinct');
   let accounts: OnboardingRequest['existingAccounts'];
   if (existingAccounts !== undefined) {
     if (!isObject(existingAccounts)) bad('existingAccounts must be an object');
     accounts = {};
     for (const [app, account] of Object.entries(existingAccounts)) {
-      if (!products.includes(app as ApplicationId)) bad(`existingAccounts names an unselected product: ${app}`);
+      if (!products.includes(app as OnboardingApplication)) bad(`existingAccounts names an unselected product: ${app}`);
       if (!isObject(account)) bad('an existing account must be an object');
       const { localUserId, localAccountId, assertion } = account;
       if (typeof localUserId !== 'string' || localUserId.length === 0 || localUserId.length > 256 || CONTROL.test(localUserId)) bad('localUserId is invalid');
       if (typeof localAccountId !== 'string' || localAccountId.length === 0 || localAccountId.length > 256 || CONTROL.test(localAccountId)) bad('localAccountId is invalid');
       if (typeof assertion !== 'string' || assertion.length > 4096 || !JWS.test(assertion)) bad('an existing account needs a product-signed assertion');
-      accounts[app as ApplicationId] = { localUserId, localAccountId, assertion };
+      accounts[app as OnboardingApplication] = { localUserId, localAccountId, assertion };
     }
   }
-  return { idempotencyKey, logtoOrganisationId, organisationName, products: products as ApplicationId[], existingAccounts: accounts };
+  return { idempotencyKey, logtoOrganisationId, organisationName, products: products as OnboardingApplication[], existingAccounts: accounts };
 }
 
 /** Digest of the request, bound to the owner. Assertions are hashed, so no signed token is stored. */
@@ -209,12 +219,15 @@ function assertOwner(owner: OwnerPrincipal): void {
 }
 
 export class OnboardingService {
-  constructor(private readonly deps: OnboardingDeps) {}
+  private readonly allowed: readonly OnboardingApplication[];
+  constructor(private readonly deps: OnboardingDeps) {
+    this.allowed = deps.scheduledEnabled === true ? ONBOARDING_APPLICATIONS : LEGACY_ONBOARDING_APPLICATIONS;
+  }
 
   /** Starts an onboarding. Calling it again with the same key and request returns the same record and writes nothing. */
   async start(owner: OwnerPrincipal, input: unknown): Promise<OnboardingRow> {
     assertOwner(owner);
-    const request = parseRequest(input);
+    const request = parseRequest(input, this.allowed);
     const store = this.deps.store;
     const digest = requestDigest(owner.logtoSubject, request);
     const existing = await store.findByKey(request.idempotencyKey);
@@ -251,7 +264,7 @@ export class OnboardingService {
     const row = await this.requireOwned(owner.logtoSubject, onboardingId);
     if (row.ownerProofDigest !== undefined) return row;
     if (row.state !== 'pending') throw new OnboardingError('invalid_state', `owner proof cannot be recorded while ${row.state}`);
-    const digest = await this.deps.ownerProof.verify({ onboardingId: row.id, logtoSubject: owner.logtoSubject, evidence });
+    const digest = await this.deps.ownerProof.verify({ onboardingId: row.id, logtoSubject: owner.logtoSubject, logtoOrganisationId: row.logtoOrganisationId, evidence });
     if (typeof digest !== 'string' || !DIGEST.test(digest)) throw new OnboardingError('owner_proof_rejected', 'owner identity proof was not accepted');
     return this.transition(row, { to: 'verified', ownerProofDigest: digest }, { actorSubject: owner.logtoSubject, requestId: derivedUuid('request', row.id, 'owner-proof', digest) });
   }
@@ -261,7 +274,7 @@ export class OnboardingService {
    * The request must be supplied again: its digest is checked, and the assertions are verified at each call. */
   async provision(operator: TrustedActor, input: unknown): Promise<OnboardingRow> {
     assertOperator(operator);
-    const request = parseRequest(input);
+    const request = parseRequest(input, this.allowed);
     let row = await this.requireByKey(request.idempotencyKey);
     if (requestDigest(row.ownerLogtoSubject, request) !== row.requestDigest) throw new OnboardingError('idempotency_conflict', 'request differs from the stored onboarding');
     if (row.rolledBackAt !== undefined) throw new OnboardingError('rolled_back', 'a rolled back onboarding cannot be provisioned');
@@ -391,7 +404,7 @@ export class OnboardingService {
     }
   }
 
-  private async provisionProduct(operator: TrustedActor, row: OnboardingRow, identityId: string, app: ApplicationId,
+  private async provisionProduct(operator: TrustedActor, row: OnboardingRow, identityId: string, app: OnboardingApplication,
     before: ProductRow | undefined, account: ExistingAccount | undefined): Promise<ProductRow> {
     const attempts = (before?.attempts ?? 0) + 1;
     const store = this.deps.store;

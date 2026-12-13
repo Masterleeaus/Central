@@ -163,7 +163,7 @@ function harness(options = {}) {
   const ownerProof = {
     verify: async ({ evidence, logtoSubject }) => { proofCalls.push(logtoSubject); return evidence === 'fresh-login' ? sha(`proof:${logtoSubject}`) : undefined; },
   };
-  const service = new OnboardingService({ store, provisioner: trusted, ownerProof });
+  const service = new OnboardingService({ store, provisioner: trusted, ownerProof, scheduledEnabled: options.scheduledEnabled });
   return { world, store, central, trusted, service, proofCalls };
 }
 
@@ -418,4 +418,37 @@ test('the trusted provisioning gate still applies: a denied actor produces a str
   assert.equal(result.failureCode, 'core_provisioning_failed');
   assert.equal(world.entitlements.size, 0);
   assert.equal(world.organisations.size, 0);
+});
+
+test('Scheduled is refused unless the service enables it', async () => {
+  const { service, world } = harness();
+  await expectCode(service.start(OWNER, request({ products: ['desk', 'scheduled'] })), 'invalid_request');
+  await expectCode(service.start(OWNER, request({ products: ['desk', 'field', 'academy', 'desk'] })), 'invalid_request');
+  assert.equal(world.onboardings.size, 0);
+});
+
+test('with Scheduled enabled, it is provisioned like any other product, and unknown products are still refused', async () => {
+  const { service, world, central } = harness({ scheduledEnabled: true });
+  await expectCode(service.start(OWNER, request({ idempotencyKey: 'onboard-acme-sched-x', products: ['scheduled', 'lms'] })), 'invalid_request');
+  await expectCode(service.start(OWNER, request({ idempotencyKey: 'onboard-acme-sched-y', products: ['scheduled', 'scheduled'] })), 'invalid_request');
+  const all = request({ products: ['desk', 'field', 'academy', 'scheduled'] });
+  const row = await service.start(OWNER, all);
+  assert.deepEqual(row.products, ['academy', 'desk', 'field', 'scheduled']);
+  await service.proveOwner(OWNER, row.id, 'fresh-login');
+  const done = await service.provision(OPERATOR, all);
+  assert.equal(done.state, 'provisioned');
+  assert.ok([...world.entitlements.values()].some((e) => e.organisationId === row.organisationId && e.applicationId === 'scheduled'));
+  assert.ok(central.calls.some((c) => c.kind === 'entitlement' && c.applicationId === 'scheduled'));
+  // A retry writes nothing new.
+  const before = central.calls.length;
+  await service.provision(OPERATOR, all);
+  assert.equal(central.calls.length, before);
+});
+
+test('existing request digests are unchanged by adding Scheduled', async () => {
+  const off = harness();
+  const on = harness({ scheduledEnabled: true });
+  const a = await off.service.start(OWNER, withField());
+  const b = await on.service.start(OWNER, withField());
+  assert.equal(a.requestDigest, b.requestDigest);
 });

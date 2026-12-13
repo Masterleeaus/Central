@@ -113,8 +113,8 @@ test('with support unset, the operator plane builds only the admin handler', () 
   assert.equal(built.supportHandler, null);
 });
 
-test('with the operator plane off, neither handler is built', () => {
-  assert.deepEqual(plane({ ...LOGTO }), { adminHandler: null, supportHandler: null });
+test('with the operator plane off, no operator handler is built', () => {
+  assert.deepEqual(plane({ ...LOGTO }), { adminHandler: null, supportHandler: null, onboardingHandler: null });
 });
 
 test('mounted: an unauthenticated support request is 401 without any database or Logto call', async () => {

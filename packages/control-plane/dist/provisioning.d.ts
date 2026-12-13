@@ -1,5 +1,8 @@
 import type { ApplicationId, MembershipRole } from './contracts.js';
 import type { SqlPool, MemberState, GrantState } from './postgres.js';
+/** Application of an entitlement or link. 'scheduled' passes validation only on a provisioner built with
+ * { scheduled: true }; by default it is refused, as before. */
+export type ProvisionedApplicationId = ApplicationId | 'scheduled';
 export type ProvisioningCommand = {
     kind: 'identity';
     id: string;
@@ -18,7 +21,7 @@ export type ProvisioningCommand = {
     kind: 'entitlement';
     id: string;
     organisationId: string;
-    applicationId: ApplicationId;
+    applicationId: ProvisionedApplicationId;
     features: readonly string[];
     expiresAt?: string;
 } | {
@@ -26,7 +29,7 @@ export type ProvisioningCommand = {
     id: string;
     identityId: string;
     organisationId: string;
-    applicationId: ApplicationId;
+    applicationId: ProvisionedApplicationId;
     localUserId: string;
     localAccountId: string;
     assertion: string;
@@ -35,7 +38,7 @@ export type ProvisioningCommand = {
     id: string;
     identityId: string;
     organisationId: string;
-    applicationId: ApplicationId;
+    applicationId: ProvisionedApplicationId;
     expectedRevision: number;
     localUserId: string;
     localAccountId: string;
@@ -71,7 +74,7 @@ export type LinkReviewResolveCommand = {
     id: string;
     identityId: string;
     organisationId: string;
-    applicationId: ApplicationId;
+    applicationId: ProvisionedApplicationId;
     reason: string;
 } & ({
     decision: 'approved';
@@ -111,7 +114,11 @@ export interface ProvisioningContext {
  */
 export declare class CentralProvisioner {
     private readonly pool;
-    constructor(pool: SqlPool);
+    private readonly apps;
+    /** options.scheduled accepts 'scheduled' entitlements and links (migration 0039). Default false. */
+    constructor(pool: SqlPool, options?: {
+        scheduled?: boolean;
+    });
     apply(context: ProvisioningContext, command: ProvisioningCommand): Promise<'created' | 'updated' | 'replayed'>;
     /** True only when this exact request (same ID and same digest) was already applied. Reads the audit row and
     * writes nothing. TrustedProvisioningService calls it before assertion verification, so an identical retry of an
