@@ -13,7 +13,7 @@ import {createPostgresCompanySelectionStore} from './central-selection-pg.mjs';
 export function createCentralSignInService({pool,sessions,issuer,clientId,clientSecret,redirectUri,redirectCheck,
   verifyIdToken,listEligibleCompanies,recheckCompany,listOrganisations,getCompanyName,fetcher,stateStore,selectionStore,sealer,clock,
   enableCompanySelection=false,lastChoiceStore=null,
-  allowInsecureLocalhost=false,logger,activityRecorder=null}={}){
+  allowInsecureLocalhost=false,logger,activityRecorder=null,acceptInvitations=null}={}){
   const customAuthority=typeof listEligibleCompanies==='function'&&typeof recheckCompany==='function';
   const builtinAuthority=listEligibleCompanies==null&&recheckCompany==null&&typeof getCompanyName==='function';
   if(!pool?.connect||typeof sessions?.issue!=='function'||typeof verifyIdToken!=='function'||(!customAuthority&&!builtinAuthority))
@@ -42,6 +42,6 @@ export function createCentralSignInService({pool,sessions,issuer,clientId,client
   const handler=createCentralOidcBrowserHandler({oidcLogin,sessions,selectionFlow,
     listEligibleCompanies:listEligibleCompanies??authority.listEligibleCompanies,
     recheckCompany:recheckCompany??authority.recheckCompany,allowInsecureLocalhost,
-    ...(logger?{logger}:{}),activityRecorder});
+    ...(logger?{logger}:{}),activityRecorder,acceptInvitations});
   return Object.freeze({handler});
 }

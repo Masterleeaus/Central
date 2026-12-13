@@ -166,6 +166,40 @@ To turn the page off again, change the line to `TITAN_CENTRAL_BROWSER_ENABLED=0`
 2. Open one app and use its "Sign in with Central" button. It should not ask for a password again.
 3. Sign out in one app and confirm the others ask you to sign in again.
 
+## Optional [root]: turn on the company admin page
+
+The company admin page at `https://titanzero.pro/central/admin` lets each company's administrators see their own
+people and which apps each person can use, invite someone by email, change a role, and suspend or remove someone.
+The platform owner sees every company there, read only. It stays off until you turn it on. It needs Step 7 done,
+migration 0043 applied (Step 5 applies it), the operator settings (`TITAN_OPERATOR_*`, `TITAN_LOGTO_*`) and
+`TITAN_TENANT_ADMIN_ROLE_IDS` set. Central refuses to start with the page on if any of these is missing.
+
+Logto sends the invitation emails, so first, in the Logto console [admin]:
+
+1. Connectors > Email and SMS: add an email connector (for example SMTP) and send its test email.
+2. In that connector's templates, add one for the usage type `OrganizationInvitation`. Put `{{link}}` in the body:
+   it is the link to Central's sign-in.
+3. Sign-in experience: allow sign-up and sign-in with email and a verification code, so invited people can sign in
+   without a password being set for them.
+4. Give each company owner or admin the Logto organisation role listed in `TITAN_TENANT_ADMIN_ROLE_IDS`.
+
+Without an email connector Logto refuses the invitation; the page then says so and nothing is saved.
+
+Then turn the page on [root]:
+
+```sh
+sed -i 's|^#\? \?TITAN_CENTRAL_ADMIN_ENABLED=.*|TITAN_CENTRAL_ADMIN_ENABLED=1|' /etc/titan-central/central.env
+grep -q '^TITAN_CENTRAL_ADMIN_ENABLED=1$' /etc/titan-central/central.env || echo 'TITAN_CENTRAL_ADMIN_ENABLED=1' >> /etc/titan-central/central.env
+systemctl restart titan-central.service
+sleep 3
+systemctl --no-pager status titan-central.service
+curl --fail http://127.0.0.1:3102/healthz
+```
+
+Check it [admin]: sign in as a company administrator, open "Company admin" on the products page, invite a test
+address and confirm the email arrives. The person shows as Invited until they first sign in at Central, then Active.
+To turn the page off, change the line to `TITAN_CENTRAL_ADMIN_ENABLED=0` and restart.
+
 ## Step 9 [root]: hand each app its settings
 
 Each file in `/etc/titan-central/logto/` belongs to one app: `supercharged.env`, `sorted.env`, `lms.env`,

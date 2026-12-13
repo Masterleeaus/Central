@@ -63,7 +63,7 @@ function validate(c, context, apps) {
                 throw Error('invalid organisation subject');
             break;
         case 'membership':
-            if (!uuid(c.identityId) || !uuid(c.organisationId) || !roles.has(c.role))
+            if (!uuid(c.identityId) || !uuid(c.organisationId) || !roles.has(c.role) || (c.state !== undefined && c.state !== 'active' && c.state !== 'invited'))
                 throw Error('invalid membership');
             break;
         case 'entitlement':
@@ -285,7 +285,7 @@ function activityFor(c, context) {
     switch (c.kind) {
         case 'identity': return undefined;
         case 'organisation': return { ...base, organisationId: c.id, action: 'organisation.create', targetType: 'organisation', targetId: c.id };
-        case 'membership': return { ...base, organisationId: c.organisationId, action: 'membership.create', targetType: 'membership', targetId: c.id, detail: { role: c.role } };
+        case 'membership': return { ...base, organisationId: c.organisationId, action: 'membership.create', targetType: 'membership', targetId: c.id, detail: { role: c.role, ...(c.state === 'invited' ? { state: 'invited' } : {}) } };
         case 'entitlement': return { ...base, organisationId: c.organisationId, action: 'entitlement.create', targetType: 'entitlement', targetId: c.id, detail: { applicationId: c.applicationId } };
         case 'link': return { ...base, organisationId: c.organisationId, action: 'account_link.create', targetType: 'account_link', targetId: c.id, detail: { applicationId: c.applicationId } };
         case 'membership_update': return { ...base, organisationId: c.organisationId, action: 'membership.update', targetType: 'membership', targetId: c.id, detail: { ...(c.role !== undefined ? { role: c.role } : {}), ...(c.state !== undefined ? { state: c.state } : {}) } };
@@ -319,7 +319,7 @@ async function insertProvisioning(conn, c) {
             result = await conn.query("INSERT INTO titan.organisations (id,logto_organisation_id,state) VALUES ($1,$2,'active') ON CONFLICT DO NOTHING RETURNING id", [c.id, c.logtoOrganisationId]);
             break;
         case 'membership':
-            result = await conn.query("INSERT INTO titan.memberships(id,identity_id,organisation_id,role,state) VALUES ($1,$2,$3,$4,'active') ON CONFLICT DO NOTHING RETURNING id", [c.id, c.identityId, c.organisationId, c.role]);
+            result = await conn.query("INSERT INTO titan.memberships(id,identity_id,organisation_id,role,state) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id", [c.id, c.identityId, c.organisationId, c.role, c.state ?? 'active']);
             break;
         case 'entitlement':
             result = await conn.query("INSERT INTO titan.entitlements(id,organisation_id,application_id,state,features,expires_at) VALUES ($1,$2,$3,'active',$4,$5) ON CONFLICT DO NOTHING RETURNING id", [c.id, c.organisationId, c.applicationId, c.features, c.expiresAt ?? null]);

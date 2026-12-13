@@ -17,7 +17,8 @@ export type ProvisionedApplicationId = ApplicationId | 'scheduled';
 export type ProvisioningCommand =
  | { kind:'identity'; id:string; logtoSubject:string }
  | { kind:'organisation'; id:string; logtoOrganisationId:string }
- | { kind:'membership'; id:string; identityId:string; organisationId:string; role:MembershipRole }
+ /** state 'invited' records an invitation (issue #34): the person becomes active at their first Central sign-in. Default 'active'. */
+ | { kind:'membership'; id:string; identityId:string; organisationId:string; role:MembershipRole; state?:'active'|'invited' }
  | { kind:'entitlement'; id:string; organisationId:string; applicationId:ProvisionedApplicationId; features:readonly string[]; expiresAt?:string }
  | { kind:'link'; id:string; identityId:string; organisationId:string; applicationId:ProvisionedApplicationId; localUserId:string; localAccountId:string; assertion:string }
  | { kind:'link_relink'; id:string; identityId:string; organisationId:string; applicationId:ProvisionedApplicationId; expectedRevision:number; localUserId:string; localAccountId:string; assertion:string }
@@ -87,7 +88,7 @@ function validate(c:ProvisioningCommand, context:ProvisioningContext, apps:Reado
   switch(c.kind){
     case 'identity': if(!nonempty(c.logtoSubject)) throw Error('invalid identity subject');break;
     case 'organisation':if(!nonempty(c.logtoOrganisationId)) throw Error('invalid organisation subject');break;
-    case 'membership':if(!uuid(c.identityId)||!uuid(c.organisationId)||!roles.has(c.role)) throw Error('invalid membership');break;
+    case 'membership':if(!uuid(c.identityId)||!uuid(c.organisationId)||!roles.has(c.role)||(c.state!==undefined&&c.state!=='active'&&c.state!=='invited')) throw Error('invalid membership');break;
     case 'entitlement':if(!uuid(c.organisationId)||!apps.has(c.applicationId)||!Array.isArray(c.features)||c.features.length>100||!c.features.every(f=>nonempty(f,100))||new Set(c.features).size!==c.features.length||!validDate(c.expiresAt)) throw Error('invalid entitlement');break;
     case 'link':
     case 'link_relink':
@@ -234,7 +235,7 @@ function activityFor(c:ProvisioningCommand,context:ProvisioningContext):Activity
  switch(c.kind){
   case 'identity': return undefined;
   case 'organisation': return {...base,organisationId:c.id,action:'organisation.create',targetType:'organisation',targetId:c.id};
-  case 'membership': return {...base,organisationId:c.organisationId,action:'membership.create',targetType:'membership',targetId:c.id,detail:{role:c.role}};
+  case 'membership': return {...base,organisationId:c.organisationId,action:'membership.create',targetType:'membership',targetId:c.id,detail:{role:c.role,...(c.state==='invited'?{state:'invited'}:{})}};
   case 'entitlement': return {...base,organisationId:c.organisationId,action:'entitlement.create',targetType:'entitlement',targetId:c.id,detail:{applicationId:c.applicationId}};
   case 'link': return {...base,organisationId:c.organisationId,action:'account_link.create',targetType:'account_link',targetId:c.id,detail:{applicationId:c.applicationId}};
   case 'membership_update': return {...base,organisationId:c.organisationId,action:'membership.update',targetType:'membership',targetId:c.id,detail:{...(c.role!==undefined?{role:c.role}:{}),...(c.state!==undefined?{state:c.state}:{})}};
@@ -257,7 +258,7 @@ async function insertProvisioning(conn:SqlClient,c:CreateCommand):Promise<void>{
  switch(c.kind){
   case 'identity': result=await conn.query("INSERT INTO titan.identities (id,logto_subject,state) VALUES ($1,$2,'active') ON CONFLICT DO NOTHING RETURNING id",[c.id,c.logtoSubject]);break;
   case 'organisation':result=await conn.query("INSERT INTO titan.organisations (id,logto_organisation_id,state) VALUES ($1,$2,'active') ON CONFLICT DO NOTHING RETURNING id",[c.id,c.logtoOrganisationId]);break;
-  case 'membership':result=await conn.query("INSERT INTO titan.memberships(id,identity_id,organisation_id,role,state) VALUES ($1,$2,$3,$4,'active') ON CONFLICT DO NOTHING RETURNING id",[c.id,c.identityId,c.organisationId,c.role]);break;
+  case 'membership':result=await conn.query("INSERT INTO titan.memberships(id,identity_id,organisation_id,role,state) VALUES ($1,$2,$3,$4,$5) ON CONFLICT DO NOTHING RETURNING id",[c.id,c.identityId,c.organisationId,c.role,c.state??'active']);break;
   case 'entitlement':result=await conn.query("INSERT INTO titan.entitlements(id,organisation_id,application_id,state,features,expires_at) VALUES ($1,$2,$3,'active',$4,$5) ON CONFLICT DO NOTHING RETURNING id",[c.id,c.organisationId,c.applicationId,c.features,c.expiresAt??null]);break;
  }
  if(result?.rowCount!==1) throw Error('provisioning conflict: existing record requires explicit review');

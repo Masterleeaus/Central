@@ -74,6 +74,11 @@ export interface TenantAdministrationOptions {
     /** Logto organisation role IDs that mark a tenant administrator. Provisioned by a trusted operator. */
     administrativeRoleIds: readonly string[];
 }
+/** Read-only form of the tenant-administrator rule, for the Central admin page (issue #34): is this person, right now,
+ * an owner or admin of this organisation in Titan AND a live Logto member holding one of the administrator role IDs?
+ * Returns their Titan membership, or undefined. Logto authority refusals answer undefined; infrastructure failures throw.
+ * Mutations still go through createTenantAdministrationAuthorizer, which repeats these checks per command. */
+export declare function createTenantAdministratorCheck(opts: TenantAdministrationOptions): (logtoSubject: string, organisationId: string) => Promise<ActorMembership | undefined>;
 /** Authority for tenant administrators. Allows only membership and membership_update, only for the command's
  * organisation, only for owners and administrators of that organisation, and only within the delegation rule.
  * Fails closed: any refusal, unknown target, other tenant's row or self-change returns false.

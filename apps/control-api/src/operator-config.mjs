@@ -18,6 +18,9 @@ import { readOrganisationAccess, createTenantAdministrationAuthorizer, createPos
 import { timedFetch } from './metrics.mjs';
 import { createFlagChangeHandler } from './config-admin.mjs';
 import { present } from './shared-helpers.mjs';
+import { readCentralAdminGate } from './central-admin.mjs';
+import { createCentralAdminService } from './central-admin-service.mjs';
+import { createLogtoPeopleClient } from './central-admin-logto.mjs';
 
 const ID = /^[A-Za-z0-9_-]{1,256}$/;
 const PLACEHOLDER = 'REPLACE_ME';
@@ -217,10 +220,13 @@ export function createOperatorPlane({ env, verifyToken, metrics, logger = () => 
   const operator = readOperatorConfig(env);
   const support = readSupportConfig(env);
   const onboarding = readOnboardingGate(env);
+  const centralAdminEnabled = readCentralAdminGate(env);
+  if (centralAdminEnabled && env.TITAN_CENTRAL_BROWSER_ENABLED !== '1') throw new Error('TITAN_CENTRAL_ADMIN_ENABLED requires TITAN_CENTRAL_BROWSER_ENABLED=1');
   if (!operator) {
+    if (centralAdminEnabled) throw new Error('TITAN_CENTRAL_ADMIN_ENABLED requires the operator plane');
     if (support) throw new Error(`${SUPPORT_ROLE_IDS_VARIABLE} and ${SUPPORT_GRANT_KEY_VARIABLE} require the operator plane`);
     if (onboarding) throw new Error('TITAN_ONBOARDING_ENABLED requires the operator plane');
-    return { adminHandler: null, supportHandler: null, onboardingHandler: null };
+    return { adminHandler: null, supportHandler: null, onboardingHandler: null, centralAdmin: null };
   }
   // Onboarding (issue #41) needs a database and link key sets: the owner proof is a product-signed assertion.
   if (onboarding && (!pool || !Array.isArray(linkKeySets) || linkKeySets.length === 0)) {
@@ -280,7 +286,22 @@ export function createOperatorPlane({ env, verifyToken, metrics, logger = () => 
   const onboardingHandler = onboarding
     ? createOnboarding({ env, pool, logto: verifier, linkKeySets, verifyToken, authoriseOperator, logger })
     : null;
-  return { adminHandler, supportHandler, onboardingHandler };
+  // Central admin page (issue #34, owner decision 2026-12-13): company administrators manage their own people;
+  // the platform owner (operator authority) reads every company. Off unless TITAN_CENTRAL_ADMIN_ENABLED=1.
+  // Changes use provisionTenant above, so the page has no mutation path of its own.
+  let centralAdmin = null;
+  if (centralAdminEnabled) {
+    if (!pool || !provisionTenant) throw new Error(`TITAN_CENTRAL_ADMIN_ENABLED requires ${TENANT_ADMIN_ROLE_IDS_VARIABLE} and a database pool`);
+    centralAdmin = createCentralAdminService({
+      pool, verifier, administrativeRoleIds: tenantRoleIds, authoriseOperator, provisionTenant,
+      auditRead: createOrganisationReadAudit(pool),
+      people: createLogtoPeopleClient({ origin: logtoOrigin, accessToken: supplier.accessToken, fetcher: timedFetch(fetcher ?? fetch, metrics) }),
+      // The invitation email links to Central's sign-in. The origin is the validated browser origin.
+      inviteLink: `${httpsOrigin('TITAN_CENTRAL_BROWSER_ORIGIN', env.TITAN_CENTRAL_BROWSER_ORIGIN)}/auth/central/start`,
+      logger,
+    });
+  }
+  return { adminHandler, supportHandler, onboardingHandler, centralAdmin };
 }
 
 /** The /v1/admin/ handler only, or null when the operator plane is off. See createOperatorPlane. */

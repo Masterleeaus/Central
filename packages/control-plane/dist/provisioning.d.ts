@@ -11,12 +11,15 @@ export type ProvisioningCommand = {
     kind: 'organisation';
     id: string;
     logtoOrganisationId: string;
-} | {
+}
+/** state 'invited' records an invitation (issue #34): the person becomes active at their first Central sign-in. Default 'active'. */
+ | {
     kind: 'membership';
     id: string;
     identityId: string;
     organisationId: string;
     role: MembershipRole;
+    state?: 'active' | 'invited';
 } | {
     kind: 'entitlement';
     id: string;

@@ -13,6 +13,7 @@ import {createCentralCompanyAuthority} from './central-company-authority.mjs';
 import {createPostgresCompanySelectionStore} from './central-selection-pg.mjs';
 import {createCentralCompanySwitch} from './central-company-switch.mjs';
 import {createPostgresLastCompanyChoiceStore} from './company-last-choice.mjs';
+import {createCentralAdminPage,readCentralAdminGate} from './central-admin.mjs';
 
 function secureOrigin(value){
   if(typeof value!=='string')throw new TypeError('secure Central origin required');
@@ -41,21 +42,25 @@ function config(env){
     supercharged:env.TITAN_CENTRAL_SUPERCHARGED_ORIGIN,
     lms:env.TITAN_CENTRAL_LMS_ORIGIN
   };
-  return {origin,redirectUri,destinations,rememberLastCompany:remember==='1'};
+  // Company admin page (issue #34, owner decision 2026-12-13). Off unless TITAN_CENTRAL_ADMIN_ENABLED=1.
+  return {origin,redirectUri,destinations,rememberLastCompany:remember==='1',adminEnabled:readCentralAdminGate(env)};
 }
 export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,fetcher,
-  verifyIdToken,launcherStore,stateStore,selectionStore,lastChoiceStore,logger,activityRecorder,idTokenVault=null,concurrencyLimits={perKey:5,globalLimit:72},clientIp=req=>req.socket?.remoteAddress??'unknown'}={}){
+  verifyIdToken,launcherStore,stateStore,selectionStore,lastChoiceStore,logger,activityRecorder,idTokenVault=null,centralAdmin=null,concurrencyLimits={perKey:5,globalLimit:72},clientIp=req=>req.socket?.remoteAddress??'unknown'}={}){
   const settings=config(env);
   if(!settings)return null;
   if(!pool?.connect||typeof getCompanyName!=='function')
     throw new TypeError('trusted Central browser database and company name authority required');
+  // The admin page needs the operator plane's admin service (Logto, tenant administrator roles). Fail startup without it.
+  if(settings.adminEnabled&&(typeof centralAdmin?.invite!=='function'||typeof centralAdmin?.acceptInvitations!=='function'))
+    throw new TypeError('TITAN_CENTRAL_ADMIN_ENABLED requires the operator plane and TITAN_TENANT_ADMIN_ROLE_IDS');
   const sealer=createStateSealer({key:parseStateKey(env.TITAN_OIDC_STATE_KEY)});
   const verifier=verifyIdToken??createIdTokenVerifier({
     issuer:env.TITAN_OIDC_ISSUER,clientId:env.TITAN_CENTRAL_BROWSER_CLIENT_ID,
     jwksUri:env.TITAN_OIDC_JWKS_URI,...(fetcher?{fetcher}:{})
   });
   const launcher=createCentralLauncherService({
-    pool,getCompanyName,destinations:settings.destinations,origin:settings.origin,idTokenVault,switchEnabled:true,
+    pool,getCompanyName,destinations:settings.destinations,origin:settings.origin,idTokenVault,switchEnabled:true,adminEnabled:settings.adminEnabled,
     ...(launcherStore?{sessionStore:launcherStore}:{})
   });
   // One selection store for sign-in and company switch: both use the same one-use, browser-bound state (issue #32).
@@ -73,7 +78,9 @@ export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,
     ...(fetcher?{fetcher}:{}),...(stateStore?{stateStore}:{}),
     selectionStore:selections,...(lastChoices?{lastChoiceStore:lastChoices}:{}),...(logger?{logger}:{}),
     // Login outcomes go to the activity history (issue #16). Tests may inject a recorder.
-    activityRecorder:activityRecorder??((input)=>recordActivityInOwnTransaction(pool,input))
+    activityRecorder:activityRecorder??((input)=>recordActivityInOwnTransaction(pool,input)),
+    // First sign-in accepts the person's own invitations (issue #34), only when the admin page is on.
+    ...(settings.adminEnabled?{acceptInvitations:centralAdmin.acceptInvitations}:{})
   });
   // Company switch from the launcher (issue #44): membership-checked choice, then session rotation.
   const authority=createCentralCompanyAuthority({pool,issuer:env.TITAN_OIDC_ISSUER,getCompanyName});
@@ -82,6 +89,9 @@ export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,
     listEligibleCompanies:authority.listEligibleCompanies,listOrganisations:authority.listOrganisations,
     recheckCompany:authority.recheckCompany,...(lastChoices?{lastChoiceStore:lastChoices}:{}),...(logger?{logger}:{})
   });
+  const adminPage=settings.adminEnabled?createCentralAdminPage({
+    admin:centralAdmin,sessions:launcher.sessions,sealer,origin:settings.origin,getCompanyName,...(logger?{logger}:{})
+  }):null;
   const concurrent=createConcurrencyLimiter(concurrencyLimits);
   return Object.freeze({
     async handler(req,res){
@@ -91,6 +101,7 @@ export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,
       try{
         if(await signIn.handler(req,res))return true;
         if(await switchCompany(req,res))return true;
+        if(adminPage&&await adminPage(req,res))return true;
         return launcher.handler(req,res);
       }finally{release();}
     },

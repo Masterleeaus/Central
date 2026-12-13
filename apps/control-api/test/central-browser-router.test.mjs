@@ -19,7 +19,7 @@ const env={
 };
 const res=()=>({status:0,headers:{},body:'',writeHead(status,headers){this.status=status;this.headers=headers},end(body=''){this.body=body}});
 const req=(url,method='GET',headers={})=>({url,method,headers});
-function setup({concurrencyLimits,delaySave,envExtra={},lastChoiceStore}={}){
+function setup({concurrencyLimits,delaySave,envExtra={},lastChoiceStore,centralAdmin}={}){
   const sessions=new Map(),loginState=new Map(),selectionState=new Map(),calls=[];
   let nonce;
   const store={
@@ -40,7 +40,7 @@ function setup({concurrencyLimits,delaySave,envExtra={},lastChoiceStore}={}){
     },release(){}
   }}};
   const router=createCentralBrowserRouter({
-    env:{...env,...envExtra},pool:db,...(lastChoiceStore?{lastChoiceStore}:{}),getCompanyName:async()=> 'Verified & Co',launcherStore:store,
+    env:{...env,...envExtra},pool:db,...(lastChoiceStore?{lastChoiceStore}:{}),...(centralAdmin?{centralAdmin}:{}),getCompanyName:async()=> 'Verified & Co',launcherStore:store,
     ...(concurrencyLimits?{concurrencyLimits}:{}),
     stateStore:{async save(key,value){if(delaySave)await delaySave();loginState.set(key,value);nonce=value.nonce},async consume(key){const found=loginState.get(key);loginState.delete(key);return found??null}},
     selectionStore:{async save(key,value){selectionState.set(key,value)},async consume(key){const found=selectionState.get(key);selectionState.delete(key);return found??null}},
@@ -142,4 +142,60 @@ test('remember-last-company flag is off by default, strict, and leaves single-co
     assert.equal(complete.headers.location,'/central');
   }
   assert.deepEqual(used,[]);
+});
+
+// Company admin page (issue #34): off unless TITAN_CENTRAL_ADMIN_ENABLED=1; on, the first sign-in accepts invitations.
+async function signInThrough(f){
+  const begin=res();await f.router.handler(req('/auth/central/start'),begin);
+  const params=new URL(begin.headers.location).searchParams;
+  const correlation=begin.headers['set-cookie'].split(';')[0];
+  const complete=res();await f.router.handler(req('/auth/central/callback?state='+params.get('state')+'&code=code','GET',{cookie:correlation}),complete);
+  assert.equal(complete.status,303);
+  return complete.headers['set-cookie'][1].split(';')[0];
+}
+test('company admin page is off by default: no route, no launcher link, no invitation step at sign-in',async()=>{
+  const f=setup();
+  const token=await signInThrough(f);
+  const admin=res();
+  assert.equal(await f.router.handler(req('/central/admin','GET',{cookie:token}),admin),false);
+  assert.equal(admin.status,0);
+  const page=res();await f.router.handler(req('/central','GET',{cookie:token}),page);
+  assert.doesNotMatch(page.body,/Company admin/);
+  assert.ok(!f.calls.some(([sql])=>sql.includes('central_invited_memberships')));
+  assert.throws(()=>setup({envExtra:{TITAN_CENTRAL_ADMIN_ENABLED:'yes'}}),/TITAN_CENTRAL_ADMIN_ENABLED/);
+  assert.throws(()=>setup({envExtra:{TITAN_CENTRAL_ADMIN_ENABLED:'1'}}),/requires the operator plane/);
+});
+test('company admin page on: invitations are accepted before company discovery, the page is served and linked',async()=>{
+  const order=[];
+  const centralAdmin={
+    async acceptInvitations({subject}){order.push(['accept',subject]);return 1;},
+    async invite(){throw new Error('not used');},
+    async isCompanyAdmin(subject,org){return subject==='subject-1'&&org===A?{role:'owner'}:undefined;},
+    async isOperator(){return false;},
+    async readCompany(subject,org){order.push(['read',org]);return {organisation:{id:org,logtoOrganisationId:'logto-a',state:'active'},apps:[],people:[],truncated:false};},
+    async listCompanies(){return {companies:[],truncated:false};},
+    async changeMember(){throw new Error('not used');},
+    delegableRoles:()=>['admin','manager','member','learner'],outranks:()=>true
+  };
+  const f=setup({envExtra:{TITAN_CENTRAL_ADMIN_ENABLED:'1'},centralAdmin});
+  const before=f.calls.length;
+  const token=await signInThrough(f);
+  assert.deepEqual(order,[['accept','subject-1']]);
+  const discovery=f.calls.findIndex(([sql],i)=>i>=before&&sql.includes('central_eligible_companies'));
+  assert.ok(discovery>=before,'discovery still runs after acceptance');
+  const page=res();await f.router.handler(req('/central','GET',{cookie:token}),page);
+  assert.match(page.body,/href="\/central\/admin">Company admin/);
+  const admin=res();
+  assert.equal(await f.router.handler(req('/central/admin','GET',{cookie:token}),admin),true);
+  assert.equal(admin.status,200);
+  assert.match(admin.body,/Verified &amp; Co/);
+  assert.deepEqual(order.at(-1),['read',A]);
+});
+test('a failing invitation step never blocks sign-in',async()=>{
+  const centralAdmin={async acceptInvitations(){throw new Error('db down');},async invite(){},async isCompanyAdmin(){},async isOperator(){return false;},
+    async readCompany(){},async listCompanies(){},async changeMember(){},delegableRoles:()=>[],outranks:()=>false};
+  const f=setup({envExtra:{TITAN_CENTRAL_ADMIN_ENABLED:'1'},centralAdmin});
+  const token=await signInThrough(f);
+  const page=res();await f.router.handler(req('/central','GET',{cookie:token}),page);
+  assert.equal(page.status,200);
 });

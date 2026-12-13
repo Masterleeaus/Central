@@ -54,6 +54,7 @@
     "migrations/0039_onboarding_scheduled_product.sql": "c704d15fa0dfeacc5e3c0a531f51824861726ad7c8f3318ae915196d7140e006",
     "migrations/0040_smart_tasks.sql": "a0c421569bd7b64f2376f5944c4b556ac51b6bc1867a208c4f16f271a6c322a9",
     "migrations/0041_retention_exports.sql": "2685ea4151efedae5c74fbd3f32c369ab5684eee51efe3cf3bf2a35adb00d788",
-    "migrations/0042_central_last_company_choice.sql": "1204588311239886fe38c65c337a2f44c45fafc5f3fd8b08de713c075eb55c1e"
+    "migrations/0042_central_last_company_choice.sql": "1204588311239886fe38c65c337a2f44c45fafc5f3fd8b08de713c075eb55c1e",
+    "migrations/0043_central_invited_memberships.sql": "78b81d81480da654eee48775d9966fadfe8e33194bb14b2d9066e297c5e5405a"
   }
 }
