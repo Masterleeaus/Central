@@ -9,7 +9,8 @@
 import {hkdfSync} from 'node:crypto';
 import {createStateSealer,parseStateKey,STATE_KEY_ENV} from './oidc-state-crypto.mjs';
 
-const APPS=new Set(['desk','field','academy']);
+// 'central' is the Central browser session (issue #6). It is the only application that stores its own sealed token.
+const APPS=new Set(['desk','field','academy','central']);
 const SESSION_ID=/^[A-Za-z0-9_-]{8,256}$/;
 const SUBJECT=/^[A-Za-z0-9:_-]{1,200}$/;
 const ID_TOKEN=/^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*$/;

@@ -138,3 +138,25 @@ test('probe results are reported separately and carry no access-relevant fields'
 test('definitions used by the probe are still the canonical set', () => {
   assert.deepEqual(PRODUCT_DEFINITIONS.map((p) => p.id), ['sorted', 'supercharged', 'lms', 'scheduled']);
 });
+
+test('scheduled health and version are probed at its configured origin and accept its declared capabilities', async () => {
+  const SCHEDULED = 'https://scheduled.titanzero.io';
+  const reg = buildProductRegistry({ serviceOrigins: { scheduled: SCHEDULED }, trustedOrigins: [SCHEDULED] });
+  const scheduled = resolveProduct(reg, 'scheduled');
+  const version = { contractVersion: '0.1.0-draft', capabilities: ['health', 'version', 'tenant-link:verify', 'bookings:read'] };
+  const { fetch, calls } = fakeFetch({ [PROBE_PATHS.health]: json(200, { status: 'ok' }), [PROBE_PATHS.version]: json(200, version) });
+  const result = await probeProduct(scheduled, { fetch });
+  assert.equal(result.productId, 'scheduled');
+  assert.equal(result.healthy, true);
+  assert.deepEqual(calls.map((c) => c.url).sort(), [`${SCHEDULED}${PROBE_PATHS.health}`, `${SCHEDULED}${PROBE_PATHS.version}`].sort());
+});
+
+test('scheduled reporting another product capability is incompatible and unhealthy', async () => {
+  const SCHEDULED = 'https://scheduled.titanzero.io';
+  const reg = buildProductRegistry({ serviceOrigins: { scheduled: SCHEDULED }, trustedOrigins: [SCHEDULED] });
+  const version = { contractVersion: '0.1.0-draft', capabilities: ['health', 'version', 'tenant-link:verify', 'jobs:read'] };
+  const { fetch } = fakeFetch({ [PROBE_PATHS.health]: json(200, { status: 'ok' }), [PROBE_PATHS.version]: json(200, version) });
+  const result = await probeProduct(resolveProduct(reg, 'scheduled'), { fetch });
+  assert.equal(result.healthy, false);
+  assert.equal(result.version.reason, 'contract_incompatible');
+});

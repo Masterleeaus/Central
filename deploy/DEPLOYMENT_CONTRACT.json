@@ -1,0 +1,127 @@
+{
+  "contract": "titan-deployment-contract",
+  "version": "0.1.0-draft",
+  "issue_refs": [83, 179, 181, 182],
+  "status": "draft; owner review of the dual-mode decision is still required",
+  "products": {
+    "central": {
+      "role": "identity authority, company/tenant authority and migration coordinator",
+      "product_id": "central",
+      "legacy_id": null
+    },
+    "sorted": {
+      "role": "jobs",
+      "product_id": "sorted",
+      "legacy_id": "field"
+    },
+    "scheduled": {
+      "role": "bookings and calendar (one Laravel application)",
+      "product_id": "scheduled",
+      "legacy_id": null
+    },
+    "lms": {
+      "role": "learning (repository Masterleeaus/Skilled)",
+      "product_id": "lms",
+      "legacy_id": "academy"
+    },
+    "supercharged": {
+      "role": "communications and agent workflows",
+      "product_id": "supercharged",
+      "legacy_id": "desk"
+    }
+  },
+  "tenant_namespace": {
+    "canonical_key": "company_id (UUID) in titan.companies",
+    "same_in_both_modes": true,
+    "legacy_tenant_keys_unverified": {
+      "sorted": "account_id",
+      "supercharged": "company_account_id",
+      "lms": "companyRef",
+      "scheduled": "account_id"
+    },
+    "note": "Legacy keys are assumptions until the owning product verifies them."
+  },
+  "modes": {
+    "unified": {
+      "description": "Central is the identity authority and the products share one physical PostgreSQL database.",
+      "identity_authority": "central",
+      "physical_databases": 1,
+      "product_schemas_distinct": true,
+      "migration_authority": "central",
+      "product_orm_schema_pushes_allowed": false,
+      "required_sibling_dependencies": []
+    },
+    "standalone": {
+      "description": "One product runs with its own identity authority and its own dedicated PostgreSQL database, without any sibling product.",
+      "identity_authority": "local or external OIDC authority configured for that product",
+      "physical_databases_per_product": 1,
+      "shared_with_siblings": false,
+      "migration_authority": "product-local, controlled and ordered; same migration rules as unified mode",
+      "product_orm_schema_pushes_allowed": false,
+      "required_sibling_dependencies": []
+    }
+  },
+  "startup_dependencies": {
+    "required": [],
+    "note": "No product may require a sibling product to start. Sibling connections are optional adapters."
+  },
+  "optional_adapters": [
+    {
+      "name": "product health and version probe",
+      "from": "central",
+      "to": "each product",
+      "optional": true,
+      "degraded_behaviour": "The probe reports healthy: false for that product. No access check or entitlement changes."
+    },
+    {
+      "name": "activity event publish",
+      "from": "each product",
+      "to": "central",
+      "optional": true,
+      "degraded_behaviour": "Events wait in the product's transactional outbox until Central is reachable."
+    }
+  ],
+  "migrations": {
+    "central_chain": "migrations/",
+    "applied_files_checksum_locked": true,
+    "checksum_guard": "tools/migrate.py refuses a changed applied file",
+    "scheduled_activity_source_allowed_since": "0030"
+  },
+  "packaging": {
+    "secrets": "Environment files are templates only (deploy/env.example). Real values stay in the server secret store.",
+    "per_product_templates_present": ["central"],
+    "per_product_templates_missing": ["sorted", "scheduled", "lms", "supercharged"]
+  },
+  "open_blockers": [
+    {
+      "id": "scheduled-product-id",
+      "owner": "owner decision (Scheduled #1 and #7)",
+      "summary": "The canonical Scheduled product id and source are not yet confirmed."
+    },
+    {
+      "id": "adr-003-superseded",
+      "owner": "owner review",
+      "summary": "ADR-003 still asks for separate databases. ADR-009 asks for one database. deploy/env.example still says separate titan_central database."
+    },
+    {
+      "id": "scheduled-entitlement-check",
+      "owner": "reconcile PR #46 and PR #49, then run database/migrations/0013 against native PostgreSQL",
+      "summary": "database/migrations/0001 rejects scheduled in the entitlement, company-link and user-link CHECK constraints. Forward migration 0013 adds it, but it is not yet tested against native PostgreSQL."
+    },
+    {
+      "id": "identity-table-contracts",
+      "owner": "reconcile PR #46 and PR #49",
+      "summary": "Legacy titan.identities.state and canonical titan.identities.status are not reconciled."
+    },
+    {
+      "id": "two-migration-chains",
+      "owner": "reconcile PR #46 and PR #49",
+      "summary": "database/migrations and migrations/ are separate chains, both with a 0001 and a 0013."
+    },
+    {
+      "id": "native-postgres-acceptance",
+      "owner": "run in CI or staging against native PostgreSQL",
+      "summary": "No five-product clean-install or cross-product journey suite has been run."
+    }
+  ]
+}

@@ -6,14 +6,17 @@ import {
   CentralProvisioner, LinkAssertionVerifier, TrustedProvisioningService, verifyLinkCommand,
   createPostgresLinkNonceStore, createPostgresCanonicalResolver,
 } from '../../../packages/control-plane/dist/index.js';
+import { randomUUID } from 'node:crypto';
 import { createAdminHandler, createLogtoOperatorAuthoriser, OPERATOR_COMMAND_KINDS } from './admin.mjs';
+import { createSupportHandler, createPostgresSupportStore } from './support.mjs';
+import { findOrganisationById, recordActivityInOwnTransaction } from '../../../packages/control-plane/dist/index.js';
 import { readOrganisationAccess, createTenantAdministrationAuthorizer, createPostgresTenantAdministrationStore } from '../../../packages/control-plane/dist/administration.js';
 import { timedFetch } from './metrics.mjs';
 import { createFlagChangeHandler } from './config-admin.mjs';
+import { present } from './shared-helpers.mjs';
 
 const ID = /^[A-Za-z0-9_-]{1,256}$/;
 const PLACEHOLDER = 'REPLACE_ME';
-const present = v => v !== undefined && v !== '';
 
 function logtoId(name, value) {
   if (typeof value !== 'string' || value === PLACEHOLDER || !ID.test(value)) throw new Error(`invalid ${name}`);
@@ -44,7 +47,7 @@ export function readOperatorConfig(env) {
   return { organisationId, roleIds };
 }
 
-export const TENANT_ADMIN_ROLE_IDS_VARIABLE = 'TITAN_TENANT_ADMIN_ROLE_IDS';
+const TENANT_ADMIN_ROLE_IDS_VARIABLE = 'TITAN_TENANT_ADMIN_ROLE_IDS';
 
 /** Logto organisation role IDs that mark a tenant administrator (issue #34). Owner-provided; never invented here.
  * Returns null when unset or empty, which keeps POST /v1/admin/tenant/provision answering 503 provisioning_disabled.
@@ -57,6 +60,44 @@ export function readTenantAdminConfig(env) {
   if (roleIds.length < 1 || roleIds.length > 32 || new Set(roleIds).size !== roleIds.length || !roleIds.every(r => r !== PLACEHOLDER && ID.test(r)))
     throw new Error(`invalid ${TENANT_ADMIN_ROLE_IDS_VARIABLE}`);
   return Object.freeze(roleIds);
+}
+
+export const SUPPORT_ROLE_IDS_VARIABLE = 'TITAN_SUPPORT_ROLE_IDS';
+export const SUPPORT_GRANT_KEY_VARIABLE = 'TITAN_SUPPORT_GRANT_KEY';
+const SUPPORT_GRANT_KEY_MIN_BYTES = 32;
+
+/** Support console configuration (issue #39). Off unless both variables are set; setting one alone throws.
+ * TITAN_SUPPORT_ROLE_IDS: Logto organisation role IDs in the operator organisation, checked on every support request.
+ * TITAN_SUPPORT_GRANT_KEY: server secret, at least 32 bytes, that signs short-lived grants. Never logged or returned.
+ * Error messages name variables only, never values. */
+export function readSupportConfig(env) {
+  const rolesRaw = env[SUPPORT_ROLE_IDS_VARIABLE];
+  const keyRaw = env[SUPPORT_GRANT_KEY_VARIABLE];
+  if (!present(rolesRaw) && !present(keyRaw)) return null;
+  if (!present(rolesRaw) || !present(keyRaw)) throw new Error(`${SUPPORT_ROLE_IDS_VARIABLE} and ${SUPPORT_GRANT_KEY_VARIABLE} must be set together`);
+  if (typeof rolesRaw !== 'string' || rolesRaw === PLACEHOLDER) throw new Error(`invalid ${SUPPORT_ROLE_IDS_VARIABLE}`);
+  const roleIds = rolesRaw.split(',').map(s => s.trim());
+  if (roleIds.length < 1 || roleIds.length > 32 || new Set(roleIds).size !== roleIds.length || !roleIds.every(r => r !== PLACEHOLDER && ID.test(r)))
+    throw new Error(`invalid ${SUPPORT_ROLE_IDS_VARIABLE}`);
+  if (typeof keyRaw !== 'string' || keyRaw === PLACEHOLDER || Buffer.byteLength(keyRaw, 'utf8') < SUPPORT_GRANT_KEY_MIN_BYTES)
+    throw new Error(`invalid ${SUPPORT_GRANT_KEY_VARIABLE}`);
+  return Object.freeze({ roleIds: Object.freeze(roleIds), grantKey: keyRaw });
+}
+
+/** Audit recorder for operator organisation reads (issue #34). Writes one activity record in its own transaction,
+ * before the read. An unknown organisation returns 'not_found' and writes nothing, because the activity table is
+ * keyed by organisation. Any failure throws, and the route then answers 503 with no data. */
+export function createOrganisationReadAudit(pool) {
+  return async (principal, organisationId) => {
+    const org = await findOrganisationById(pool, organisationId);
+    if (!org) return 'not_found';
+    await recordActivityInOwnTransaction(pool, {
+      organisationId: org.id, actorKind: 'subject', actorId: principal.logtoSubject, action: 'organisation.access.read',
+      targetType: 'organisation', targetId: org.id, sourceProduct: 'central', outcome: 'success', correlationId: randomUUID(),
+      detail: { view: 'access' },
+    });
+    return 'recorded';
+  };
 }
 
 /** TITAN_OPERATOR_FLAG_CHANGES=1 enables POST /v1/admin/flags/change. Unset or 0 keeps the route off (404). */
@@ -75,8 +116,8 @@ export function readFlagChangeSetting(env) {
  *   TITAN_PRODUCT_TRUSTED_ORIGINS: comma-separated operator allowlist. Required whenever an origin is set.
  * With nothing set, the registry is returned with no origins and nothing is validated against the network.
  */
-export const PRODUCT_ORIGIN_VARIABLES = Object.freeze({ sorted: 'TITAN_FIELD_ORIGIN', supercharged: 'TITAN_DESK_ORIGIN', lms: 'TITAN_ACADEMY_ORIGIN', scheduled: 'TITAN_SCHEDULED_ORIGIN' });
-export const PRODUCT_TRUSTED_ORIGINS_VARIABLE = 'TITAN_PRODUCT_TRUSTED_ORIGINS';
+const PRODUCT_ORIGIN_VARIABLES = Object.freeze({ sorted: 'TITAN_FIELD_ORIGIN', supercharged: 'TITAN_DESK_ORIGIN', lms: 'TITAN_ACADEMY_ORIGIN', scheduled: 'TITAN_SCHEDULED_ORIGIN' });
+const PRODUCT_TRUSTED_ORIGINS_VARIABLE = 'TITAN_PRODUCT_TRUSTED_ORIGINS';
 // The three historical OIDC plans remain an atomic group. Scheduled is optional and never enters their legacy plan lookup.
 const LEGACY_ORIGIN_NAMES = [PRODUCT_ORIGIN_VARIABLES.sorted, PRODUCT_ORIGIN_VARIABLES.supercharged, PRODUCT_ORIGIN_VARIABLES.lms];
 
@@ -106,7 +147,7 @@ export function loadProductRegistry(env) {
 
 /** The only write path for operator commands: TrustedProvisioningService, which checks authority, Logto membership,
  * canonical IDs and the link assertion before CentralProvisioner runs. Built only when link keys are configured. */
-export function createOperatorProvisioning({ pool, logto, linkKeySets }) {
+function createOperatorProvisioning({ pool, logto, linkKeySets }) {
   const assertionVerifier = new LinkAssertionVerifier(linkKeySets, createPostgresLinkNonceStore(pool));
   const authorize = async (actor, command) => actor?.operatorAuthorityVerified === true && OPERATOR_COMMAND_KINDS.includes(command?.kind);
   const service = new TrustedProvisioningService(
@@ -118,7 +159,7 @@ export function createOperatorProvisioning({ pool, logto, linkKeySets }) {
 /** Tenant mutation path (POST /v1/admin/tenant/provision): membership and membership_update only. The authority is
  * the tenant policy (organisation owner or admin, Titan delegation rule, live Logto membership and administrator role),
  * re-checked inside TrustedProvisioningService before any SQL. Link assertions are never verified on this route. */
-export function createTenantProvisioning({ pool, logto, administrativeRoleIds }) {
+function createTenantProvisioning({ pool, logto, administrativeRoleIds }) {
   const resolve = createPostgresCanonicalResolver(pool);
   const authorize = createTenantAdministrationAuthorizer({ verifier: logto, resolve, store: createPostgresTenantAdministrationStore(pool), administrativeRoleIds });
   const refuseLinks = async () => { throw new Error('link commands are not served on the tenant route'); };
@@ -126,13 +167,19 @@ export function createTenantProvisioning({ pool, logto, administrativeRoleIds })
   return (actor, context, command) => service.apply(actor, context, command);
 }
 
-/** Builds the /v1/admin/ handler when the operator plane is on, otherwise returns null (route stays 404).
- * flags = { registry, store } is required only for the flag-change route. fetcher and metrics are injectable for tests. Logto calls are counted and timed through timedFetch.
+/** Builds the operator plane: the /v1/admin/ handler and, when TITAN_SUPPORT_* is set, the /v1/support/ handler (issue #39).
+ * Returns { adminHandler, supportHandler }. Both are null when the operator plane is off (routes stay 404).
+ * Both share one Logto management verifier. flags = { registry, store } is required only for the flag-change route.
+ * fetcher and metrics are injectable for tests. Logto calls are counted and timed through timedFetch.
  * Provisioning is wired only when both a database pool and link key sets are supplied; otherwise POST
  * /v1/admin/provision answers 503 provisioning_disabled, as it does by default. */
-export function createOperatorAdmin({ env, verifyToken, metrics, logger = () => {}, fetcher, flags, pool, linkKeySets = null, productRegistry = loadProductRegistry(env) }) {
+export function createOperatorPlane({ env, verifyToken, metrics, logger = () => {}, fetcher, flags, pool, linkKeySets = null, productRegistry = loadProductRegistry(env) }) {
   const operator = readOperatorConfig(env);
-  if (!operator) return null;
+  const support = readSupportConfig(env);
+  if (!operator) {
+    if (support) throw new Error(`${SUPPORT_ROLE_IDS_VARIABLE} and ${SUPPORT_GRANT_KEY_VARIABLE} require the operator plane`);
+    return { adminHandler: null, supportHandler: null };
+  }
   const flagChanges = readFlagChangeSetting(env);
   if (flagChanges && !flags) throw new Error('flag registry and store required for TITAN_OPERATOR_FLAG_CHANGES');
   // Origins come only from the validated product registry (loadProductRegistry), never from raw env values here.
@@ -168,5 +215,23 @@ export function createOperatorAdmin({ env, verifyToken, metrics, logger = () => 
   const tenantRoleIds = readTenantAdminConfig(env);
   if (tenantRoleIds && !pool) throw new Error(`${TENANT_ADMIN_ROLE_IDS_VARIABLE} requires a database pool`);
   const provisionTenant = tenantRoleIds ? createTenantProvisioning({ pool, logto: verifier, administrativeRoleIds: tenantRoleIds }) : undefined;
-  return createAdminHandler({ verifyToken, authoriseOperator, provision, provisionTenant, readOrganisation, origins, productRegistry, logger, flagChange: flagChanges ? createFlagChangeHandler(flags) : undefined });
+  if (support && !pool) throw new Error('support console requires a database pool');
+  const supportHandler = support ? createSupportHandler({
+    verifyToken,
+    authoriseSupport: createLogtoOperatorAuthoriser({ verifier, operatorOrganisationId: operator.organisationId, administrativeRoleIds: support.roleIds }),
+    store: createPostgresSupportStore(pool),
+    grantKey: support.grantKey,
+    logger,
+  }) : null;
+  const adminHandler = createAdminHandler({
+    verifyToken, authoriseOperator, provision, provisionTenant, readOrganisation,
+    auditRead: pool ? createOrganisationReadAudit(pool) : undefined,
+    origins, productRegistry, logger, flagChange: flagChanges ? createFlagChangeHandler(flags) : undefined,
+  });
+  return { adminHandler, supportHandler };
+}
+
+/** The /v1/admin/ handler only, or null when the operator plane is off. See createOperatorPlane. */
+export function createOperatorAdmin(options) {
+  return createOperatorPlane(options).adminHandler;
 }

@@ -6,7 +6,7 @@
  */
 import {withRoleTransaction} from './role-transaction.mjs';
 import {enqueueSessionRevoked} from '../../../packages/control-plane/dist/index.js';
-const APPS=new Set(['desk','field','academy']);
+const APPS=new Set(['desk','field','academy','scheduled']);
 const ID=/^[A-Za-z0-9:_-]{1,200}$/;
 const check=({applicationId,logtoSubject,organisationId})=>{
   if(!APPS.has(applicationId)||![logtoSubject,organisationId].every(v=>typeof v==='string'&&ID.test(v)))throw new TypeError('invalid revocation scope');

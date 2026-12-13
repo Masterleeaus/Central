@@ -81,6 +81,7 @@ Operator-controlled configuration, one key set per product:
 - Public keys only. A JWK with `d` or any member other than `kty`, `crv` and `x` is refused at construction, as is any non-Ed25519 key, duplicate product sets, duplicate `kid` values, or more than 8 keys per product.
 - Keys come from operator configuration. They are never read from a request, a product or a token header.
 - Rotation: publish the new key with `notBefore` no later than the first assertion signed with it. Products switch `kid` after that. After every assertion under the old key has expired (at least 5 minutes), set `notAfter` on the old key.
+- The planner in `apps/control-api/src/link-key-rotation.mjs` applies these steps and checks them: `publishLinkKey` adds a kid; `retireLinkKey` refuses a kid with no successor already in effect or a `notAfter` less than 300 seconds away, unless `compromise` is set. Tests: `apps/control-api/test/link-key-rotation.test.mjs`.
 - Compromise: set `notAfter` on the key to the current time. This stops new assertions under that key. It does not revoke links already created; review the links made in the exposure window.
 - Keys are loaded at startup from operator configuration. See "Operator configuration" below.
 
@@ -148,6 +149,10 @@ Relink to the account already linked is refused as a no-op.
 ### Authorised link workflow (control-api)
 
 `apps/control-api/src/product-link-workflow.mjs` is the orchestration for an operator-authorised link or unlink. For a link it runs, in order: operator authority check, resolution of the current link (a live link is refused and goes to review), the product assertion check, then `TrustedProvisioningService.apply` with the assertion attached.
+
+`relink` follows the same order for a link that already exists. It requires the identity, organisation, application and `expectedRevision` to match the current link (verified or revoked), and refuses any other product or tenant.
+
+`apps/control-api/src/supercharged-session-adapter.mjs` mounts the Supercharged (`desk`) OIDC flow only when the caller resolves its feature flag to exactly `true`. It looks up verified links by configured issuer and subject, and fails closed to no company on any error. The product's own tenancy checks and the rollback test are still open (issue #25).
 
 - The assertion check is `LinkAssertionVerifier.check` through `apps/control-api/src/product-link-assertion-check.mjs`. It runs every rule in the verification order above except the nonce, so a bad assertion spends nothing.
 - The write then calls `verify` through `verifyLinkCommand`, which spends the nonce once before the link write. A replayed assertion is refused there, so one signed assertion cannot create two links.

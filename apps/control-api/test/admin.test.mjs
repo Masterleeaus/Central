@@ -57,3 +57,53 @@ test('relink and unlink are accepted only with an expected revision',async()=>{
  const unlinkNoRev=await invoke('/v1/admin/provision',{method:'POST',body:linkBody({kind:'link_revoke',id:ID,organisationId:ID})});
  assert.equal(unlinkNoRev.status,400);
 });
+
+test('the tenant route answers 400 invalid_command when the envelope has no command object', async () => {
+ const {createAdminHandler}=await import('../src/admin.mjs');
+ const {Readable}=await import('node:stream');
+ const ORIGINS={field:'https://field.titanzero.io',desk:'https://desk.titanzero.io',academy:'https://academy.titanzero.io'};
+ let provisioned=0;
+ const handler=createAdminHandler({verifyToken:async()=>({logtoSubject:'op_tenant'}),authoriseOperator:async()=>false,
+  provisionTenant:async()=>{provisioned+=1;return 'created';},origins:ORIGINS});
+ const send=async(bodyObject)=>{
+  const text=JSON.stringify(bodyObject);
+  const req=Readable.from([Buffer.from(text)]);
+  Object.assign(req,{method:'POST',url:'/v1/admin/tenant/provision',headers:{authorization:'Bearer tok_abc',
+   'content-type':'application/json; charset=utf-8'},socket:{remoteAddress:'203.0.113.9'}});
+  let status,payload;
+  const res={headersSent:false,writeHead(s){status=s;},end(b){payload=JSON.parse(b);}};
+  const handled=await handler(req,res);
+  return {handled,status,payload};
+ };
+ const ID='00000000-0000-4000-8000-000000000001';
+ const base={requestId:ID,authorityReference:'logto-audit:123'};
+ const missing=await send(base);
+ assert.equal(missing.handled,true);
+ assert.deepEqual({status:missing.status,payload:missing.payload},{status:400,payload:{error:'invalid_command'}});
+ const nullCommand=await send({...base,command:null});
+ assert.deepEqual({status:nullCommand.status,payload:nullCommand.payload},{status:400,payload:{error:'invalid_command'}});
+ assert.equal(provisioned,0);
+});
+
+test('a failed tenant provisioning is logged by error class only, never the error body', async () => {
+ const {createAdminHandler}=await import('../src/admin.mjs');
+ const {Readable}=await import('node:stream');
+ const ORIGINS={field:'https://field.titanzero.io',desk:'https://desk.titanzero.io',academy:'https://academy.titanzero.io'};
+ const logs=[];
+ const secretDetail='Key (assertion)=(eyJhbGciOi.eyJzdWIiOi.c2lnbmF0dXJl) already exists';
+ const handler=createAdminHandler({verifyToken:async()=>({logtoSubject:'op_tenant'}),authoriseOperator:async()=>false,
+  provisionTenant:async()=>{throw Object.assign(new Error('database failure'),{name:'PgError',detail:secretDetail});},
+  origins:ORIGINS,logger:(event,fields)=>logs.push({event,fields})});
+  const ID='00000000-0000-4000-8000-000000000001';
+  const text=JSON.stringify({requestId:ID,authorityReference:'logto-audit:123',command:{kind:'membership',id:ID,organisationId:ID,identityId:ID,role:'learner'}});
+  const req=Readable.from([Buffer.from(text)]);
+  Object.assign(req,{method:'POST',url:'/v1/admin/tenant/provision',headers:{authorization:'Bearer tok_abc',
+   'content-type':'application/json; charset=utf-8'},socket:{remoteAddress:'203.0.113.9'}});
+  let status;const res={headersSent:false,writeHead(s){status=s;},end(){}};
+  await handler(req,res);
+  assert.equal(status,503);
+  assert.equal(logs.length,1);
+  assert.equal(logs[0].event,'admin_tenant_provision_failed');
+  assert.equal(JSON.stringify(logs).includes('Key (assertion)'),false);
+  assert.deepEqual(logs[0].fields,{error_class:'PgError'});
+});

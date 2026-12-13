@@ -27,8 +27,9 @@ export function createCentralLogoutHandler({sessions,origin}={}){
     if(url.pathname!=='/auth/central/logout')return false;
     if(req.method!=='POST'){reply(res,405,'Method not allowed');return true;}
     // No user-controlled target URL, request body or query parameters.
+    // Both checks are required: a missing Origin or Sec-Fetch-Site is refused, never defaulted.
     if(url.search||req.headers?.origin!==trusted.origin||
-       (req.headers?.['sec-fetch-site']&&req.headers['sec-fetch-site']!=='same-origin')||
+       req.headers?.['sec-fetch-site']!=='same-origin'||
        (req.headers?.['content-length']&&req.headers['content-length']!=='0')||
        req.headers?.['transfer-encoding']){
       reply(res,403,'Logout rejected');return true;

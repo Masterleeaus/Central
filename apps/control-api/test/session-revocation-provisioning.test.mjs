@@ -89,3 +89,15 @@ test('unlink revokes the affected product session and leaves the other products 
  assert.equal(db.generations.get('field|usr_1|'+ORG),1);
  assert.equal(db.generations.get('desk|usr_1|'+ORG),undefined);
 });
+
+test('suspend bumps the scheduled generation and the scheduled session guard rejects the old generation (issue #102)',async()=>{
+ const {db,pool}=makeDatabase();
+ await service(pool()).apply(actor,ctx(4),{kind:'membership_update',id:IDENT,organisationId:ORG,expectedRevision:1,state:'suspended'});
+ assert.equal(db.generations.get('scheduled|usr_1|'+ORG),1);
+ const guard=createProtectedSessionGuard({applicationId:'scheduled',clock:()=>1000,
+  loadSession:async()=>({applicationId:'scheduled',localUserId:'u1',localAccountId:'a1',organisationId:ORG,logtoSubject:'usr_1',generation:0,expiresAt:900000}),
+  readVersion:args=>createPostgresSessionRevocations({pool:pool()}).readVersion(args),
+  checkAccess:async()=>({allowed:true,applicationId:'scheduled',organisationId:ORG,localUserId:'u1',localAccountId:'a1'}),
+  checkLocalAccount:async()=>true});
+ assert.equal((await guard({sessionId:'sess_sched'})).reason,'session_revoked');
+});

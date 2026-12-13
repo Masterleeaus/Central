@@ -7,6 +7,7 @@ import {isSecureEndpoint,insecureLocalhostAllowed} from './endpoint-policy.mjs';
 import {createRateLimiter} from './rate-limit.mjs';
 import {createConcurrencyLimiter} from './concurrency-limit.mjs';
 import {clearSessionCookie} from './central-session.mjs';
+import { withTimeout } from './shared-helpers.mjs';
 const BINDING='__Host-titan-central-oidc';
 const TOKEN=/^[A-Za-z0-9_-]{43}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -16,7 +17,6 @@ const clearBinding=()=>cookie('',0);
 // Activity history (issue #16, on the #36 recorder). Only login outcomes with a known company are recorded.
 // Denials before a company is chosen have no trusted organisation, so they are not written (see docs/RETENTION.md section 6).
 const ACTIVITY_TIMEOUT_MS=2000;
-const withTimeout=(promise,ms)=>{let timer;return Promise.race([promise,new Promise((_,reject)=>{timer=setTimeout(()=>reject(new Error('timeout')),ms);timer.unref?.();})]).finally(()=>clearTimeout(timer));};
 export function centralLoginActivityInput({companyId,outcome,reason}){
   const allowed=outcome==='success';
   return {
@@ -125,7 +125,7 @@ export function createCentralOidcBrowserHandler({oidcLogin,sessions,listEligible
       const companyId=companyIds?.length===1?companyIds[0]:null;
       if(!companyId){
         if(companyIds?.length>1&&selectionFlow){
-          await selectionFlow.begin({...identity,browserBinding,allowedCompanyIds:companyIds},res);
+          await selectionFlow.begin({...identity,browserBinding,allowedCompanyIds:companyIds,idToken:verified.idToken},res);
           return true;
         }
         fail(403,'company_selection_required');return true;
@@ -134,7 +134,7 @@ export function createCentralOidcBrowserHandler({oidcLogin,sessions,listEligible
         await recordLogin(centralLoginActivityInput({companyId,outcome:'denied',reason:'company_access_denied'}));
         fail(403,'company_access_denied');return true;
       }
-      const issued=await sessions.issue({identityId:verified.subject,companyId});
+      const issued=await sessions.issue({identityId:verified.subject,companyId,idToken:verified.idToken});
       if(typeof issued?.cookie!=='string'||!issued.cookie.startsWith('__Host-titan-central='))throw Error('invalid_session');
       await recordLogin(centralLoginActivityInput({companyId,outcome:'success'}));
       res.writeHead(303,{...headers,location:'/central','set-cookie':[clearBinding(),issued.cookie]});

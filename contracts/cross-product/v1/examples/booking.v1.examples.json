@@ -1,0 +1,67 @@
+{
+  "schema": "booking.v1.schema.json",
+  "valid": [
+    {
+      "name": "booking created",
+      "payload": {
+        "bookingId": "bk-0001",
+        "companyId": "sched-co-0001",
+        "occurredAt": "2026-11-15T12:00:00.000Z",
+        "serviceId": "svc-0001",
+        "staffIds": ["staff-0001"],
+        "startAt": "2026-11-16T09:00:00.000Z",
+        "endAt": "2026-11-16T10:00:00.000Z",
+        "timezone": "Australia/Melbourne",
+        "status": "confirmed",
+        "customerRef": "cust-0001"
+      }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "missing service",
+      "reason": "serviceId is required",
+      "payload": {
+        "bookingId": "bk-0001",
+        "companyId": "sched-co-0001",
+        "occurredAt": "2026-11-15T12:00:00.000Z",
+        "staffIds": ["staff-0001"],
+        "startAt": "2026-11-16T09:00:00.000Z",
+        "endAt": "2026-11-16T10:00:00.000Z",
+        "timezone": "Australia/Melbourne",
+        "status": "confirmed"
+      }
+    },
+    {
+      "name": "customer email present",
+      "reason": "customerEmail is a forbidden key",
+      "payload": {
+        "bookingId": "bk-0001",
+        "companyId": "sched-co-0001",
+        "occurredAt": "2026-11-15T12:00:00.000Z",
+        "serviceId": "svc-0001",
+        "staffIds": ["staff-0001"],
+        "startAt": "2026-11-16T09:00:00.000Z",
+        "endAt": "2026-11-16T10:00:00.000Z",
+        "timezone": "Australia/Melbourne",
+        "status": "confirmed",
+        "customerEmail": "a@example.com"
+      }
+    },
+    {
+      "name": "start time is not a date",
+      "reason": "startAt must be a date-time",
+      "payload": {
+        "bookingId": "bk-0001",
+        "companyId": "sched-co-0001",
+        "occurredAt": "2026-11-15T12:00:00.000Z",
+        "serviceId": "svc-0001",
+        "staffIds": ["staff-0001"],
+        "startAt": "tomorrow",
+        "endAt": "2026-11-16T10:00:00.000Z",
+        "timezone": "Australia/Melbourne",
+        "status": "confirmed"
+      }
+    }
+  ]
+}

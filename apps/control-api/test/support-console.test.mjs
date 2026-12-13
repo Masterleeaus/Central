@@ -60,7 +60,7 @@ function fakeStore() {
  return store;
 }
 
-function harness({ store = fakeStore(), productStatus, supportRoles = new Set([SUPPORT, SUPPORT_2]), outage = false } = {}) {
+function harness({ store = fakeStore(), productStatus, supportRoles = new Set([SUPPORT, SUPPORT_2]), outage = false, clock = () => NOW_MS, rateLimit } = {}) {
  const logs = [];
  const verifyToken = async (token) => {
   const sub = token.replace(/^tok_/, '');
@@ -72,7 +72,7 @@ function harness({ store = fakeStore(), productStatus, supportRoles = new Set([S
   return supportRoles.has(principal.logtoSubject);
  };
  const handler = createSupportHandler({
-  verifyToken, authoriseSupport, store, grantKey: KEY, clock: () => NOW_MS, productStatus, productTimeoutMs: 50,
+  verifyToken, authoriseSupport, store, grantKey: KEY, clock, productStatus, productTimeoutMs: 50, rateLimit,
   logger: (event, fields) => logs.push({ event, fields }),
  });
  return { handler, store, logs, supportRoles };
@@ -198,6 +198,21 @@ test('expiry: a failing product does not change the grant refusal', async () => 
  assert.equal((await call(h.handler, 'GET', overviewUrl(), { token: token(SUPPORT), grant: stale })).status, 403);
 });
 
+test('expiry: a grant that worked inside its lifetime is refused at the expiry second, through the handler', async () => {
+ let nowMs = NOW_MS;
+ const h = harness({ clock: () => nowMs });
+ const grant = await issueGrant(h);
+ nowMs = NOW_MS + (SUPPORT_GRANT_TTL_SECONDS - 1) * 1000;
+ assert.equal((await call(h.handler, 'GET', overviewUrl(), { token: token(SUPPORT), grant })).status, 200);
+ const readsBefore = h.store.calls.filter(([k]) => k === 'read').length;
+ nowMs = NOW_MS + SUPPORT_GRANT_TTL_SECONDS * 1000;
+ const late = await call(h.handler, 'GET', overviewUrl(), { token: token(SUPPORT), grant });
+ assert.equal(late.status, 403);
+ assert.equal(late.body.error, 'support_grant_expired');
+ assert.equal(h.store.calls.filter(([k]) => k === 'read').length, readsBefore, 'no data after expiry');
+ assert.equal(h.store.audits.at(-1).detail.reason, 'grant_expired');
+});
+
 // ---------- grant binding and tampering ----------
 
 test('binding: a grant works only for its subject and its organisation', async () => {
@@ -268,6 +283,22 @@ test('authority: a missing or malformed bearer token is 401 on every route', asy
  assert.equal((await call(h.handler, 'GET', overviewUrl(), {})).status, 401);
  assert.equal((await call(h.handler, 'GET', overviewUrl(), { token: 'bad' })).status, 401);
  assert.equal((await call(h.handler, 'POST', '/v1/support/grants', { token: 'bad', body: {} })).status, 401);
+});
+
+test('authority: a subject without the support role is refused on every support action, even with a validly signed grant', async () => {
+ const h = harness();
+ const forged = signSupportGrant({ key: KEY, subject: PLAIN, organisationId: ORG, issuedAt: NOW_S });
+ const withGrant = await call(h.handler, 'GET', overviewUrl(), { token: token(PLAIN), grant: forged });
+ const withoutGrant = await call(h.handler, 'GET', overviewUrl(), { token: token(PLAIN) });
+ const lookup = await call(h.handler, 'GET', '/v1/support/organisations?logto_organisation_id=org_acme', { token: token(PLAIN) });
+ const grant = await call(h.handler, 'POST', '/v1/support/grants', { token: token(PLAIN), body: { organisationId: ORG, reason: 'setup_diagnosis' } });
+ for (const r of [withGrant, withoutGrant, lookup, grant]) {
+  assert.equal(r.status, 403);
+  assert.equal(r.body.error, 'forbidden');
+ }
+ assert.equal(h.store.calls.filter(([k]) => k === 'read').length, 0, 'no organisation data read');
+ assert.equal(h.store.audits.filter((a) => a.outcome === 'success').length, 0, 'no success recorded');
+ assert.deepEqual(h.store.audits.map((a) => a.detail.reason), ['support_role', 'support_role'], 'overview denials attributed, lookup and grant have no organisation to attribute');
 });
 
 // ---------- audit ----------
@@ -429,6 +460,22 @@ test('degraded: with no product integration at all, the view says so and is not 
  assert.ok(r.body.products.every((p) => p.health.reason === 'not_integrated'));
  assert.equal(r.body.sources.central.freshness, 'live');
  assert.equal(r.body.degraded, true);
+});
+
+// ---------- rate limit on the overview route ----------
+
+test('rate limit: the overview route refuses at its limit, with no read and no audit record', async () => {
+ const h = harness({ rateLimit: { limit: 3, windowMs: 60_000 } });
+ const grant = await issueGrant(h);
+ assert.equal((await call(h.handler, 'GET', overviewUrl(), { token: token(SUPPORT), grant })).status, 200);
+ assert.equal((await call(h.handler, 'GET', overviewUrl(), { token: token(SUPPORT), grant })).status, 200);
+ const reads = h.store.calls.filter(([k]) => k === 'read').length;
+ const audits = h.store.audits.length;
+ const limited = await call(h.handler, 'GET', overviewUrl(), { token: token(SUPPORT), grant });
+ assert.equal(limited.status, 429);
+ assert.equal(limited.body.error, 'rate_limited');
+ assert.equal(h.store.calls.filter(([k]) => k === 'read').length, reads, 'no read at the limit');
+ assert.equal(h.store.audits.length, audits, 'no audit at the limit');
 });
 
 // ---------- composition with the central router ----------

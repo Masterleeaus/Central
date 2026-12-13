@@ -38,6 +38,15 @@ Result: **not run. The vendored Logto tree is absent.** This repository has no v
 
 The pinned commit above is the only result recorded. Re-run the comparison when a vendored tree exists at a path that this document names.
 
+### Re-verification (2026-12-09)
+
+`git ls-remote --tags https://github.com/logto-io/logto.git 'refs/tags/v1.45.0*'` returned the annotated tag object `73218842ea4bc1552531bc2126a75893e9a25f66` and its peeled commit `94c088f9e4f87ba93df1f72ed20edf16ce364f61`, which matches the pin. The check is automated by `tools/verify_logto_pin.py`:
+
+    python3 tools/verify_logto_pin.py            # offline: pin file against this document
+    python3 tools/verify_logto_pin.py --remote   # also compares the tag with upstream
+
+`tests/test_verify_logto_pin.py` covers the offline and remote comparisons with fake data.
+
 The same pin is recorded machine-readably in `deploy/logto-upstream.pin.json`. `tests/test_upstream_pin.py` checks that the two agree.
 
 ## PostgreSQL requirement

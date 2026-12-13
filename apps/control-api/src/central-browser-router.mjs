@@ -37,7 +37,7 @@ function config(env){
   return {origin,redirectUri,destinations};
 }
 export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,fetcher,
-  verifyIdToken,launcherStore,stateStore,selectionStore,logger,activityRecorder,concurrencyLimits={perKey:5,globalLimit:72},clientIp=req=>req.socket?.remoteAddress??'unknown'}={}){
+  verifyIdToken,launcherStore,stateStore,selectionStore,logger,activityRecorder,idTokenVault=null,concurrencyLimits={perKey:5,globalLimit:72},clientIp=req=>req.socket?.remoteAddress??'unknown'}={}){
   const settings=config(env);
   if(!settings)return null;
   if(!pool?.connect||typeof getCompanyName!=='function')
@@ -48,7 +48,7 @@ export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,
     jwksUri:env.TITAN_OIDC_JWKS_URI,...(fetcher?{fetcher}:{})
   });
   const launcher=createCentralLauncherService({
-    pool,getCompanyName,destinations:settings.destinations,origin:settings.origin,
+    pool,getCompanyName,destinations:settings.destinations,origin:settings.origin,idTokenVault,
     ...(launcherStore?{sessionStore:launcherStore}:{})
   });
   const signIn=createCentralSignInService({
@@ -56,6 +56,8 @@ export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,
     clientId:env.TITAN_CENTRAL_BROWSER_CLIENT_ID,
     clientSecret:env.TITAN_CENTRAL_BROWSER_CLIENT_SECRET,
     redirectUri:settings.redirectUri,
+    // Login start refuses any callback other than Central's registered callback on its own origin (issue #33).
+    redirectCheck:(uri)=>({ok:uri===settings.origin+'/auth/central/callback'}),
     verifyIdToken:verifier,getCompanyName,enableCompanySelection:true,sealer,
     ...(fetcher?{fetcher}:{}),...(stateStore?{stateStore}:{}),
     ...(selectionStore?{selectionStore}:{}),...(logger?{logger}:{}),

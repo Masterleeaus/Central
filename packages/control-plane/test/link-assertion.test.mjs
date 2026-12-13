@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateKeyPairSync } from 'node:crypto';
-import { LinkAssertionVerifier, LinkAssertionRejected } from '../dist/link-assertion.js';
+import { LinkAssertionVerifier, LinkAssertionRejected, createPostgresLinkNonceStore } from '../dist/link-assertion.js';
 import { makeProductKey, claimsFor, signClaims, memoryNonces, b64u, NOW, NOW_S, EXPECT_FIELD, ORG_B_LOGTO, LOCAL_ACCOUNT } from './support/link-signing.mjs';
 
 const sorted = makeProductKey('sorted-2026-01');
+const NOW_EXP = new Date((NOW_S + 120) * 1000).toISOString();
 const makeVerifier = ({ keys = [sorted.keyConfig], nonces = memoryNonces(), now = NOW } = {}) =>
   ({ nonces, verifier: new LinkAssertionVerifier([{ productId: 'sorted', keys }], nonces, () => now) });
 const rejectsWith = (promise, code) => assert.rejects(promise, (e) => e instanceof LinkAssertionRejected && e.code === code, `expected ${code}`);
@@ -178,4 +179,47 @@ test('key configuration is validated: private material, wrong curve, duplicates 
   assert.throws(() => new LinkAssertionVerifier([{ productId: 'field', keys: [good] }], nonces), /unknown product/);
   assert.throws(() => new LinkAssertionVerifier([{ productId: 'sorted', keys: [{ ...good, notAfter: good.notBefore }] }], nonces), /validity/);
   assert.throws(() => new LinkAssertionVerifier([{ productId: 'sorted', keys: [good] }], {}), /nonce store/);
+});
+
+// The production nonce store (PostgreSQL, titan_trusted_writer). Replay protection depends on its conflict result.
+function nonceDb({ rowCount = 1, failInsert = null } = {}) {
+ const calls = []; let released = 0;
+ return {
+  calls, get released() { return released; },
+  async connect() {
+   return {
+    async query(sql, params) {
+     calls.push([sql, params]);
+     if (sql.startsWith('INSERT INTO titan.link_assertion_nonces')) { if (failInsert) throw failInsert; return { rowCount, rows: rowCount ? [{ nonce: params[1] }] : [] }; }
+     return { rows: [], rowCount: 0 };
+    },
+    release() { released++; },
+   };
+  },
+ };
+}
+test('production nonce store: first use is accepted, prunes expired rows, and runs as the trusted writer role', async () => {
+ const db = nonceDb({ rowCount: 1 });
+ const store = createPostgresLinkNonceStore(db);
+ assert.equal(await store.consume('sorted', 'nonce-prod-0000000000000001', NOW_EXP, NOW), true);
+ const sqls = db.calls.map(([q]) => q);
+ assert.equal(sqls[0], 'BEGIN');
+ assert.ok(sqls.includes('SET LOCAL ROLE titan_trusted_writer'));
+ assert.ok(sqls.some(q => q.startsWith('DELETE FROM titan.link_assertion_nonces WHERE expires_at <= $1')));
+ assert.match(sqls.find(q => q.startsWith('INSERT INTO titan.link_assertion_nonces')), /ON CONFLICT \(product_id, nonce\) DO NOTHING/);
+ assert.equal(sqls.at(-1), 'COMMIT');
+ assert.equal(db.released, 1);
+});
+test('production nonce store: a reused nonce reports false, so the verifier answers replayed', async () => {
+ const db = nonceDb({ rowCount: 0 });
+ assert.equal(await createPostgresLinkNonceStore(db).consume('sorted', 'nonce-prod-0000000000000002', NOW_EXP, NOW), false);
+ const verifier = new LinkAssertionVerifier([{ productId: 'sorted', keys: [sorted.keyConfig] }], createPostgresLinkNonceStore(nonceDb({ rowCount: 0 })), () => NOW);
+ await rejectsWith(verifier.verify(signClaims(sorted, claimsFor()), EXPECT_FIELD), 'replayed');
+});
+test('production nonce store: a database fault rolls back and propagates, so nothing is accepted on error', async () => {
+ const db = nonceDb({ failInsert: new Error('connection reset') });
+ const store = createPostgresLinkNonceStore(db);
+ await assert.rejects(store.consume('sorted', 'nonce-prod-0000000000000003', NOW_EXP, NOW), /connection reset/);
+ assert.ok(db.calls.some(([q]) => q === 'ROLLBACK'));
+ assert.equal(db.released, 1);
 });
