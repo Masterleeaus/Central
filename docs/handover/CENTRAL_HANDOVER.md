@@ -40,7 +40,7 @@ Inside Central:
 - `packages/control-plane`: identity, entitlements, link assertions, feature flags, provisioning. Built output is in `dist/` and must be rebuilt with tsc, which needs a machine with enough memory.
 - `packages/config-engine`: config declarations and rollout evaluation.
 - `contracts/`: cross-product schemas, event contracts, test vectors.
-- `migrations/`: numbered SQL migrations 0001 to 0035 (0029 retired). `database/migrations/` is a separate chain. Which chain is authoritative is OPEN.
+- `migrations/`: numbered SQL migrations 0001 to 0036 (0029 retired). `database/migrations/` is a separate chain. Which chain is authoritative is OPEN.
 - `deploy/`: proxy templates (nginx and Apache), deploy checks.
 - `docs/`: design, audits (`docs/audits/2026-12-10-*`), runbooks, release checklists.
 
@@ -133,8 +133,8 @@ Both deny `/metrics`, `/internal/` and `/v1/admin` (exact and sub-paths) with 40
 
 - One physical PostgreSQL database for all sites, with per-product schemas and one migration ledger (issue #140). Owner direction: all sites use the same database.
 - Current state: Logto's data is in the Docker PostgreSQL 17 container. Titan Desk and AI FSM each have their own database on host PostgreSQL 13 (`titan_desk`, `ai_fsm`). OPEN: which instance hosts the single database, and how the Titan Desk and AI FSM data moves into it.
-- Migrations: apply in order, each in its own transaction. Current repo chain 0001–0035 (0029 retired).
-- Migration 0031 (front desk sites), 0032 (provisioned state), 0033 (session revocation scheduled), 0034 (privacy ledger), 0035 (central session sealed ID token).
+- Migrations: apply in order, each in its own transaction. Current repo chain 0001–0036 (0029 retired).
+- Migration 0031 (front desk sites), 0032 (provisioned state), 0033 (session revocation scheduled), 0034 (privacy ledger), 0035 (central session sealed ID token), 0036 (purge of pre-seal login-state rows, issue #11).
 - Migrations 0031–0035 are tested on PostgreSQL 16 locally. Not yet tested on the production PostgreSQL 13 or 17. Test before applying.
 - `schema_migrations` ledger: check every database before any change. A row with version 29 would need a reviewed repair.
 - Company boundary: company identifiers are UUIDs. Tables that lack `company_id` are listed in `docs/audits/2026-12-10-table-inventory.md`. The 29 legacy tables are not in the registry. OPEN: whether to register them.
