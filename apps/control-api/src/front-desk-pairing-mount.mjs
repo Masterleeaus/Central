@@ -6,11 +6,16 @@
  *   TITAN_FRONT_DESK_SITE_SECRETS_FILE    JSON file {"<site id>": "<64 hex secret>"}, readable by the service user only
  *   TITAN_FRONT_DESK_RESPONSE_LIFETIME_SECONDS  optional, 1 to 3600, default 600
  * The database is the main Central pool. Startup also checks that the service login can switch to the
- * titan_front_desk_pairing role and reach the three tables (migrations 0031, 0032, 0037). */
+ * titan_front_desk_pairing role and reach the three tables (migrations 0031, 0032, 0037, 0044).
+ * With TITAN_FRONT_DESK_BILLING_ENABLED=1 (needs TITAN_BILLING_PROVIDER=paypal) the entitlement read also recomputes the
+ * site's level from the company's Front Desk subscriptions (front-desk-plan-levels.mjs); startup then checks the
+ * titan_front_desk_billing role and the migration 0044 tables too. */
 import { readFile as fsReadFile, stat as fsStat } from 'node:fs/promises';
 import { createFrontDeskHandler } from './front-desk-pairing.mjs';
 import { createFrontDeskPgStore } from './front-desk-pairing-pg.mjs';
 import { isSiteId } from './front-desk-company-mapping.mjs';
+import { readFrontDeskBillingGate } from './front-desk-plan-levels.mjs';
+import { createFrontDeskPlanLevelPgStore } from './front-desk-plan-levels-pg.mjs';
 
 export const FRONT_DESK_PAIRING_ENABLED_ENV = 'TITAN_FRONT_DESK_PAIRING_ENABLED';
 const FEATURE_ENDPOINT_ENV = 'TITAN_FRONT_DESK_FEATURE_ENDPOINT';
@@ -86,9 +91,10 @@ export function readFrontDeskPairingSettings(env = {}) {
 /** Returns the request handler when the gate is on, or null when it is off. Throws (fail closed) on any missing setting,
  * an unreadable or malformed secrets file, a secrets file other users can read, or a database that is not ready. */
 export async function createFrontDeskPairingMount({ env = {}, pool, logger = () => {}, readFile = fsReadFile, stat = fsStat,
-  createStore = createFrontDeskPgStore } = {}) {
+  createStore = createFrontDeskPgStore, createPlanLevels = createFrontDeskPlanLevelPgStore } = {}) {
   if (!readFrontDeskPairingGate(env)) return null;
   const settings = readFrontDeskPairingSettings(env);
+  const billingLevels = readFrontDeskBillingGate(env);
   if (typeof pool?.connect !== 'function' || typeof pool?.query !== 'function') {
     throw new Error('Front Desk pairing is on but no Central database pool is available (TITAN_CENTRAL_DATABASE_URL)');
   }
@@ -102,7 +108,14 @@ export async function createFrontDeskPairingMount({ env = {}, pool, logger = () 
   }
   const store = createStore(pool);
   try { await store.verifyReady(); } catch (error) {
-    throw new Error('Front Desk pairing: database not ready (apply migrations 0031, 0032 and 0037; the service login needs the titan_front_desk_pairing role)', { cause: error });
+    throw new Error('Front Desk pairing: database not ready (apply migrations 0031, 0032, 0037 and 0044; the service login needs the titan_front_desk_pairing role)', { cause: error });
+  }
+  let planLevels;
+  if (billingLevels) {
+    planLevels = createPlanLevels(pool);
+    try { await planLevels.verifyReady(); } catch (error) {
+      throw new Error('Front Desk plan levels: database not ready (apply migration 0044; the service login needs the titan_front_desk_billing role)', { cause: error });
+    }
   }
   // The file is read again on each lookup, so a rotated secret takes effect without a restart. Any read or parse
   // failure gives no secret, and the route answers 503 without consuming a code.
@@ -110,7 +123,7 @@ export async function createFrontDeskPairingMount({ env = {}, pool, logger = () 
     try { return (await loadSecrets()).get(siteId) ?? null; } catch { return null; }
   };
   return createFrontDeskHandler({
-    store, featureEndpoint: settings.featureEndpoint, logger,
+    store, featureEndpoint: settings.featureEndpoint, logger, ...(planLevels ? { planLevels } : {}),
     signing: { operations: settings.operations, secretForSite, lifetimeSeconds: settings.lifetimeSeconds },
   });
 }

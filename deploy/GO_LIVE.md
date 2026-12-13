@@ -238,8 +238,9 @@ prices are the owner's decision of 2026-12-13 ([plans and prices](../docs/SUBSCR
    | `solo_unlimited_ai` | 149 | | |
 
    Know before you sell: Sorted, Supercharged and Skilled plans grant access in Central. Scheduled, Synced and Solo
-   plans are recorded but grant nothing yet (no application id), and Front Desk plans do not change the site's plan
-   level yet. `skilled_course` is per course; how a course is sold through PayPal is still open. See SUBSCRIPTIONS.md.
+   plans are recorded but grant nothing yet (no application id). Front Desk plans change the site's plan level only after
+   item 6 below; one Front Desk subscription then covers every site of the company. `skilled_course` is per course; how
+   a course is sold through PayPal is still open. See SUBSCRIPTIONS.md.
 
 2. [admin] Under **Webhooks**, add `https://titanzero.pro/billing/paypal/webhook` with these events:
    `BILLING.SUBSCRIPTION.ACTIVATED`, `BILLING.SUBSCRIPTION.UPDATED`, `BILLING.SUBSCRIPTION.RE-ACTIVATED`,
@@ -290,6 +291,22 @@ and restart.
 5. [admin] Make a sandbox purchase through the checkout (it sets the subscription's `custom_id` to the organisation id),
    then check in PayPal's **Webhook events** that each delivery got a 200 answer. The webhook simulator's sample events
    are not signed for your webhook and are answered 401.
+6. [root] Optional: let Front Desk plans set the plan level of the company's paired sites. Needs billing on (4) and
+   migration 0044, which Step 5 and 4 apply and which creates the database role `titan_front_desk_billing` for you. No
+   new secret. The block adds the setting if it is missing, turns it on and restarts Central.
+
+```sh
+grep -q '^#\? *TITAN_FRONT_DESK_BILLING_ENABLED=' /etc/titan-central/central.env \
+  || echo '# TITAN_FRONT_DESK_BILLING_ENABLED=0' >> /etc/titan-central/central.env
+sed -i 's/^#\? *TITAN_FRONT_DESK_BILLING_ENABLED=.*/TITAN_FRONT_DESK_BILLING_ENABLED=1/' /etc/titan-central/central.env
+systemctl restart titan-central.service
+sleep 3
+systemctl --no-pager status titan-central.service
+curl --fail http://127.0.0.1:3102/healthz
+```
+
+   To turn it off, set `TITAN_FRONT_DESK_BILLING_ENABLED=0` and restart. Levels already written stay until their paid
+   end, after which the site reads `free`.
 
 ## Changing an app secret later (issue #99)
 

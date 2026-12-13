@@ -15,6 +15,8 @@
  * A PAYMENT.SALE.COMPLETED delivery (a renewal) is verified first, then the subscription is fetched from PayPal's API
  * and applied like a subscription event; a fetch failure answers 503 with retry-after so PayPal redelivers.
  * Logs carry outcome codes only, never the body, headers, tokens or secrets.
+ * With TITAN_FRONT_DESK_BILLING_ENABLED=1, a Front Desk plan (frontdesk_*) also sets plan_level on the subscribing
+ * company's Front Desk sites through the titan_front_desk_billing role (front-desk-plan-levels-pg.mjs, migration 0044).
  */
 import { readFile as fsReadFile, stat as fsStat } from 'node:fs/promises';
 import {
@@ -23,6 +25,8 @@ import {
   SubscriptionLifecycle, PLAN_CATALOGUE, PAYPAL_HEADERS, PAYPAL_AUTH_ALGORITHM, isAllowedPayPalCertificateUrl,
 } from '../../../packages/control-plane/dist/index.js';
 import { pathnameOf } from './metrics.mjs';
+import { readFrontDeskBillingGate } from './front-desk-plan-levels.mjs';
+import { createFrontDeskPlanLevelPgStore } from './front-desk-plan-levels-pg.mjs';
 
 export const BILLING_PROVIDER_ENV = 'TITAN_BILLING_PROVIDER';
 const WEBHOOK_ID_ENV = 'TITAN_PAYPAL_WEBHOOK_ID';
@@ -207,9 +211,11 @@ export function createPayPalWebhookHandler({ lifecycle, certificates, logger = (
  * any missing or invalid setting, a client secret file that is unreadable, empty or readable by other users, a missing
  * database pool or a database without migration 0015. */
 export async function createPayPalBillingMount({ env = {}, pool, logger = () => {}, fetch = globalThis.fetch, clock,
-  catalogue = PLAN_CATALOGUE, verifyReady = verifyBillingTablesReady, createLifecycle, readFile = fsReadFile, stat = fsStat } = {}) {
+  catalogue = PLAN_CATALOGUE, verifyReady = verifyBillingTablesReady, createLifecycle, readFile = fsReadFile, stat = fsStat,
+  createFrontDeskPlanLevels = createFrontDeskPlanLevelPgStore } = {}) {
   if (readBillingProviderGate(env) === null) return null;
   const settings = readPayPalBillingSettings(env, catalogue);
+  const frontDeskBilling = readFrontDeskBillingGate(env);
   if (typeof pool?.connect !== 'function') {
     throw new Error('PayPal billing is on but no Central database pool is available (TITAN_CENTRAL_DATABASE_URL)');
   }
@@ -217,6 +223,13 @@ export async function createPayPalBillingMount({ env = {}, pool, logger = () => 
   await checkClientSecretFile(settings.clientSecretFile, { stat, readFile });
   try { await verifyReady(pool); } catch (error) {
     throw new Error('PayPal billing: database not ready (apply migration 0015; the service login needs the titan_trusted_writer role)', { cause: error });
+  }
+  let frontDeskPlanLevels;
+  if (frontDeskBilling) {
+    frontDeskPlanLevels = createFrontDeskPlanLevels(pool, clock ? { clock: () => clock().getTime() } : {});
+    try { await frontDeskPlanLevels.verifyReady(); } catch (error) {
+      throw new Error('Front Desk plan levels: database not ready (apply migration 0044; the service login needs the titan_front_desk_billing role)', { cause: error });
+    }
   }
   const certificates = new PayPalCertificateCache({ fetch, ...(clock ? { clock } : {}) });
   const api = new PayPalApiClient({
@@ -232,6 +245,7 @@ export async function createPayPalBillingMount({ env = {}, pool, logger = () => 
     entitlements: new PostgresEntitlementReader(pool),
     provisioning: new CentralProvisioner(pool),
     ...(clock ? { clock } : {}),
+    ...(frontDeskPlanLevels ? { frontDeskPlanLevels } : {}),
   };
   const lifecycle = createLifecycle ? createLifecycle(options) : new SubscriptionLifecycle(options);
   return createPayPalWebhookHandler({ lifecycle, certificates, logger });

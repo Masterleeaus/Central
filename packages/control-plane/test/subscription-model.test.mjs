@@ -117,3 +117,17 @@ test('catalogue validation reports every problem at once', () => {
   try { validateCatalogue({ plans: { p: { products: { payroll: ['x'] } } }, addOns: {} }); assert.fail('expected throw'); }
   catch (e) { assert.ok(e instanceof CatalogueError); assert.ok(e.problems.length >= 1); }
 });
+
+test('subscriptionAccessUntil: the end of access for each state, null without access, missing date refused', async () => {
+  const { subscriptionAccessUntil } = await import('../dist/subscription-model.js');
+  const at = '2026-12-01T00:00:00.000Z';
+  const base = { planId: 'sorted_standard_ai', addOnIds: [] };
+  assert.equal(subscriptionAccessUntil({ ...base, state: 'trial', trialEndsAt: at }), at);
+  assert.equal(subscriptionAccessUntil({ ...base, state: 'active', periodEndsAt: at }), at);
+  assert.equal(subscriptionAccessUntil({ ...base, state: 'grace', graceEndsAt: at }), at);
+  assert.equal(subscriptionAccessUntil({ ...base, state: 'cancelled', accessEndsAt: at }), at);
+  assert.equal(subscriptionAccessUntil({ ...base, state: 'cancelled' }), null);
+  assert.equal(subscriptionAccessUntil({ ...base, state: 'refunded' }), null);
+  assert.equal(subscriptionAccessUntil({ ...base, state: 'expired' }), null);
+  assert.throws(() => subscriptionAccessUntil({ ...base, state: 'active' }), /requires periodEndsAt/);
+});

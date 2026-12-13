@@ -49,10 +49,15 @@ export declare function isAccessGrantState(state: GrantState): boolean;
  * An application that the plan and add-ons do not cover is always revoked with no features.
  * Throws SubscriptionMappingError or CatalogueError; the caller must treat both as a rejected event. */
 export declare function mapSubscriptionToEntitlements(snapshot: SubscriptionSnapshot, catalogue: PlanCatalogue): readonly EntitlementChange[];
+/** When access from one subscription snapshot ends: the trial, period, grace or paid access end, or null when the
+ * snapshot gives no access (refunded, expired, cancelled without an access end). Recorded on the billing ledger
+ * (titan.billing_subscriptions.access_until, migration 0044) so Smart Task limits can find the current plan.
+ * Throws SubscriptionMappingError when a required date is missing. */
+export declare function subscriptionAccessUntil(snapshot: SubscriptionSnapshot): string | null;
 /** What a Front Desk site's plan_level (GET /api/tzfd/entitlements, contract tzfd-entitlements/1) should be for one
  * subscription snapshot. The paid level holds in trial, active, grace and in cancelled with an access end, until
- * `until`; refunded, expired and cancelled without an access end return the site to the free plugin. Pure: nothing
- * writes titan.front_desk_sites.plan_level from billing yet (docs/SUBSCRIPTIONS.md). Throws SubscriptionMappingError
+ * `until`; refunded, expired and cancelled without an access end return the site to the free plugin. Pure: the
+ * billing route passes the result to the Front Desk plan level writer (docs/SUBSCRIPTIONS.md). Throws SubscriptionMappingError
  * for a plan that is not a Front Desk plan, and CatalogueError for an unknown plan. */
 export declare function frontDeskPlanLevelForSnapshot(snapshot: SubscriptionSnapshot, catalogue: PlanCatalogue): {
     planLevel: 'free' | FrontDeskPlanLevel;

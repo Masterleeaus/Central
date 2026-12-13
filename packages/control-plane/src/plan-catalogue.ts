@@ -283,7 +283,7 @@ const FRONT_DESK_AGENT_TEAM_INCLUDED = [
   'Approved follow-ups and callbacks',
   'Asks the owner before decisions',
 ];
-const FRONT_DESK_PENDING = 'Front Desk is a WordPress plugin, not a Central application. A paid plan is shown to the site as plan_level on GET /api/tzfd/entitlements; writing that level from billing is not built yet (docs/SUBSCRIPTIONS.md).';
+const FRONT_DESK_PENDING = 'Front Desk is a WordPress plugin, not a Central application. A paid plan is shown to the site as plan_level on GET /api/tzfd/entitlements; the PayPal route writes that level when TITAN_FRONT_DESK_BILLING_ENABLED=1 (docs/SUBSCRIPTIONS.md).';
 
 function frontDeskPlan(level: FrontDeskPlanLevel, usage: FrontDeskUsageLevel, dollars: number): CatalogueEntry {
   const team = level === 'agent_team';

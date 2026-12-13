@@ -1,7 +1,7 @@
 import type { ApplicationId } from './contracts.js';
 import type { GrantState } from './postgres.js';
 import type { ProvisioningCommand, ProvisioningContext } from './provisioning.js';
-import { type PlanCatalogue } from './plan-catalogue.js';
+import { type FrontDeskPlanLevel, type PlanCatalogue } from './plan-catalogue.js';
 import { type SubscriptionState } from './subscription-model.js';
 import { type BillingProviderAdapter, type ProviderRequest } from './billing-adapter.js';
 import type { WebhookRejectCode } from './webhook-verifier.js';
@@ -11,6 +11,9 @@ export interface SubscriptionRecord {
     state: SubscriptionState;
     positionAt: string;
     positionEventId: string;
+    /** Catalogue plan id of the applied event, and when its access ends (null: no access). Migration 0044. */
+    planId?: string;
+    accessUntil?: string | null;
 }
 export interface LedgerEventKey {
     provider: string;
@@ -51,6 +54,22 @@ export interface EntitlementReader {
 export interface ProvisioningPort {
     apply(context: ProvisioningContext, command: ProvisioningCommand): Promise<unknown>;
 }
+/** One Front Desk plan level for the sites of an organisation, from one applied billing event. */
+export interface FrontDeskPlanLevelChange {
+    readonly provider: string;
+    readonly subscriptionId: string;
+    readonly organisationId: string;
+    readonly providerEventId: string;
+    readonly occurredAt: string;
+    readonly planId: string;
+    readonly planLevel: 'free' | FrontDeskPlanLevel;
+    readonly until: string | null;
+}
+/** Writes titan.front_desk_sites.plan_level (apps/control-api/src/front-desk-plan-levels-pg.mjs). Must be idempotent
+ * for a replayed event and must ignore a change older than the one it already holds for the subscription. */
+export interface FrontDeskPlanLevelPort {
+    apply(change: FrontDeskPlanLevelChange): Promise<unknown>;
+}
 export type LifecycleRejectCode = WebhookRejectCode | 'invalid_payload' | 'transition_not_allowed' | 'organisation_mismatch' | 'mapping_invalid';
 export type LifecycleOutcome = {
     status: 'applied';
@@ -74,6 +93,8 @@ export interface LifecycleOptions {
     provisioning: ProvisioningPort;
     catalogue: PlanCatalogue;
     clock?: () => Date;
+    /** Optional. When given, Front Desk plans set the plan level of the organisation's Front Desk sites. */
+    frontDeskPlanLevels?: FrontDeskPlanLevelPort;
 }
 /** Deterministic UUID (version 5 layout) from the given parts. Used for request ids and entitlement ids, so a
  * replayed event produces the same request id and is recognised by the provisioning audit table. */

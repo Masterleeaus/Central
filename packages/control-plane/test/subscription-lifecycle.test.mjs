@@ -15,12 +15,12 @@ const PLUS = 'sorted_standard_ai';
 const BASIC = 'sorted_byo_keys';
 const MEMBER = { logto_subject: 'usr_1', organisation_id: ORG };
 
-function harness({ entitlements = [], readerShift = 0, catalogue = PLAN_CATALOGUE } = {}) {
+function harness({ entitlements = [], readerShift = 0, catalogue = PLAN_CATALOGUE, frontDeskPlanLevels } = {}) {
   const db = fakeControlDb({ memberships: [MEMBER], entitlements });
   const ledger = memoryLedger();
   const real = new PostgresEntitlementReader(db.pool);
   const reader = { entitlement: async (o, a) => { const r = await real.entitlement(o, a); return r && readerShift ? { ...r, revision: r.revision + readerShift } : r; } };
-  const lc = new SubscriptionLifecycle({ adapter: fakeAdapter(), secret: FAKE_SECRET, ledger, entitlements: reader, provisioning: new CentralProvisioner(db.pool), catalogue });
+  const lc = new SubscriptionLifecycle({ adapter: fakeAdapter(), secret: FAKE_SECRET, ledger, entitlements: reader, provisioning: new CentralProvisioner(db.pool), catalogue, ...(frontDeskPlanLevels ? { frontDeskPlanLevels } : {}) });
   const send = (body, opts) => lc.handle(deliver(body, opts));
   const field = () => db.state.entitlements.find(e => e.application_id === 'field');
   const desk = () => db.state.entitlements.find(e => e.application_id === 'desk');
@@ -232,4 +232,67 @@ test('the lifecycle refuses an unvalidated catalogue and a missing secret', () =
   const base = { adapter: fakeAdapter(), secret: FAKE_SECRET, ledger: memoryLedger(), entitlements: { entitlement: async () => undefined }, provisioning: { apply: async () => {} } };
   assert.throws(() => new SubscriptionLifecycle({ ...base, catalogue: { plans: {}, addOns: {} } }), /validated plan catalogue/);
   assert.throws(() => new SubscriptionLifecycle({ ...base, secret: '', catalogue: PLAN_CATALOGUE }), /secret is required/);
+});
+
+/** Records every Front Desk plan level change it is given; fails while `failing` is set. */
+function recordingFrontDeskPort() {
+  const calls = [];
+  const port = { failing: false, calls, async apply(change) { if (port.failing) throw Error('front desk store unavailable'); calls.push(change); } };
+  return port;
+}
+
+test('a Front Desk plan hands its level to the Front Desk port: paid until the period end, free after a refund', async () => {
+  const port = recordingFrontDeskPort();
+  const h = harness({ frontDeskPlanLevels: port });
+  const plan = 'frontdesk_agent_team_standard';
+  await h.send(ev('fd1', 'active', { subscription: 'sub_fd', plan, periodEndsAt: '2026-12-01T00:00:00.000Z', occurred: '2026-11-01T00:00:00Z' }));
+  assert.deepEqual(port.calls, [{
+    provider: 'fake-billing', subscriptionId: 'sub_fd', organisationId: ORG, providerEventId: 'fd1', occurredAt: '2026-11-01T00:00:00.000Z',
+    planId: plan, planLevel: 'agent_team', until: '2026-12-01T00:00:00.000Z',
+  }]);
+  await h.send(ev('fd2', 'refunded', { subscription: 'sub_fd', plan, occurred: '2026-11-02T00:00:00Z' }));
+  assert.deepEqual(port.calls.map(c => [c.planLevel, c.until]), [['agent_team', '2026-12-01T00:00:00.000Z'], ['free', null]]);
+  const rec = h.ledger.subs.get('fake-billing|sub_fd');
+  assert.equal(rec.planId, plan);
+  assert.equal(rec.accessUntil, null, 'a refund leaves no access end');
+});
+
+test('a non-Front-Desk plan never calls the Front Desk port', async () => {
+  const port = recordingFrontDeskPort();
+  const h = harness({ frontDeskPlanLevels: port });
+  for (const [i, plan] of ['sorted_standard_ai', 'supercharged_byo_keys', 'scheduled_unlimited_ai', 'skilled_course'].entries()) {
+    await h.send(ev(`n${i}`, 'active', { subscription: `sub_${plan}`, plan, periodEndsAt: '2026-12-01T00:00:00.000Z', occurred: '2026-11-01T00:00:00Z' }));
+    await h.send(ev(`x${i}`, 'expired', { subscription: `sub_${plan}`, plan, occurred: '2026-11-05T00:00:00Z' }));
+  }
+  assert.deepEqual(port.calls, []);
+  assert.equal(h.ledger.subs.get('fake-billing|sub_sorted_standard_ai').planId, 'sorted_standard_ai');
+});
+
+test('Front Desk port: a replay is a duplicate, an older event is ignored, and a failure leaves the event pending', async () => {
+  const port = recordingFrontDeskPort();
+  const h = harness({ frontDeskPlanLevels: port });
+  const plan = 'frontdesk_assistant_light';
+  const first = ev('a2', 'active', { subscription: 'sub_fd', plan, periodEndsAt: '2026-12-01T00:00:00.000Z', occurred: '2026-11-02T00:00:00Z' });
+  await h.send(first);
+  assert.deepEqual(await h.send(first), { status: 'duplicate' });
+  const older = await h.send(ev('a1', 'cancelled', { subscription: 'sub_fd', plan, occurred: '2026-11-01T00:00:00Z' }));
+  assert.deepEqual(older, { status: 'ignored', reason: 'out_of_order' });
+  assert.equal(port.calls.length, 1, 'neither the replay nor the older event reached the port');
+
+  port.failing = true;
+  const renewal = ev('a3', 'active', { subscription: 'sub_fd', plan, periodEndsAt: '2027-01-01T00:00:00.000Z', occurred: '2026-12-01T00:00:00Z' });
+  await assert.rejects(h.send(renewal), /front desk store unavailable/);
+  assert.equal(h.ledger.events.get('fake-billing|a3').disposition, 'pending');
+  assert.equal(h.ledger.subs.get('fake-billing|sub_fd').positionEventId, 'a2', 'the position does not advance past a failed write');
+  port.failing = false;
+  assert.equal((await h.send(renewal)).status, 'applied');
+  assert.deepEqual(port.calls.map(c => c.until), ['2026-12-01T00:00:00.000Z', '2027-01-01T00:00:00.000Z']);
+  assert.equal(h.ledger.subs.get('fake-billing|sub_fd').accessUntil, '2027-01-01T00:00:00.000Z');
+});
+
+test('without a Front Desk port, a Front Desk plan still records only its subscription state', async () => {
+  const h = harness();
+  const out = await h.send(ev('w1', 'trial', { subscription: 'sub_fd', plan: 'frontdesk_assistant_heavy', trialEndsAt: '2026-11-15T00:00:00.000Z', occurred: '2026-11-01T00:00:00Z' }));
+  assert.deepEqual(out, { status: 'applied', mutations: 0 });
+  assert.equal(h.ledger.subs.get('fake-billing|sub_fd').accessUntil, '2026-11-15T00:00:00.000Z');
 });
