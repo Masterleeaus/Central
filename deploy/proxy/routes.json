@@ -151,6 +151,16 @@
       "literal": "'/api/tzfd/entitlements'"
     },
     {
+      "name": "Front Desk checkout",
+      "probes": [
+        "/api/tzfd/checkout"
+      ],
+      "zone": "titan_tzfd",
+      "max_body": 4096,
+      "source": "apps/control-api/src/front-desk-pairing.mjs",
+      "literal": "'/api/tzfd/checkout'"
+    },
+    {
       "name": "customer onboarding",
       "probes": [
         "/v1/onboarding",
