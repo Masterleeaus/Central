@@ -113,7 +113,7 @@ Owner roles used below:
 |---|---|---|---|---|---|
 | R-56 | Decide the Central session loader design (how the launcher reads its own sign-in session). It depends on R-44 and the sign-in route and cookie policy. | Platform owner | R-01, R-44 | The launcher cannot list the signed-in organisation's products. | `docs/LAUNCHER_OIDC.md` "Components" |
 | R-57 | Register the Logto post-logout and global logout URIs, then enable the gated global logout routes. Global logout needs the app session loader. | Logto admin, Platform owner | R-56 | Logout is local only. Sessions survive a sign-out elsewhere. | `docs/APP-BUILDER-INTEGRATION.md` section 8 |
-| R-58 | Decide which roles may read activity events and whether activity export is needed. Each support read must be audited. No operator read path exists yet. | Platform owner, Legal/privacy reviewer | R-19 | Support staff can read tenant activity beyond their role. | `docs/RETENTION.md` section 6 |
+| R-58 | Decide which roles may read activity events and whether activity export is needed. Each support read must be audited. The support console (`docs/SUPPORT_CONSOLE.md`) is the one operator read path; it records each read. | Platform owner, Legal/privacy reviewer | R-19 | Support staff can read tenant activity beyond their role. | `docs/RETENTION.md` section 6 |
 | R-59 | Decide whether the support console is mounted, and under which role model. It is implemented but not mounted by default. | Platform owner | R-58 | No support path, or an unreviewed one. | `docs/SUPPORT_CONSOLE.md`; `docs/APP-BUILDER-INTEGRATION.md` section 8 |
 
 ## 9. Cross-product host and acceptance tasks

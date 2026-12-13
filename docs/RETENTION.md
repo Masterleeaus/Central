@@ -109,7 +109,7 @@ are still in the service log (section 3). Their retention period is the same as 
   from which the year is counted; that detail is still open.
 - **DECIDED (owner, 2026-11-18):** the retention export goes to the database table `titan.retention_exports` (section 7).
 - **TO DECIDE (owner):** whether a separate customer-facing export is needed (for example to a customer's own store) and in what format. The current reader returns one organisation's events, newest first, in pages of 100, and is the basis for any such export.
-- **TO DECIDE (owner):** which roles may read activity. Tenant users should see events their role permits. Support operators should see only what their role permits, and each read should be audited. No operator read path exists yet.
+- **TO DECIDE (owner):** which roles may read activity. Tenant users should see events their role permits. Support operators should see only what their role permits, and each read should be audited. **CURRENT:** one operator read path exists: the support console (`GET /v1/support/organisations/{id}`, [docs/SUPPORT_CONSOLE.md](SUPPORT_CONSOLE.md)) shows an organisation's 20 most recent events to a support role holding a short-lived grant for that one organisation, and each read is itself recorded as `support.organisation.view`. It is off unless the operator plane and the support settings are on. No tenant-user read path exists yet.
 
 ## 7. Purge job (issue #16)
 

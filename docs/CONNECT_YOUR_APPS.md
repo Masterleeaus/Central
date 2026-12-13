@@ -190,7 +190,7 @@ ScheduledAt.Work is one Laravel app (ADR-009). It already has a Central route be
 
 ## Sign out
 
-Each app clears its own session, then sends the browser to Logto's end-session endpoint with a registered post-logout URI (`<app origin>/` or `<app origin>/auth/titan/<app id>/logout`). Central-wide global logout (`TITAN_GLOBAL_LOGOUT_ENABLED`) stays off until every product has a session loader (Central [#6](https://github.com/Masterleeaus/Central/issues/6), [#102](https://github.com/Masterleeaus/Central/issues/102)).
+Each app clears its own session, then sends the browser to Logto's end-session endpoint with a registered post-logout URI (`<app origin>/` or `<app origin>/auth/titan/<app id>/logout`). Central-wide global sign-out (`POST /auth/titan/global-logout`, landing at `https://titanzero.pro/auth/titan/signed-out`) is built, including Central's own session loader, and is off until the operator turns it on with `TITAN_GLOBAL_LOGOUT_ENABLED=1` ([GO_LIVE step 8a](../deploy/GO_LIVE.md)). The allowed app origins are the three legacy ones plus Scheduled, Synced and Solo when their origins are set. Still open: a browser POST from an app's own domain is cross-site and is refused today, and the live test across the apps is the owner's (Central [#6](https://github.com/Masterleeaus/Central/issues/6)).
 
 ## Still open before every app can switch on
 

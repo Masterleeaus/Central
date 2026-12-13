@@ -1,5 +1,10 @@
 # Launcher OIDC application and session exchange (issue #72)
 
+> **Superseded (2026-12-13).** The separate `apps/launcher` app described here is not deployed. The launcher people
+> use is the control-api one at `https://titanzero.pro/central`, signed in through `/auth/central/start` with Central's
+> own sign-in app (`apps/control-api/src/central-browser-router.mjs`, [GO_LIVE step 7](../deploy/GO_LIVE.md)). No
+> separate launcher Logto application is needed. The rest of this page is kept as history.
+
 Status: code side only. The launcher stays signed out until the owner creates the Logto application and the
 Central session loader is wired. Nothing in this repository creates a Logto application.
 

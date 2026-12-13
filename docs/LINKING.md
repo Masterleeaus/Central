@@ -71,9 +71,9 @@ Operator-controlled configuration, one key set per product:
 ```json
 [
   { "productId": "sorted", "keys": [
-      { "kid": "sorted-2026-01", "jwk": { "kty": "OKP", "crv": "Ed25519", "x": "<public key, base64url>" },
+      { "kid": "sorted-2026-01", "alg": "EdDSA", "jwk": { "kty": "OKP", "crv": "Ed25519", "x": "<public key, base64url>" },
         "notBefore": "2026-01-01T00:00:00.000Z", "notAfter": "2026-11-10T00:00:00.000Z" },
-      { "kid": "sorted-2026-11", "jwk": { "kty": "OKP", "crv": "Ed25519", "x": "<public key, base64url>" },
+      { "kid": "sorted-2026-11", "alg": "EdDSA", "jwk": { "kty": "OKP", "crv": "Ed25519", "x": "<public key, base64url>" },
         "notBefore": "2026-11-01T00:00:00.000Z" } ] }
 ]
 ```
@@ -93,7 +93,7 @@ Scope: the link-assertion signing key only. Central never generates a product's 
 1. The product generates an Ed25519 key pair on its own side and keeps the private key there.
 2. The product sends only the public JWK (`kty`, `crv`, `x`) and its planned `kid` to the platform owner, through the owner's normal channel. Never through a link assertion, a request body or a token header.
 3. The operator checks the JWK: `kty` `OKP`, `crv` `Ed25519`, `x` 32 bytes, and no `d` member. The operator also checks that the `kid` is new for that product.
-4. The operator adds one entry to the product's key set in the operator file named by `TITAN_LINK_KEYS_FILE`, with `notBefore` set to the time it is added. The file is held on the host, not in the repository. The repository keeps only the shape shown above.
+4. The operator adds one entry to the product's key set in the operator file named by `TITAN_LINK_KEYS_FILE`, with `notBefore` set to the time it is added. The file is held on the host, not in the repository. The repository keeps only the shape shown above. [GO_LIVE step 9a](../deploy/GO_LIVE.md) has the block that writes and checks the file.
 5. The operator restarts Central. Startup validation (`apps/control-api/test/link-key-config.test.mjs`) rejects any malformed entry, so a bad key stops the start rather than linking silently.
 6. The product signs its first assertion with the new `kid` only after the restart.
 
@@ -121,7 +121,7 @@ Scope: the link-assertion signing key only. Central never generates a product's 
 - `TITAN_LINK_KEYS_FILE` names a JSON file holding the key sets. `TITAN_LINK_KEYS_JSON` holds the same JSON inline. Set at most one.
 - Read once at startup. Malformed configuration fails startup, whether or not the operator plane is on. Unset means no key sets.
 - Every key must declare `"alg": "EdDSA"`.
-- Rules, each tested in `apps/control-api/test/link-key-config.test.mjs`: exactly one source; the file can be read; valid JSON; one to four entries, each a known product (`sorted`, `supercharged`, `lms`, `scheduled`) listed once; 1 to 8 keys per product; only the documented fields, so no private member (`d` and the like); `kid` of 1 to 64 letters, digits, dots, underscores or hyphens, unique within its product; `alg` `EdDSA`; `kty` `OKP` and `crv` `Ed25519`; `x` a 32-byte base64url public key; `notBefore` an RFC 3339 time with an offset; `notAfter` optional, RFC 3339, and later than `notBefore`.
+- Rules, each tested in `apps/control-api/test/link-key-config.test.mjs`: exactly one source; the file can be read; valid JSON; one to six entries, each a known product (`sorted`, `supercharged`, `lms`, `scheduled`, `synced`, `solo`, the `PRODUCT_IDS` of `packages/control-plane/src/product-registry.ts`) listed once; 1 to 8 keys per product; only the documented fields, so no private member (`d` and the like); `kid` of 1 to 64 letters, digits, dots, underscores or hyphens, unique within its product; `alg` `EdDSA`; `kty` `OKP` and `crv` `Ed25519`; `x` a 32-byte base64url public key; `notBefore` an RFC 3339 time with an offset; `notAfter` optional, RFC 3339, and later than `notBefore`.
 - Errors name the variable and the rule. They never echo a value or a file path.
 - `POST /v1/admin/provision` runs trusted provisioning only when the operator plane (`TITAN_OPERATOR_*`) is on and key sets are configured. Otherwise it answers `404` (operator plane off) or `503 provisioning_disabled` (no key sets).
 

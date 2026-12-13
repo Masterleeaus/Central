@@ -135,14 +135,18 @@ routes are mounted only with `TITAN_FRONT_DESK_PAIRING_ENABLED=1`.
 Both lifecycle functions take the caller's company UUID (from a verified Central session) and change a site only when it
 is bound to that company. An integer company id is refused.
 
-TO DECIDE (owner), not built:
+Defaults recorded 2026-12-13, **owner review**. The code above already behaves this way, except that no screen or
+route yet lets a company admin mint a code (`mintPairingCode` has no route):
 
-- Which company may claim a site, and who may provision, rotate or revoke one (owner, operator or both).
-- Company change: whether a site may ever move to another company, and how (disconnect then re-provision, or a reviewed
-  reassignment).
-- Recovery after a revoke: whether a revoked site id can be provisioned again, and for which company.
-- How long revoked rows are kept.
-- How the plugin receives a rotated secret (the operator enters it today, as at provisioning).
+- **Who claims a site (owner review):** the operator provisions a site for one company (`provisionSiteSecret`), and
+  that company's admin mints the pairing code that the site uses to connect. A code for another company is refused.
+- **Company change (owner review):** a site cannot move between companies. The operator disconnects it
+  (`revokeSite`), and the new company pairs it as a new site id.
+- **After a revoke (owner review):** a revoked site id is never reused, for any company.
+- **Rotated secret (owner review):** the operator delivers the new secret to the site, as at provisioning. Central
+  never sends it to the plugin over the network.
+
+Still to decide (owner): how long revoked rows are kept.
 
 ## 7. Local identity is kept
 
@@ -175,8 +179,17 @@ checks the database role, grants and row-level security in CI (migration 0037).
 
 ## 9. Not done here
 
-- The migration does not create grants or row-level security. The owner must approve the role that reads it.
-- No route is mounted. The pairing route (issue #189) uses this contract once mounted. No rotate or revoke route exists.
+What is on main: migration 0037 creates the `titan_front_desk_pairing` role, its grants and forced row-level security
+on the three Front Desk tables (0044 adds the plan level tables and the `titan_front_desk_billing` role).
+`POST /api/tzfd/pair` and `GET /api/tzfd/entitlements` are mounted by `server.mjs` only with
+`TITAN_FRONT_DESK_PAIRING_ENABLED=1`; the proxy templates publish both with their own rate limit and a 4 KiB body cap
+(`deploy/proxy/routes.json`).
+
+Still not done:
+
+- No route or screen for minting a pairing code, provisioning, rotating or revoking a site. These are operator
+  functions in `front-desk-pairing.mjs` only.
 - No issuer for `tzfd-tenant-context/1` exists yet; only the verifier.
-- The Front Desk plugin's `central-pairing/1` wire format and this `tzfd-tenant-context/1` context are not the same
-  contract. The plugin side must be aligned before a live exchange (see `docs/integration/` and issue #189).
+- The plugin's `central-pairing/1` pairing exchange and this `tzfd-tenant-context/1` context are separate contracts.
+  The plugin side must use the matching one before a live exchange (issue #189, Front Desk repository).
+- The section 6 defaults wait for the owner's review, and the retention of revoked rows is undecided.

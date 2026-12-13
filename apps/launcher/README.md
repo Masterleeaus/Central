@@ -1,4 +1,9 @@
-# Titan Central launcher
+# Titan Central launcher (superseded)
+
+> **Superseded (2026-12-13).** This separate launcher app is replaced by the control-api launcher at
+> `https://titanzero.pro/central` (`apps/control-api/src/central-launcher.mjs`, turned on with
+> `TITAN_CENTRAL_BROWSER_ENABLED=1`, [GO_LIVE step 7](../../deploy/GO_LIVE.md)). `deploy/GO_LIVE.md` never deploys this
+> app. The code and its tests stay for reference (issues #44, #72); do not deploy it.
 
 A minimal, server-rendered sign-in and product launcher for Titan Central (issue #44).
 

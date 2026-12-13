@@ -41,6 +41,14 @@ test('readiness matrix state cells use only the allowed values', () => {
   }
 });
 
+test('the Front Desk plugin row uses the allowed values and is not claimed as tested', () => {
+  const rows = tableRows(matrix, '## Front Desk (WordPress plugin)');
+  assert.deepEqual(rows.map((row) => row[0]), ['Front Desk']);
+  for (const cell of rows[0].slice(1, 4)) assert.ok(STATES.has(cell), `Front Desk has state "${cell}"`);
+  assert.notEqual(rows[0][3], 'yes');
+  assert.equal(rows[0][2], 'no');
+});
+
 test('a Tested value of yes needs a recorded command or run link', () => {
   for (const row of tableRows(matrix, '## Matrix table')) {
     const [app, , , tested, , evidence] = row;

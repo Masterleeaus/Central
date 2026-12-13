@@ -11,6 +11,8 @@ import {createPostgresSessionRevocations} from './session-revocation-pg.mjs';
 
 const GLOBAL_LOGOUT_ENABLED_ENV = 'TITAN_GLOBAL_LOGOUT_ENABLED';
 const GLOBAL_LOGOUT_POST_URI_ENV = 'TITAN_GLOBAL_LOGOUT_POST_URI';
+/** Optional application origins (default off): each is allowed only when its variable is set and not empty. */
+export const OPTIONAL_LOGOUT_ORIGIN_ENVS = Object.freeze(['TITAN_SCHEDULED_ORIGIN', 'TITAN_SYNCED_ORIGIN', 'TITAN_SOLO_ORIGIN']);
 
 /** Reads the feature gate. Unset, empty or '0' is off. '1' is on. Anything else is a configuration error. */
 export function readGlobalLogoutGate(env = {}) {
@@ -24,7 +26,8 @@ export function readGlobalLogoutGate(env = {}) {
  * Returns {logoutHandler, landingHandler} when the gate is on, or null when it is off.
  * Each handler has the (req, res) => Promise<boolean> shape that createCentralHandler expects.
  * Allowed application origins come from the product registry settings (TITAN_FIELD_ORIGIN, TITAN_DESK_ORIGIN,
- * TITAN_ACADEMY_ORIGIN, and TITAN_SCHEDULED_ORIGIN when set). Any missing or malformed origin makes createGlobalLogoutHandler throw.
+ * TITAN_ACADEMY_ORIGIN, and TITAN_SCHEDULED_ORIGIN, TITAN_SYNCED_ORIGIN and TITAN_SOLO_ORIGIN when set).
+ * Any missing or malformed origin makes createGlobalLogoutHandler throw.
  */
 export function createGlobalLogoutMount({env = {}, pool, authenticateSession, centralSessions = null, logger = () => {}} = {}) {
   if (!readGlobalLogoutGate(env)) return null;
@@ -41,9 +44,9 @@ export function createGlobalLogoutMount({env = {}, pool, authenticateSession, ce
     globalLogout,
     authenticateSession,
     postLogoutRedirectUri,
-    // Scheduled is optional (default off): its origin is allowed only when TITAN_SCHEDULED_ORIGIN is set.
+    // Scheduled, Synced and Solo are optional (default off): each origin is allowed only when its variable is set.
     allowedOrigins: [env.TITAN_FIELD_ORIGIN, env.TITAN_DESK_ORIGIN, env.TITAN_ACADEMY_ORIGIN,
-      ...(env.TITAN_SCHEDULED_ORIGIN === undefined || env.TITAN_SCHEDULED_ORIGIN === '' ? [] : [env.TITAN_SCHEDULED_ORIGIN])],
+      ...OPTIONAL_LOGOUT_ORIGIN_ENVS.map((name) => env[name]).filter((value) => value !== undefined && value !== '')],
     logger,
   });
   const landingHandler = createLogoutLandingHandler({ postLogoutRedirectUri, logger });

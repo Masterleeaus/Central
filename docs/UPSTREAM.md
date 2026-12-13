@@ -54,7 +54,7 @@ The same pin is recorded machine-readably in `deploy/logto-upstream.pin.json`. `
 - The live server runs PostgreSQL **13.23**. `docs/records/pass/PASS15_DEPLOYMENT_RUNBOOK.md` treats it as **not a supported foundation** for current Logto. Do not run Logto or Titan Central against it, and do not migrate it in place.
 - The example Compose file in the upstream tree uses `postgres:17-alpine`. It is marked demonstration only. Its version alone is not a proven minimum.
 - The exact minimum supported version must be confirmed against the upstream documentation and database constraints for the pinned release. Then test Logto migrations in an isolated instance.
-- Logto and `titan_central` must use separate databases with restricted service roles (ADR-003). No cross-database foreign keys.
+- Logto has its own database. Central and every app share one other database, each with its own restricted role (owner decision 2026-12-13, ADR-010, which supersedes ADR-003). No foreign keys between Logto's database and the shared one.
 
 ## Outside this repository
 

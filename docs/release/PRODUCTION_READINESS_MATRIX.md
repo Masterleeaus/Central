@@ -13,12 +13,20 @@ Values: `yes`, `partial`, `no`. Tested is `yes` only with a recorded command or 
 | App | Implemented | Connected | Tested | Blocked by | Evidence |
 |---|---|---|---|---|---|
 | Central | partial | no | partial | Live Logto (R-07), supported PostgreSQL (R-09), owner keys | Unit tests exist in `apps/control-api` and `packages/config-engine`. No staged run recorded. |
-| Scheduled | partial | no | no | Logto application (R-03) | Conformance tests in `tests/conformance/scheduled`. Not run against a shared database. |
-| Sorted | no | no | no | Identity and tenancy decision (#160 item 13), Logto application (R-02), link signing (R-25) | no code in this repo |
-| Skilled | no | no | no | Logto application (R-02), link key `skilled-key-2026` (R-23), link signing (R-25) | no code in this repo |
-| Supercharged | no | no | no | Logto application (R-02), Assistant and Agent handlers (Supercharged #489) | no code in this repo |
+| Scheduled | partial | no | no | Logto application (R-03): setup tool built (#192/#201); run on server; connected only after `deploy/GO_LIVE.md` step 8 | Central sign-in merged in Scheduled #86. Conformance tests in `tests/conformance/scheduled`. Not run against a shared database. |
+| Sorted | partial | no | no | Identity and tenancy decision (#160 item 13), Logto application (R-02): setup tool built (#192/#201); run on server, link signing (R-25); connected only after `deploy/GO_LIVE.md` step 8 | Central sign-in merged in Sorted #141. No Sorted code in this repo. |
+| Skilled | partial | no | no | Logto application (R-02): setup tool built (#192/#201); run on server, link key `skilled-key-2026` (R-23), link signing (R-25); connected only after `deploy/GO_LIVE.md` step 8 | Central sign-in merged in Skilled #359 and #360. No Skilled code in this repo. |
+| Supercharged | no | no | no | Logto application (R-02): setup tool built (#192/#201); run on server, Assistant and Agent handlers (Supercharged #489) | no code in this repo |
 | Synced | no | no | no | Product not built or deployed; Logto setup run (`deploy/GO_LIVE.md`) | Registered in Central (`tests/product-integration-consistency.test.mjs`). No product code in this repo. |
 | Solo | no | no | no | Product not built or deployed; Logto setup run (`deploy/GO_LIVE.md`) | Registered in Central (`tests/product-integration-consistency.test.mjs`). No product code in this repo. |
+
+## Front Desk (WordPress plugin)
+
+Front Desk is the one WordPress plugin, not a backend app, so it has its own row. Same values as above.
+
+| App | Implemented | Connected | Tested | Blocked by | Evidence |
+|---|---|---|---|---|---|
+| Front Desk | partial | no | partial | Pairing is off until `TITAN_FRONT_DESK_PAIRING_ENABLED=1` on the server; no route or screen to mint a pairing code yet (`docs/integration/FRONT_DESK_COMPANY_IDENTITY_MAPPING.md` section 9); plugin contract alignment (#189) | Plugin side in Front Desk #544. Central pairing and plan levels from Central PRs #196 and #201, unit tests `apps/control-api/test/front-desk-pairing.test.mjs` and `apps/control-api/test/front-desk-plan-levels.test.mjs`. No live pairing recorded. |
 
 ## Brand map (issue #160 task 1)
 
@@ -54,7 +62,7 @@ How the brands differ from the other two groups:
 | Disposable one-database install and smoke suites for all products | Not run. | Supported PostgreSQL (R-09); owner. |
 | Three cross-product journeys | Not run. | Depends on the apps above being connected. |
 | Security, backup and restore, two-company RLS, failure injection, revocation, webhooks, queue replay, drift, load and observability gates | Not run. Only `tests/sql` RLS scripts and the #82 gate script exist. | Owner: restore drill (R-20). |
-| Release matrix per app with exact commands and failures | This document. Updated 2026-12-10. | Evidence for each row. |
+| Release matrix per app with exact commands and failures | This document. Updated 2026-12-13. | Evidence for each row. |
 
 ## Commands for the evidence column
 
@@ -66,7 +74,7 @@ How the brands differ from the other two groups:
 
 These need a person with the access. An agent cannot complete them from the repositories:
 
-- Logto tenant and applications, and the M2M client (R-03 to R-07).
+- Logto tenant and applications, and the M2M client (R-03 to R-07). The setup tool that creates the applications is built (#192/#201); it has to be run on the server (`deploy/GO_LIVE.md` steps 1 to 4).
 - DNS, TLS and the secret store (R-18 and the deployment topology row).
 - Supported PostgreSQL instance and restore drill (R-09, R-20).
 - Release sign-off and go/no-go decision (#160 item 18).

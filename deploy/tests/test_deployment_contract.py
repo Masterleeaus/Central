@@ -220,6 +220,28 @@ class OpenBlockers(unittest.TestCase):
             self.assertTrue(blocker['owner'].strip(), blocker['id'])
             self.assertTrue(blocker['summary'].strip(), blocker['id'])
 
+    def test_adr_003_blocker_is_resolved_by_adr_010(self):
+        self.assertNotIn('adr-003-superseded', [b['id'] for b in contract['open_blockers']])
+        resolved = {b['id']: b for b in contract['resolved_blockers']}
+        self.assertIn('adr-003-superseded', resolved)
+        self.assertEqual(resolved['adr-003-superseded']['resolved_on'], '2026-12-13')
+        adrs = (ROOT / 'TITAN_ARCHITECTURE_DECISIONS.md').read_text(encoding='utf-8')
+        self.assertIn('## ADR-010:', adrs)
+        self.assertIn('ADR-003 (**superseded by ADR-010**', adrs)
+
+    def test_no_deploy_doc_still_asks_for_a_separate_titan_central_database(self):
+        for rel in ('deploy/env.example', 'deploy/GO_LIVE.md', 'docs/UPSTREAM.md'):
+            text = (ROOT / rel).read_text(encoding='utf-8')
+            with self.subTest(doc=rel):
+                self.assertNotIn('separate titan_central database', text)
+                self.assertNotIn('separate from Central\'s own database', text)
+                self.assertNotIn('must use separate databases', text)
+
+    def test_resolved_blockers_record_a_date_and_resolution(self):
+        for blocker in contract['resolved_blockers']:
+            self.assertRegex(blocker['resolved_on'], r'^\d{4}-\d{2}-\d{2}$', blocker['id'])
+            self.assertTrue(blocker['resolution'].strip(), blocker['id'])
+
     def test_contract_is_marked_draft(self):
         self.assertIn('draft', contract['status'])
 

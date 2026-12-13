@@ -73,19 +73,15 @@ class ApachePrivatePaths(unittest.TestCase):
 
 class LiveCheck(unittest.TestCase):
     def expected_statuses(self):
-        return {
-            'https://central.test/v1/admin/provision': 404,
-            'https://central.test/v1/admin/': 404,
-            'https://central.test/metrics': 404,
-            'https://central.test/metrics/x': 404,
-            'https://central.test/internal/': 404,
-            'https://central.test/v1/access/check': 401,
-        }
+        table = {u: 404 for _, u, _ in live_check.build_checks('central.test')}
+        table['https://central.test/v1/access/check'] = 401
+        return table
 
     def test_checks_cover_each_required_path_once(self):
         urls = [u for _, u, _ in live_check.build_checks('central.test')]
         self.assertEqual(len(urls), len(set(urls)))
-        for path in ('/v1/admin/provision', '/v1/admin/', '/metrics', '/metrics/x', '/internal/', '/v1/access/check'):
+        for path in ('/v1/admin/provision', '/v1/admin/', '/metrics', '/metrics/x', '/internal/', '/v1/access/check',
+                     '/v1/support/grants', '/v1/config/evaluate', '/v1/launcher/session', '/healthz'):
             self.assertIn('https://central.test' + path, urls)
 
     def test_passes_when_every_status_is_as_expected(self):

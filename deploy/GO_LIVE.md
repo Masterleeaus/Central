@@ -15,7 +15,8 @@ for example the Logto console. Every block is meant to be pasted as a whole.
   `TITAN_CENTRAL_ORIGIN` in each app's file).
 - Logto running at your auth domain (the repo assumes `https://auth.titanzero.io`), pinned to
   [v1.45.0](logto-upstream.pin.json), with its own PostgreSQL database (owner decision 2026-12-13: Logto keeps its own database; all the apps share one other database). Logto needs PostgreSQL 14 or newer. The host's PostgreSQL 13 is too old, so keep Logto's database on the PostgreSQL 17 container or upgrade the host first.
-- A PostgreSQL database and restricted role for Central, separate from Logto's. Role rules are in
+- One PostgreSQL database shared by Central and every app, each with its own restricted role, separate from Logto's
+  (owner decision 2026-12-13, [ADR-010](../TITAN_ARCHITECTURE_DECISIONS.md)). Role rules are in
   [database/README.md](../database/README.md).
 - DNS and TLS for Central (`titanzero.pro` in the examples) and for each app's own domain.
 - Node.js 22 on the Central server, and this repository checked out at a release path. The blocks use
@@ -157,13 +158,15 @@ on `127.0.0.1`.
 
 ## Step 7 [root]: turn on the Central sign-in page
 
-The Central sign-in page stays off ("not found") until you turn it on. It needs one more database: the shared
-company database that holds `titan.companies` and the company resolver, separate from Central's own database.
-Its schema and roles are in [database/README.md](../database/README.md) and tracked in
-[#140](https://github.com/Masterleeaus/Central/issues/140). Central refuses to start with the page on if that
-database is missing or not set up, so turn it on in staging first.
+The Central sign-in page stays off ("not found") until you turn it on. It needs one more connection,
+`TITAN_CENTRAL_SHARED_DATABASE_URL`: the role that reads `titan.companies` and the company resolver in the shared
+database. Central and every app use that one database, each with its own role; only Logto has its own database
+(owner decision 2026-12-13, [ADR-010](../TITAN_ARCHITECTURE_DECISIONS.md)). The schema and roles are in
+[database/README.md](../database/README.md) and tracked in [#140](https://github.com/Masterleeaus/Central/issues/140).
+Central refuses to start with the page on if that connection is missing or the schema is not set up, so turn it on in
+staging first.
 
-Open the settings file, set `TITAN_CENTRAL_SHARED_DATABASE_URL` to that database's address (remove the `#` in front),
+Open the settings file, set `TITAN_CENTRAL_SHARED_DATABASE_URL` to that role's address (remove the `#` in front),
 save, then run the rest:
 
 ```sh
@@ -184,6 +187,47 @@ To turn the page off again, change the line to `TITAN_CENTRAL_BROWSER_ENABLED=0`
 1. Open `https://titanzero.pro/auth/central/start` (or your Central address) and sign in with a test account.
 2. Open one app and use its "Sign in with Central" button. It should not ask for a password again.
 3. Sign out in one app and confirm the others ask you to sign in again.
+4. Sign out of Central, then sign in with an account that belongs to two companies. Central must show the list of
+   both companies and ask you to choose. Choose the second one, sign out, and sign in again: the company you chose
+   last is now first on the list and already selected. (This order needs `TITAN_CENTRAL_REMEMBER_LAST_COMPANY=1` in
+   `/etc/titan-central/central.env`, migration 0042 from Step 5, and a restart. With it off the list still shows,
+   in its usual order.)
+
+## Step 8a [root]: turn on global sign-out
+
+Global sign-out (issue [#6](https://github.com/Masterleeaus/Central/issues/6)) ends the person's sessions in every
+app and at Logto. It needs Step 7 done, migration 0035 (Step 5 applies it), and the post-logout address
+`https://titanzero.pro/auth/titan/signed-out`, which the setup tool registered in Logto in Step 4. The proxy
+templates already publish `/auth/titan/global-logout` and `/auth/titan/signed-out`. This block sets both lines,
+restarts Central and checks the two routes on the host:
+
+```sh
+F=/etc/titan-central/central.env
+for LINE in TITAN_GLOBAL_LOGOUT_ENABLED=1 TITAN_GLOBAL_LOGOUT_POST_URI=https://titanzero.pro/auth/titan/signed-out; do
+  NAME="${LINE%%=*}"
+  grep -q "^#\? *${NAME}=" "$F" || echo "# ${NAME}=" >> "$F"
+  sed -i "s|^#\? *${NAME}=.*|${LINE}|" "$F"
+done
+unset F LINE NAME
+systemctl restart titan-central.service
+sleep 3
+systemctl --no-pager status titan-central.service
+curl --fail http://127.0.0.1:3102/healthz
+curl -sS -o /dev/null -w 'global-logout GET: %{http_code} (expect 405)\n' http://127.0.0.1:3102/auth/titan/global-logout
+curl -sS -o /dev/null -w 'global-logout POST, no origin: %{http_code} (expect 403)\n' -X POST http://127.0.0.1:3102/auth/titan/global-logout
+curl -sS -o /dev/null -w 'signed-out, no state: %{http_code} (expect 400)\n' http://127.0.0.1:3102/auth/titan/signed-out
+```
+
+If the service does not start, `journalctl -u titan-central.service --since "5 min ago"` names the missing setting
+(usually a product origin or `TITAN_OIDC_STATE_KEY`). Products allowed to send the sign-out are `TITAN_FIELD_ORIGIN`,
+`TITAN_DESK_ORIGIN`, `TITAN_ACADEMY_ORIGIN`, and `TITAN_SCHEDULED_ORIGIN`, `TITAN_SYNCED_ORIGIN` and `TITAN_SOLO_ORIGIN`
+when set. To turn it off, set `TITAN_GLOBAL_LOGOUT_ENABLED=0` and restart.
+
+Then [admin] repeat Step 8 item 3: sign in, open two apps, sign out in one, and confirm the other asks you to sign in
+again. Known gap (#6): the route accepts a POST only from a listed app origin with `Sec-Fetch-Site` same-origin or
+same-site. With Central at `titanzero.pro` and the apps on their own domains, a browser POST from an app page is
+cross-site and is refused with 403, so until that is changed each app's own sign-out is what you see here. Record the
+result in #6.
 
 ## Optional [root]: turn on the company admin page
 
@@ -234,6 +278,53 @@ company to `TITAN_OUTBOX_ROUTES` as the comments in that file show, once each ap
 
 Never paste these files into chat, email, tickets or a repository. The per-app steps, including the Front Desk
 WordPress plugin, are in [Connect your apps](../docs/CONNECT_YOUR_APPS.md).
+
+## Step 9a [root]: register each app's link signing key
+
+Each app that links accounts makes its own Ed25519 key pair and sends you only its public key (a JWK with `kty`,
+`crv` and `x`) and its key id (`kid`), as in [docs/LINKING.md](../docs/LINKING.md), "Operator runbook". Check each one
+first: `kty` is `OKP`, `crv` is `Ed25519`, there is no `d`, and the `kid` is new for that app. The app ids are
+`sorted`, `supercharged`, `lms`, `scheduled`, `synced` and `solo`; list only the apps that sent a key.
+
+The block below writes the file once with one example entry, opens it so you can replace each `REPLACE_` value (add
+one entry per app, `notBefore` is the time you add the key, for example `2026-12-13T00:00:00Z`), checks it with
+Central's own startup check as the service user, sets `TITAN_LINK_KEYS_FILE` and restarts. The file holds public keys
+only. It goes in `/etc/titan-central-secrets` (mode 0750, group `titan-central`) because the service user cannot read
+`/etc/titan-central` (mode 0700).
+
+```sh
+APP=/opt/titan-central/current
+F=/etc/titan-central-secrets/link-keys.json
+install -d -o root -g titan-central -m 0750 /etc/titan-central-secrets
+[ -f "$F" ] || ( umask 077; cat > "$F" <<'JSON'
+[
+  { "productId": "sorted", "keys": [
+      { "kid": "REPLACE_KID", "alg": "EdDSA", "jwk": { "kty": "OKP", "crv": "Ed25519", "x": "REPLACE_PUBLIC_X" },
+        "notBefore": "REPLACE_TIME" } ] }
+]
+JSON
+)
+chown titan-central:titan-central "$F"
+chmod 0600 "$F"
+nano "$F"
+cd "$APP/apps/control-api" && runuser -u titan-central -- env TITAN_LINK_KEYS_FILE="$F" node --input-type=module \
+  -e "const m=await import('./src/link-key-config.mjs');try{const s=m.readLinkKeySets(process.env);console.log('link keys OK: '+s.map(p=>p.productId+' '+p.keys.map(k=>k.kid).join(',')).join('; '))}catch(e){console.error(e.message);process.exit(1)}" \
+  && { grep -q '^#\? *TITAN_LINK_KEYS_FILE=' /etc/titan-central/central.env || echo '# TITAN_LINK_KEYS_FILE=' >> /etc/titan-central/central.env
+       sed -i "s|^#\? *TITAN_LINK_KEYS_FILE=.*|TITAN_LINK_KEYS_FILE=$F|" /etc/titan-central/central.env
+       systemctl restart titan-central.service; sleep 3
+       systemctl --no-pager status titan-central.service
+       curl --fail http://127.0.0.1:3102/healthz; }
+cd /
+```
+
+If the check prints an error, it names the entry and the rule (never a value); fix the file and run the block again.
+Set only one of `TITAN_LINK_KEYS_FILE` and `TITAN_LINK_KEYS_JSON`.
+
+Then, on staging, do one rotation exactly as the runbook in docs/LINKING.md says: add the app's second key with the
+first one still in place, restart, let the app switch its signing `kid`, wait at least 5 minutes, set `notAfter` on the
+old key, run the block again (it keeps the file and only rechecks, sets and restarts), and confirm that a link signed
+with the old key is refused with `key_inactive` while one with the new key works. Record the result in
+[#101](https://github.com/Masterleeaus/Central/issues/101).
 
 ## Step 10: turn on PayPal billing
 

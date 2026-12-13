@@ -8,19 +8,21 @@ Usage:
       [--port <TITAN_CENTRAL_PORT> --public-ip <host public IPv4 or IPv6>]
 
 Expected results (every check must pass; exit 0 only when all pass):
-  /v1/admin/provision, /v1/admin/      -> 404   operator API is not published
-  /metrics, /metrics/x                  -> 404   metrics are not published
-  /internal/                            -> 404   internal surfaces are not published
+  every private probe in routes.json    -> 404   not published (operator API, metrics, internal, support,
+                                                 flag evaluation, launcher exchange, health probe)
   /v1/access/check                      -> 401   reachable, no token supplied (not 404)
   node port on the public IP            -> unreachable (refused or timeout); only with --port and --public-ip
 
 A failed TLS handshake is reported as unreachable, so check the certificate separately if that appears.
 """
 import argparse
+import json
 import sys
 import urllib.error
 import urllib.request
+from pathlib import Path
 
+ROUTES_FILE = Path(__file__).resolve().parent / 'routes.json'
 UNREACHABLE = 'unreachable'
 TIMEOUT_SECONDS = 10
 
@@ -34,14 +36,9 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 def build_checks(host, port=None, public_ip=None):
     """Returns (name, url, expected statuses) tuples. Only the hostname is used for the public checks."""
     base = f'https://{host}'
-    checks = [
-        ('operator API denied (provision)', f'{base}/v1/admin/provision', {404}),
-        ('operator API denied (root)', f'{base}/v1/admin/', {404}),
-        ('metrics denied', f'{base}/metrics', {404}),
-        ('metrics sub-path denied', f'{base}/metrics/x', {404}),
-        ('internal surfaces denied', f'{base}/internal/', {404}),
-        ('access check reachable without a token', f'{base}/v1/access/check', {401}),
-    ]
+    routes = json.loads(ROUTES_FILE.read_text(encoding='utf-8'))
+    checks = [(f"{r['name']} denied", f'{base}{probe}', {404}) for r in routes['private'] for probe in r['probes']]
+    checks.append(('access check reachable without a token', f'{base}/v1/access/check', {401}))
     if port is not None and public_ip is not None:
         host_part = f'[{public_ip}]' if ':' in public_ip else public_ip
         checks.append(('node port not reachable from outside', f'http://{host_part}:{port}/healthz', {UNREACHABLE}))
