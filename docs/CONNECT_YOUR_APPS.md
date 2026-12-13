@@ -2,10 +2,19 @@
 
 **Status: integration guide, 13 December 2026.** It says how each app signs in through Central and what each one still needs. It does not claim that any app is live on Central yet. Server steps are in [deploy/GO_LIVE.md](../deploy/GO_LIVE.md).
 
+## Two addresses, never swapped
+
+| What | Address | Where it goes |
+| --- | --- | --- |
+| **Logto issuer** (the identity provider: sign-in pages, tokens, keys) | `https://auth.titanzero.io/oidc` (keys at `https://auth.titanzero.io/oidc/jwks`) | `TITAN_OIDC_ISSUER`, `TITAN_OIDC_JWKS_URI` in every file; an SDK's `endpoint` is the same address without `/oidc` |
+| **Titan Central** (company list, access check, pairing, events) | `https://titanzero.pro` | `TITAN_CENTRAL_ORIGIN` and `TITAN_CENTRAL_API_BASE` in each product file, `TITAN_CENTRAL_BROWSER_ORIGIN` in `central.env`, `TZSEM_CENTRAL_URL` in the Front Desk plugin |
+
+A token's `iss` is always the Logto issuer. Central's address never appears as an issuer, and Logto's address never serves the access check. `tools/logto-provision` writes both exactly as above.
+
 ## How one login works
 
 1. A person opens any app (for example SuperchargedAt.Work) and taps **Sign in**.
-2. The app sends them to Logto at `https://auth.titanzero.io`, the identity provider behind Central.
+2. The app sends them to Logto (issuer `https://auth.titanzero.io/oidc`), the identity provider behind Central.
 3. They sign in once. Logto keeps its own session cookie.
 4. Logto sends them back to the app's callback, `https://<app origin>/auth/titan/<app id>/callback`, with a one-time code.
 5. The app swaps the code for tokens on its server, then asks Central whether this person may use this app for this company:
@@ -47,6 +56,7 @@ Every product file holds the same names, so any stack can read them:
 | `TITAN_CENTRAL_ORIGIN`, `TITAN_CENTRAL_API_BASE` | `https://titanzero.pro` |
 | `TITAN_PRODUCT_ID`, `TITAN_OIDC_AUDIENCE` | The product id and its sign-in audience. |
 | `TITAN_SESSION_REVOCATION_APPLICATION_ID`, `TITAN_SESSION_REVOCATION_SECRET` | The app id in signed `session_revoked` events, and the route secret that signs them (generated on the server; the outbox worker holds the same value). See `apps/control-api/src/session-revocation-receiver.mjs`. |
+| `TITAN_CENTRAL_HANDBACK_SECRET` | The key that signs the company Central hands back after its company list (64 hex characters, used as 32 bytes; `central.env` holds the same value as `TITAN_CENTRAL_HANDBACK_SECRET_<PRODUCT>`). See [Coming back from Central's company list](#coming-back-from-centrals-company-list). |
 | `TITAN_LINK_ASSERTION_APPLICATION_ID` | The app id Central expects on signed account links. The app makes its own Ed25519 key and gives Central only the public key ([LINKING.md](LINKING.md)). |
 
 ## The access check every app calls
@@ -63,7 +73,62 @@ Authorization: Bearer <the user's access token for urn:titan-central:app:superch
 | `401` | Token missing, expired, wrong issuer or wrong audience. Sign in again. |
 | `429` / `503` | Too many requests, or Central cannot decide. Fail closed and retry later. |
 
-`application` is `field`, `desk` or `academy`. Actions per role are in `packages/control-plane/src/applications.ts` (for example `session:open`, `jobs:read`, `communications:read`). Scheduled, Synced and Solo are not accepted by this route yet (Central [#100](https://github.com/Masterleeaus/Central/issues/100)), though their plans can already grant `session:open` (and `bookings:read` for Scheduled) when `TITAN_BILLING_CANONICAL_GRANTS` lists them ([SUBSCRIPTIONS.md](SUBSCRIPTIONS.md)).
+`application` is `field`, `desk` or `academy`, or `scheduled`, `synced` or `solo` where Central turns them on. Actions per role are in `packages/control-plane/src/applications.ts` (for example `session:open`, `jobs:read`, `communications:read`).
+
+Scheduled, Synced and Solo are accepted only when both are true on Central (`apps/control-api/src/access-check-applications.mjs`); otherwise the route answers `400 invalid_parameters`, as before:
+
+- the product is listed in `TITAN_BILLING_CANONICAL_GRANTS`, so its plans write entitlements ([SUBSCRIPTIONS.md](SUBSCRIPTIONS.md)), and
+- its sign-in audience is set: `TITAN_SCHEDULED_AUDIENCE`, `TITAN_SYNCED_AUDIENCE` or `TITAN_SOLO_AUDIENCE` (`urn:titan-central:app:<product>`).
+
+Scheduled answers `session:open` and `bookings:read`; Synced and Solo answer `session:open`. The token must be for that product's own audience.
+
+## Coming back from Central's company list
+
+A person who belongs to several companies chooses one on Central's list. A product that sent them there gets them back, with the chosen company, in a form it can check. Central's side is off unless `TITAN_CENTRAL_HANDBACK_ENABLED=1` and the product has a key (`TITAN_CENTRAL_HANDBACK_SECRET_<PRODUCT>` in `central.env`, the same value as `TITAN_CENTRAL_HANDBACK_SECRET` in the product's file).
+
+1. **Send.** The product stores a random `state` (16 to 128 characters of `A-Z a-z 0-9 _ -`) in its own short-lived, HTTP-only cookie and redirects to
+
+   `https://titanzero.pro/auth/central/start?return_to=<encoded return address>&state=<state>`
+
+   `return_to` must be exactly the product's sign-in start, `<launcher origin>/auth/titan/<app id>/start` (for example `https://app.scheduledat.work/auth/titan/scheduled/start`). The launcher origin is the one in `central.env` (`TITAN_CENTRAL_<PRODUCT>_ORIGIN`). Any other address, a query on it, a repeated or unknown parameter, or a bad state is refused with `400 unexpected_login_parameters` before sign-in, so the start cannot be used to send people elsewhere. Without parameters the start behaves as before and lands on Central's own launcher.
+2. **Choose.** Central signs the person in, shows the companies they may use for that product, and records the choice. The request rides in a sealed, host-only cookie bound to the same sign-in, so another browser or an older sign-in cannot use it, and it lasts 10 minutes.
+3. **Return.** Central redirects to `return_to?central_company=<token>`. The token is a compact JWS, HS256 with the product's key:
+
+   | Claim | Value |
+   | --- | --- |
+   | `iss` | Central's address, `https://titanzero.pro` (the product's `TITAN_CENTRAL_ORIGIN`) |
+   | `aud` | the product id (`TITAN_PRODUCT_ID`: `sorted`, `supercharged`, `lms`, `scheduled`, `synced`, `solo`) |
+   | `sub` | the person's Logto subject |
+   | `organisation_id` | the chosen Central company UUID |
+   | `purpose` | `company_choice` |
+   | `iat`, `exp` | seconds; valid for 300 seconds |
+   | `jti` | random; the product may keep it to refuse a second use |
+   | `state` | the product's `state`, when it sent one |
+4. **Verify.** On its start route the product accepts `central_company` only if the signature checks with its key (hex-decoded to 32 bytes, constant-time compare), `alg` is `HS256`, `iss`, `aud` and `purpose` match, `exp` is in the future, and `state` equals its cookie. It keeps `{sub, organisation_id}` for this sign-in only and starts its normal Logto sign-in.
+5. **Use.** At its callback, the product uses that company only if the stored `sub` equals the ID token's `sub` and the company is one of the person's linked companies there. It still calls the access check for that `organisation_id` before it opens a session. The token is a choice, not access.
+
+The reference signer and verifier are `signCompanyChoice` and `verifyCompanyChoice` in `apps/control-api/src/company-handback.mjs`. A product never trusts a company id from a plain query value or a form field.
+
+## Ending sessions when access ends
+
+Central signs a `session_revoked` event whenever a person's access to a product is reduced: a membership or role change, an entitlement removed or paused, or a plan that lapses through billing (a PayPal subscription that is cancelled, suspended or past its grace period sets the entitlement off and emits the event for each member). Each product receives it at its own inbound path, recorded in Central (`packages/control-plane/src/product-endpoints.ts`):
+
+| Product | Inbound path | Status |
+| --- | --- | --- |
+| SortedAt.Work | `/api/integrations/central/session-revoked` | confirmed in the product |
+| SkilledAt.Work | `/api/titan/central/outbox` | confirmed in the product |
+| ScheduledAt.Work | `/api/central/events` (behind `CENTRAL_EVENTS_ENABLED`) | confirmed in the product |
+| SuperchargedAt.Work | not published yet | pending |
+| SyncedAt.Work, SoloAt.Work | not built yet | pending |
+
+The outbox worker needs one route per product per company. Generate them, never write them by hand:
+
+```sh
+node tools/outbox-routes/cli.mjs --env-file /etc/titan-central/central.env \
+  --routes-file /etc/titan-central/outbox-worker.env --company <company UUID> [--company ...] [--product scheduled ...]
+```
+
+It reads each product's origin from `central.env`, keeps the routes you already have, and prints the new `TITAN_OUTBOX_ROUTES` line. When one company has more than one product it also prints `TITAN_OUTBOX_FAN_OUT=1`, which lets one event go to every route for that company, each signed with its own key (off by default). Products with no published path are listed as skipped. Secrets are named, never printed. A plan that simply runs out with no billing event (no provider message at the end of a grace period) emits nothing; the access check still refuses with `entitlement_expired` at the product's next check.
 
 ## SuperchargedAt.Work (Node, Express)
 
@@ -88,13 +153,17 @@ Repository: [Titan-Zero-Trades-Front-Desk](https://github.com/Masterleeaus/Titan
 2. On the WordPress server, add to `wp-config.php` (never into the database or a post):
 
    ```php
-   define( 'TZFD_AI_PAIRING_ENDPOINT', 'https://titanzero.pro/api/tzfd/pair' );
-   define( 'TZFD_CENTRAL_SITE_SECRET', 'the 64 hex secret from the operator' );
+   define( 'TZSEM_CENTRAL_SITE_ID', 'the site id from the operator' );
+   define( 'TZSEM_CENTRAL_SITE_SECRET', 'the 64 hex secret from the operator' );
+   // Only if you were given another Central address. Default: https://titanzero.pro
+   // define( 'TZSEM_CENTRAL_URL', 'https://titanzero.pro' );
    ```
+
+   The plugin pairs at `TZSEM_CENTRAL_URL` + `/api/tzfd/pair`. `TZSEM_AI_PAIRING_ENDPOINT` still overrides the whole pairing address, for testing only. The older `TZFD_*` names are no longer read.
 3. The site owner creates a pairing code in SuperchargedAt.Work, then enters it on the plugin's **AI Services** page and taps **Connect**.
 4. The status shows connected, the company and the expiry. Local bookings keep working if Central is offline.
 
-**Central side:** `POST /api/tzfd/pair` (`front-desk-pairing.mjs`, merged in [#191](https://github.com/Masterleeaus/Central/pull/191)) speaks `central-pairing/1` and never returns a secret, which matches the plugin. The other version, [#190](https://github.com/Masterleeaus/Central/pull/190), was closed. The route is mounted by `server.mjs` only when `TITAN_FRONT_DESK_PAIRING_ENABLED=1` (off by default); settings are in [FRONT_DESK_PAIRING.md](integration/FRONT_DESK_PAIRING.md).
+**Central side:** `POST /api/tzfd/pair` (`front-desk-pairing.mjs`, merged in [#191](https://github.com/Masterleeaus/Central/pull/191)) speaks `central-pairing/1` and never returns a secret, which matches the plugin. The other version, [#190](https://github.com/Masterleeaus/Central/pull/190), was closed. The route is mounted by `server.mjs` only when `TITAN_FRONT_DESK_PAIRING_ENABLED=1` (off by default); settings are in [FRONT_DESK_PAIRING.md](integration/FRONT_DESK_PAIRING.md). Set `TITAN_FRONT_DESK_OPERATIONS=hosted.request`: that is the operation the plugin needs for hosted AI, and without it hosted AI stays off on every paired site.
 
 **Optional, signing in to wp-admin with your Central login:** this is separate from pairing. Install a standard OpenID Connect client plugin on the WordPress site, create one more **Traditional web** application in the Logto console, and paste the redirect URI that the plugin shows on its settings page. Use issuer `https://auth.titanzero.io/oidc`, scopes `openid profile email`. Keep at least one local WordPress administrator so you can still sign in if Logto is down.
 
@@ -127,8 +196,9 @@ Each app clears its own session, then sends the browser to Logto's end-session e
 
 | Item | Where |
 | --- | --- |
-| Which company a person is working in when they arrive at a product | Central #186, #32 |
-| Scheduled, Synced and Solo in the access check route | Central #100 |
+| Each product verifies the company hand-back token (Central's side is built, off by default) | Sorted, Skilled, Scheduled, Supercharged |
+| Scheduled, Synced and Solo in the access check route: built, on with `TITAN_BILLING_CANONICAL_GRANTS` and the product's audience | Central #100 |
+| Supercharged's inbound session revocation path | Supercharged |
 | Synced and Solo products built and deployed at their addresses | product owners |
 | Switch on the Front Desk pairing route | Central #189, #152 |
 | Each product's local account links | Sorted #38, Supercharged #193, Skilled #71 |

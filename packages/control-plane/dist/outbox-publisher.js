@@ -57,6 +57,9 @@ export function createPublisher(options) {
         throw new OutboxError('invalid_field', 'batchSize out of range');
     if (!(base > 0) || !(cap >= base) || !(lease > 0))
         throw new OutboxError('invalid_field', 'backoff or lease out of range');
+    if (options.fanOut !== undefined && typeof options.fanOut !== 'boolean')
+        throw new OutboxError('invalid_field', 'fanOut must be a boolean');
+    const fanOut = options.fanOut === true;
     const seen = new Set();
     const routes = [];
     for (const route of options.routes) {
@@ -65,13 +68,14 @@ export function createPublisher(options) {
         routes.push({ route, keys: resolveRouteKeys(route) });
         for (const type of route.eventTypes) {
             const key = `${route.organisationId.toLowerCase()}|${type}`;
-            if (seen.has(key))
+            if (seen.has(key) && !fanOut)
                 throw new OutboxError('invalid_field', `more than one consumer for ${type} in one tenant`);
             seen.add(key);
         }
     }
-    function routeFor(row) {
-        return routes.find((r) => r.route.organisationId.toLowerCase() === row.organisationId && r.route.eventTypes.includes(row.eventType));
+    function routesFor(row) {
+        const matching = routes.filter((r) => r.route.organisationId.toLowerCase() === row.organisationId && r.route.eventTypes.includes(row.eventType));
+        return fanOut ? matching : matching.slice(0, 1);
     }
     async function claim(conn) {
         // Rows whose lease expired after the last permitted attempt go to dead rather than being claimed again.
@@ -149,10 +153,13 @@ export function createPublisher(options) {
         });
     }
     async function deliver(row) {
-        const entry = routeFor(row);
-        if (!entry)
+        const entries = routesFor(row);
+        if (entries.length === 0)
             throw new OutboxError('route_mismatch', 'no consumer route for this tenant and event type');
-        const { route, keys } = entry;
+        for (const entry of entries)
+            await deliverTo(row, entry);
+    }
+    async function deliverTo(row, { route, keys }) {
         assertSameTenant(row.organisationId, route);
         // Signs with the current key. Fails (and is retried with backoff) when no key is valid at this moment.
         const signingKey = signingKeyAt(keys, now());

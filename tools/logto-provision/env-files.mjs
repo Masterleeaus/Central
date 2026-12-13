@@ -6,12 +6,15 @@
  *
  * The session revocation route secret for each product is generated here, at run time, on the server
  * (32 random bytes, hex). It is written to the product's file and to outbox-worker.env under one variable
- * name each, and a later run keeps the saved value. No secret is ever read from or written to the repository.
+ * name each, and a later run keeps the saved value. The company hand-back secret for each product is made the same
+ * way and written to central.env and to the product's file. No secret is ever read from or written to the repository.
  */
 import { mkdir, readFile, writeFile, chmod, rename } from 'node:fs/promises';
 import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { PRODUCTS, LEGACY_TRIO, CENTRAL_CALLBACK_PATH, CENTRAL_SIGNED_OUT_PATH, userAudience, serviceAudience } from './plan.mjs';
+import { PRODUCT_CENTRAL_ENDPOINTS, sessionRevokedConsumer } from '../../packages/control-plane/dist/index.js';
+import { handbackSecretEnv, HANDBACK_ENABLED_ENV, HANDBACK_PARAM } from '../../apps/control-api/src/company-handback.mjs';
 
 /** Name of the outbox worker variable holding a product's session_revoked route secret. */
 export const revocationSecretVar = product => `TITAN_OUTBOX_SECRET_SESSION_REVOKED_${product.toUpperCase()}`;
@@ -58,6 +61,12 @@ export function buildEnvFiles({ plan, credentials, logtoOrigin }) {
       { comment: `TITAN_BILLING_CANONICAL_GRANTS=${canonical.join(',')}` },
     );
   }
+  c.push(
+    { comment: `Company hand-back (docs/CONNECT_YOUR_APPS.md): a person with several companies comes back to the product with a signed choice.` },
+    { comment: `Turn on with ${HANDBACK_ENABLED_ENV}=1 once the product verifies the ${HANDBACK_PARAM} token. Each product holds the same value as TITAN_CENTRAL_HANDBACK_SECRET.` },
+    { comment: `${HANDBACK_ENABLED_ENV}=1` },
+  );
+  for (const p of plan.products) c.push({ name: handbackSecretEnv(p.product), generateKey: `handback:${p.product}`, secret: true });
   c.push({ comment: `Global logout stays off until each product has a session loader. Registered landing: ${plan.centralOrigin}${CENTRAL_SIGNED_OUT_PATH}` });
   const files = [{ file: 'central.env', lines: c }];
 
@@ -66,9 +75,15 @@ export function buildEnvFiles({ plan, credentials, logtoOrigin }) {
     { comment: 'One session_revoked route secret per product, generated on this server. The same value is in that product\'s file.' },
   ];
   for (const p of plan.products) outbox.push({ name: revocationSecretVar(p.product), generateKey: `revocation:${p.product}`, secret: true });
-  outbox.push({ comment: 'Add one route per company to TITAN_OUTBOX_ROUTES for each product, for example:' });
+  outbox.push(
+    { comment: 'TITAN_OUTBOX_ROUTES needs one route per product per company. Generate them with the route command, for example:' },
+    { comment: 'node tools/outbox-routes/cli.mjs --env-file /etc/titan-central/central.env --routes-file /etc/titan-central/outbox-worker.env --company <company id>' },
+    { comment: 'It prints TITAN_OUTBOX_FAN_OUT=1 too when one company has more than one product. Each route looks like this:' },
+  );
   for (const p of plan.products) {
-    outbox.push({ comment: `{"consumer":"session-revoked:${p.product}","organisationId":"<company id>","eventTypes":["session_revoked"],"url":"${p.origin}/<inbound outbox path>","secretEnv":"${revocationSecretVar(p.product)}"}` });
+    const path = PRODUCT_CENTRAL_ENDPOINTS[p.product].sessionRevocationPath;
+    if (!path) { outbox.push({ comment: `${p.label}: no inbound session revocation path published yet, so no route.` }); continue; }
+    outbox.push({ comment: `{"consumer":"${sessionRevokedConsumer(p.product, '<company id>')}","organisationId":"<company id>","eventTypes":["session_revoked"],"url":"${p.origin}${path}","secretEnv":"${revocationSecretVar(p.product)}"}` });
   }
   if (plan.products.length) files.push({ file: 'outbox-worker.env', lines: outbox });
 
@@ -99,6 +114,9 @@ export function buildEnvFiles({ plan, credentials, logtoOrigin }) {
       { name: 'TITAN_SESSION_REVOCATION_APPLICATION_ID', value: p.appId },
       { name: 'TITAN_SESSION_REVOCATION_SECRET', generateKey: `revocation:${p.product}`, secret: true },
       { comment: `Central's outbox worker holds the same value as ${revocationSecretVar(p.product)}.` },
+      { comment: `Inbound path Central sends to: ${PRODUCT_CENTRAL_ENDPOINTS[p.product].sessionRevocationPath ?? 'not published yet'}` },
+      { comment: `Company hand-back: verify the ${HANDBACK_PARAM} token on ${PRODUCT_CENTRAL_ENDPOINTS[p.product].companyHandbackPath} with this key (docs/CONNECT_YOUR_APPS.md).` },
+      { name: 'TITAN_CENTRAL_HANDBACK_SECRET', generateKey: `handback:${p.product}`, secret: true },
       { comment: 'Account links (docs/LINKING.md): generate an Ed25519 key pair on this server and keep the private key here.' },
       { comment: `Give Central only the public key, in TITAN_LINK_KEYS_FILE under "${p.appId}". Central never holds the private key.` },
       { name: 'TITAN_LINK_ASSERTION_APPLICATION_ID', value: p.appId },

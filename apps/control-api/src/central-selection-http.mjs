@@ -43,12 +43,15 @@ const error=(res,status,message)=>{res.writeHead(status,{...HEADERS,'content-typ
 /** lastChoiceStore is optional ({read,record}, owner decision 2026-12-13): the company chosen last is listed first
  * and preselected when it is still in the live list, and each confirmed choice is recorded after the session is
  * issued. A failure of either only logs a code; it never blocks sign-in. */
-export function createCentralSelectionHttp({selectionStore,listOrganisations,recheckCompany,sessions,origin,lastChoiceStore=null,logger=()=>{},concurrencyLimits={perKey:2,globalLimit:32},clientIp=req=>req.socket?.remoteAddress??'unknown'}={}){
+/** handback (optional, company-handback.mjs): a confirmed choice returns to the product that asked, with a signed
+ * company choice, instead of /central. */
+export function createCentralSelectionHttp({selectionStore,listOrganisations,recheckCompany,sessions,origin,handback=null,lastChoiceStore=null,logger=()=>{},concurrencyLimits={perKey:2,globalLimit:32},clientIp=req=>req.socket?.remoteAddress??'unknown'}={}){
   let site;
   try{site=new URL(origin);}catch{throw new TypeError('trusted selection origin required');}
   if(site.protocol!=='https:'||site.href!==site.origin+'/'||site.username||site.password||
     !selectionStore?.save||!selectionStore?.consume||typeof listOrganisations!=='function'||
-    typeof recheckCompany!=='function'||typeof sessions?.issue!=='function')
+    typeof recheckCompany!=='function'||typeof sessions?.issue!=='function'||
+    (handback!==null&&(typeof handback?.location!=='function'||typeof handback?.clearCookie!=='function')))
     throw new TypeError('trusted company selection dependencies required');
   const concurrent=createConcurrencyLimiter(concurrencyLimits);
   const lastChoice=createLastCompanyChoice({store:lastChoiceStore,logger});
@@ -93,7 +96,8 @@ export function createCentralSelectionHttp({selectionStore,listOrganisations,rec
       }
       // Recorded only after the session is issued; a failure is logged as a code and never blocks sign-in.
       if(lastChoice&&chosen)await lastChoice.record(chosen);
-      res.writeHead(303,{...HEADERS,location:'/central','set-cookie':[clearBinding,sessionCookie]});
+      const back=handback&&chosen?handback.location(req,{browserBinding,subject:chosen.subject,organisationId:chosen.organisationId}):null;
+      res.writeHead(303,{...HEADERS,location:back??'/central','set-cookie':[clearBinding,sessionCookie,...(handback?[handback.clearCookie()]:[])]});
       res.end();
       return true;
       } finally {release();}

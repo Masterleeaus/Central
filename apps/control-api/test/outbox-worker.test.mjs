@@ -153,3 +153,10 @@ test('a worker with invalid configuration does not connect to the database', asy
     /TITAN_OUTBOX_MAX_ATTEMPTS/);
   assert.equal(connected, false);
 });
+
+test('TITAN_OUTBOX_FAN_OUT is off by default, 1 turns it on, anything else fails startup', () => {
+  assert.equal(readOutboxWorkerConfig(baseEnv()).fanOut, false);
+  assert.equal(readOutboxWorkerConfig(baseEnv({ TITAN_OUTBOX_FAN_OUT: '0' })).fanOut, false);
+  assert.equal(readOutboxWorkerConfig(baseEnv({ TITAN_OUTBOX_FAN_OUT: '1' })).fanOut, true);
+  assert.throws(() => readOutboxWorkerConfig(baseEnv({ TITAN_OUTBOX_FAN_OUT: 'yes' })), /TITAN_OUTBOX_FAN_OUT must be 1 or 0/);
+});

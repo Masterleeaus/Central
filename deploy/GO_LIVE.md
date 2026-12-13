@@ -10,6 +10,9 @@ for example the Logto console. Every block is meant to be pasted as a whole.
 
 ## What you need first
 
+- Two addresses, never swapped (docs/CONNECT_YOUR_APPS.md): Logto's issuer is `https://auth.titanzero.io/oidc`
+  (`TITAN_OIDC_ISSUER`), and Central's own address is `https://titanzero.pro` (`TITAN_CENTRAL_BROWSER_ORIGIN`, and
+  `TITAN_CENTRAL_ORIGIN` in each app's file).
 - Logto running at your auth domain (the repo assumes `https://auth.titanzero.io`), pinned to
   [v1.45.0](logto-upstream.pin.json), with its own PostgreSQL database (owner decision 2026-12-13: Logto keeps its own database; all the apps share one other database). Logto needs PostgreSQL 14 or newer. The host's PostgreSQL 13 is too old, so keep Logto's database on the PostgreSQL 17 container or upgrade the host first.
 - A PostgreSQL database and restricted role for Central, separate from Logto's. Role rules are in
@@ -98,11 +101,15 @@ What this does:
   `service:call` and `config:read`, the matching API resources (audiences) and roles. Running it again changes
   nothing, and fixes redirect addresses that drifted.
 - Writes into `/etc/titan-central/logto/` (directory 0700, files 0600, never printed):
-  - `central.env`: issuer, audiences, product and launcher addresses, trusted origins, the Central sign-in client.
-  - `outbox-worker.env`: one session sign-out route secret per app, generated on this server at run time.
+  - `central.env`: issuer, audiences, product and launcher addresses, trusted origins, the Central sign-in client,
+    and one company hand-back key per app (used only once `TITAN_CENTRAL_HANDBACK_ENABLED=1`).
+  - `outbox-worker.env`: one session sign-out route secret per app, generated on this server at run time, and the
+    inbound path of each app that has published one. Generate the per-company routes with
+    `node tools/outbox-routes/cli.mjs` (docs/CONNECT_YOUR_APPS.md, "Ending sessions when access ends").
   - `<product>.env`, one per app (`sorted.env`, `supercharged.env`, `lms.env`, `scheduled.env`, `synced.env`,
     `solo.env`): product id, Central address, issuer, client id and secret, redirect and sign-out addresses,
-    audience, service key, the session sign-out secret (same value as in `outbox-worker.env`), and the application
+    audience, service key, the session sign-out secret (same value as in `outbox-worker.env`), the company hand-back
+    key (same value as in `central.env`), and the application
     id Central expects on signed account links. The link signing key is not in it: each app makes its own key pair
     and gives Central only the public key (docs/LINKING.md).
   A second run keeps every saved secret.

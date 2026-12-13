@@ -37,3 +37,4 @@ export * from './outbox-keys.js';
 export * from './outbox-http-transport.js';
 export * from './session-revocation-event.js';
 export * from './canonical-resolver.js';
+export * from './product-endpoints.js';
