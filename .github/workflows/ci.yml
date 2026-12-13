@@ -82,6 +82,9 @@ jobs:
         run: python3 -m unittest discover -s deploy/tests -p 'test_*.py' -v
       - name: Python tests (tools and migration runner)
         run: python3 -m unittest discover -s tests -p 'test_*.py' -v
+      # Release readiness matrix, staging checklist and the six-brand map (issues #142 and #160). Reads files only.
+      - name: Release docs and brand map tests
+        run: node --test tests/test_release_docs.mjs
 
       # Check mode: the example config must parse and be assessed as NOT ready (exit 1).
       # Exit 2 (unreadable) or 0 (ready) fails the job.
@@ -146,6 +149,10 @@ jobs:
           TITAN_TEST_DATABASE_URL: ${{ env.TITAN_CI_DATABASE_URL }}
           TITAN_REQUIRE_DB_TESTS: '1'
         run: python3 -m unittest discover -s tests -p 'test_retention_purge_0028_db.py' -v
+      # Retention export table (migration 0041, issues #16 and #36; owner decision 2026-11-18). One transaction that
+      # rolls back, so the freshly migrated database is left as it was for the steps after it.
+      - name: Retention export table tests (SQL, real PostgreSQL, migration 0041)
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/retention_export_0041.sql "$TITAN_CI_DATABASE_URL"
       # The feature-flag tests write organisations and config rows. They get their own migrated database so the
       # reconciliation audit, which reads every row in titan_central, never sees them. Without this, the audit
       # reports unmapped_legacy_company blockers (exit 2) on main.

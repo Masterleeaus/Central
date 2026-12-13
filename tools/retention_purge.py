@@ -13,9 +13,16 @@ The default retention is 365 days (owner decision: 1 year).
 Usage
   TITAN_RETENTION_DATABASE_URL=postgresql://... python3 tools/retention_purge.py            # dry run
   TITAN_RETENTION_DATABASE_URL=postgresql://... python3 tools/retention_purge.py --execute --export-dir DIR  # export, then delete
+  TITAN_RETENTION_DATABASE_URL=postgresql://... TITAN_ACCESS_AUDIT_SALT=... \
+    python3 tools/retention_purge.py --execute --export-table                # export to titan.retention_exports and delete
 
 How it works
-  * --execute requires --export-dir. Before any DELETE, every row older than the cutoff in each target
+  * --execute requires exactly one export target: --export-table (owner decision 2026-11-18) or --export-dir.
+  * --export-table: each batch calls titan.retention_export_batch (migration 0041) in one transaction. The function
+    copies a minimised form of each old row into titan.retention_exports (subjects hashed with the
+    TITAN_ACCESS_AUDIT_SALT salt, the same hash as access-audit.mjs) and deletes the source row. If the copy and the
+    delete differ, the transaction rolls back. The salt must be at least 32 characters; it is sent hex-encoded.
+  * --export-dir: before any DELETE, every row older than the cutoff in each target
     table is written to a new CSV file in that directory (mode 0600, created with O_EXCL so an existing
     export is never overwritten). If any export fails, the job stops and deletes nothing.
   * Each batch is one transaction. It runs SET LOCAL ROLE titan_retention_purger, sets the cutoff
@@ -47,6 +54,9 @@ MAX_BATCH_SIZE = 10000
 URL_ENV = 'TITAN_RETENTION_DATABASE_URL'
 ROLE = 'titan_retention_purger'
 CUTOFF_GUC = 'titan.retention_cutoff'
+EXPORT_TABLE = 'titan.retention_exports'
+SALT_ENV = 'TITAN_ACCESS_AUDIT_SALT'
+MIN_SALT_LENGTH = 32
 
 
 class ConfigError(ValueError):
@@ -78,6 +88,12 @@ def validate_days(value) -> int:
 def validate_batch(value) -> int:
     if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= MAX_BATCH_SIZE:
         raise ConfigError(f'batch size must be an integer from 1 to {MAX_BATCH_SIZE}')
+    return value
+
+
+def validate_salt(value) -> str:
+    if not isinstance(value, str) or len(value) < MIN_SALT_LENGTH:
+        raise ConfigError(f'--export-table needs {SALT_ENV} of at least {MIN_SALT_LENGTH} characters (the value is not printed)')
     return value
 
 
@@ -126,6 +142,44 @@ def build_export_sql(days: int, target: Target) -> str:
         f"ORDER BY {col}) TO STDOUT WITH (FORMAT csv, HEADER true);\n"
         'ROLLBACK;\n'
     )
+
+
+def build_export_table_check_sql() -> str:
+    return f"SELECT to_regclass('{EXPORT_TABLE}') IS NOT NULL AS export_table_present;\n"
+
+
+def build_table_batch_sql(days: int, target: Target, batch_size: int, salt: str) -> str:
+    # One transaction per batch: the function copies the minimised rows and deletes the same rows, or raises.
+    # The salt is hex-encoded, so no quote in it can change the statement. days and batch_size are validated ints.
+    source = target.table.split('.', 1)[1]
+    salt_hex = salt.encode('utf-8').hex()
+    return (
+        'BEGIN;\n'
+        + _setup(days)
+        + f"SELECT titan.retention_export_batch('{source}', {batch_size}, convert_from(decode('{salt_hex}', 'hex'), 'UTF8'));\n"
+        'COMMIT;\n'
+    )
+
+
+def ensure_export_table(runner) -> None:
+    out = runner(build_export_table_check_sql()).strip().splitlines()
+    if not out or out[-1].strip() != 't':
+        raise PurgeError(f'{EXPORT_TABLE} does not exist (migration 0041 is not applied); nothing was deleted')
+
+
+def execute_to_table(runner, days: int, batch_size: int, targets, salt: str) -> dict:
+    ensure_export_table(runner)
+    totals = {}
+    for t in targets:
+        total = 0
+        while True:
+            out = runner(build_table_batch_sql(days, t, batch_size, salt)).strip().splitlines()
+            moved = int(out[-1]) if out and out[-1].strip().isdigit() else 0
+            total += moved
+            if moved < batch_size:
+                break
+        totals[t.table] = total
+    return totals
 
 
 def ensure_export_dir(path: str) -> None:
@@ -223,7 +277,9 @@ def execute(runner, days: int, batch_size: int, targets, export_dir: str) -> tup
 def parse_args(argv):
     p = argparse.ArgumentParser(description='Purge access-decision and audit rows older than the retention period. Dry run unless --execute.')
     p.add_argument('--execute', action='store_true', help='delete rows. Without this flag nothing is deleted.')
-    p.add_argument('--export-dir', default='', help='required with --execute: directory for the pre-delete CSV exports (created 0700 if missing)')
+    p.add_argument('--export-dir', default='', help='with --execute: directory for the pre-delete CSV exports (created 0700 if missing)')
+    p.add_argument('--export-table', action='store_true',
+                   help=f'with --execute: move minimised rows into {EXPORT_TABLE} (migration 0041) as each batch is deleted')
     p.add_argument('--retention-days', type=int, default=DEFAULT_RETENTION_DAYS, help=f'default {DEFAULT_RETENTION_DAYS}')
     p.add_argument('--batch-size', type=int, default=DEFAULT_BATCH_SIZE, help=f'rows per transaction, 1 to {MAX_BATCH_SIZE}')
     return p.parse_args(argv)
@@ -238,9 +294,19 @@ def main(argv=None, runner=None, env=None) -> int:
     except ConfigError as exc:
         print(f'configuration error: {exc}', file=sys.stderr)
         return 2
-    if args.execute and not args.export_dir:
-        print('configuration error: --execute needs --export-dir (rows are exported before any delete)', file=sys.stderr)
+    if args.export_dir and args.export_table:
+        print('configuration error: use --export-table or --export-dir, not both', file=sys.stderr)
         return 2
+    if args.execute and not (args.export_dir or args.export_table):
+        print('configuration error: --execute needs --export-table or --export-dir (rows are exported before any delete)', file=sys.stderr)
+        return 2
+    salt = ''
+    if args.execute and args.export_table:
+        try:
+            salt = validate_salt(env.get(SALT_ENV, ''))
+        except ConfigError as exc:
+            print(f'configuration error: {exc}', file=sys.stderr)
+            return 2
     url = env.get(URL_ENV, '')
     if runner is None:
         if not url:
@@ -254,10 +320,15 @@ def main(argv=None, runner=None, env=None) -> int:
             print(f'DRY RUN. Nothing was deleted. Cutoff: rows older than {days} days (database clock).')
             for r in rows:
                 print(f"{r['table']}: {r['count']} row(s) eligible; oldest {r['oldest'] or '-'}, newest {r['newest'] or '-'}")
-            print('Re-run with --execute --export-dir DIR to export and then delete these rows.')
+            print('Re-run with --execute --export-table (or --export-dir DIR) to export and then delete these rows.')
             return 0
         if not targets:
             print('no target tables exist; nothing to purge')
+            return 0
+        if args.export_table:
+            totals = execute_to_table(runner, days, batch, targets, salt)
+            for name, n in totals.items():
+                print(f'exported {n} row(s) from {name} to {EXPORT_TABLE} and deleted them (older than {days} days)')
             return 0
         ensure_export_dir(args.export_dir)
         exported, totals = execute(runner, days, batch, targets, args.export_dir)

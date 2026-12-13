@@ -25,6 +25,9 @@ NAME_RE = re.compile(r'^(\d{4})_[A-Za-z0-9_-]+\.sql$')
 # (database/README.md).
 KNOWN_GAPS = frozenset({29, 38})
 
+# No numbers are reserved for parallel changes now.
+RESERVED_IN_FLIGHT = frozenset()
+
 
 def read_versions():
     versions = []
@@ -58,7 +61,7 @@ class MigrationGapAllowlistTests(unittest.TestCase):
 
     def test_no_gap_outside_the_allowlist(self):
         gaps = find_gaps(self.versions)
-        new_gaps = [g for g in gaps if g not in KNOWN_GAPS]
+        new_gaps = [g for g in gaps if g not in KNOWN_GAPS and g not in RESERVED_IN_FLIGHT]
         self.assertEqual(new_gaps, [], f'new gap in migrations/ (not allow-listed): {new_gaps}')
 
     def test_allowlisted_gaps_are_still_gaps(self):
