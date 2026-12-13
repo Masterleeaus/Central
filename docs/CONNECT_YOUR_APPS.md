@@ -80,7 +80,7 @@ Scheduled, Synced and Solo are accepted only when both are true on Central (`app
 - the product is listed in `TITAN_BILLING_CANONICAL_GRANTS`, so its plans write entitlements ([SUBSCRIPTIONS.md](SUBSCRIPTIONS.md)), and
 - its sign-in audience is set: `TITAN_SCHEDULED_AUDIENCE`, `TITAN_SYNCED_AUDIENCE` or `TITAN_SOLO_AUDIENCE` (`urn:titan-central:app:<product>`).
 
-Scheduled answers `session:open` and `bookings:read`; Synced and Solo answer `session:open`. The token must be for that product's own audience.
+Scheduled answers `session:open`, `session:continue` and `bookings:read`; Synced and Solo answer `session:open` and `session:continue`. Every app answers `session:continue` wherever it answers `session:open`. The token must be for that product's own audience.
 
 ## Coming back from Central's company list
 

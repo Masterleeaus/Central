@@ -28,7 +28,7 @@ test('refunded and expired are terminal: no move back to an access state', () =>
 
 test('trial maps to trialing until trial end, with only the granted products', () => {
   const changes = byApp(mapSubscriptionToEntitlements({ state: 'trial', planId: PLAN, addOnIds: [], trialEndsAt: '2026-12-01T00:00:00.000Z' }, cat));
-  assert.deepEqual(changes.field, { applicationId: 'field', state: 'trialing', features: ['clients:read', 'jobs:read', 'session:open', 'team:read', 'visits:read'], expiresAt: '2026-12-01T00:00:00.000Z' });
+  assert.deepEqual(changes.field, { applicationId: 'field', state: 'trialing', features: ['clients:read', 'jobs:read', 'session:continue', 'session:open', 'team:read', 'visits:read'], expiresAt: '2026-12-01T00:00:00.000Z' });
   assert.equal(changes.desk.state, 'revoked');
   assert.deepEqual(changes.desk.features, []);
 });
@@ -135,7 +135,7 @@ test('subscriptionAccessUntil: the end of access for each state, null without ac
 test('a legacy plan maps one change per legacy application; a Scheduled, Synced or Solo plan adds its own', () => {
   const active = { state: 'active', planId: PLAN, addOnIds: [], periodEndsAt: '2026-12-01T00:00:00.000Z' };
   assert.deepEqual(mapSubscriptionToEntitlements(active, cat).map(c => c.applicationId), ['field', 'desk', 'academy']);
-  for (const [plan, app, features] of [['scheduled_standard_ai', 'scheduled', ['bookings:read', 'session:open']], ['synced_byo_keys', 'synced', ['session:open']], ['solo_unlimited_ai', 'solo', ['session:open']]]) {
+  for (const [plan, app, features] of [['scheduled_standard_ai', 'scheduled', ['bookings:read', 'session:continue', 'session:open']], ['synced_byo_keys', 'synced', ['session:continue', 'session:open']], ['solo_unlimited_ai', 'solo', ['session:continue', 'session:open']]]) {
     const changes = byApp(mapSubscriptionToEntitlements({ ...active, planId: plan }, cat));
     assert.deepEqual(Object.keys(changes), ['field', 'desk', 'academy', app], plan);
     assert.deepEqual(changes[app], { applicationId: app, state: 'active', features, expiresAt: '2026-12-01T00:00:00.000Z' }, plan);

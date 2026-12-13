@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { Readable } from 'node:stream';
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
-import { createSupportHandler, signSupportGrant, verifySupportGrant, SUPPORT_GRANT_HEADER, SUPPORT_GRANT_TTL_SECONDS, SUPPORT_GRANT_MAX_TTL_SECONDS } from '../src/support.mjs';
+import { createSupportHandler, createSupportOnboardingProgress, signSupportGrant, verifySupportGrant, SUPPORT_GRANT_HEADER, SUPPORT_GRANT_TTL_SECONDS, SUPPORT_GRANT_MAX_TTL_SECONDS } from '../src/support.mjs';
 import { createCentralHandler } from '../src/app.mjs';
 import { createAdminHandler } from '../src/admin.mjs';
 
@@ -60,7 +60,7 @@ function fakeStore() {
  return store;
 }
 
-function harness({ store = fakeStore(), productStatus, supportRoles = new Set([SUPPORT, SUPPORT_2]), outage = false, clock = () => NOW_MS, rateLimit } = {}) {
+function harness({ store = fakeStore(), productStatus, onboardingProgress, supportRoles = new Set([SUPPORT, SUPPORT_2]), outage = false, clock = () => NOW_MS, rateLimit } = {}) {
  const logs = [];
  const verifyToken = async (token) => {
   const sub = token.replace(/^tok_/, '');
@@ -72,7 +72,7 @@ function harness({ store = fakeStore(), productStatus, supportRoles = new Set([S
   return supportRoles.has(principal.logtoSubject);
  };
  const handler = createSupportHandler({
-  verifyToken, authoriseSupport, store, grantKey: KEY, clock, productStatus, productTimeoutMs: 50, rateLimit,
+  verifyToken, authoriseSupport, store, grantKey: KEY, clock, productStatus, onboardingProgress, productTimeoutMs: 50, rateLimit,
   logger: (event, fields) => logs.push({ event, fields }),
  });
  return { handler, store, logs, supportRoles };
@@ -442,7 +442,7 @@ test('degraded: product outages degrade the product sections, keep Central data,
  assert.equal(r.body.sources.productHealth.freshness, 'partial');
 });
 
-test('degraded: an invalid product answer is unavailable, and provisioning is always unavailable here', async () => {
+test('degraded: an invalid product answer is unavailable, and provisioning is unavailable when onboarding is not wired', async () => {
  const h = harness({ productStatus: async () => ({ status: 'weird' }) });
  const grant = await issueGrant(h);
  const r = await call(h.handler, 'GET', overviewUrl(), { token: token(SUPPORT), grant });
@@ -513,4 +513,119 @@ test('static: the support module imports no provisioning code and contains no wr
  const src = readFileSync(new URL('../src/support.mjs', import.meta.url), 'utf8');
  assert.doesNotMatch(src, /from\s+['"][^'"]*provision/);
  assert.doesNotMatch(src, /\b(INSERT|UPDATE|DELETE|TRUNCATE)\b/);
+});
+
+// ---------- provisioning: Central's recorded onboarding status (issue #39) ----------
+
+const OB_ID = '44444444-4444-4444-8444-444444444444';
+/** An onboarding view as OnboardingService.progressForOrganisation returns it, with fields that must never leak. */
+function onboardingView(orgId = ORG, over = {}) {
+ return {
+  id: OB_ID, idempotencyKey: 'onboard-secret-key-0001', organisationId: orgId, logtoOrganisationId: 'org_acme',
+  ownerLogtoSubject: 'owner_secret_subject', organisationName: 'Acme Secret Name', products: ['academy', 'field', 'scheduled'],
+  requestDigest: 'd'.repeat(64), ownerProofDigest: 'e'.repeat(64), state: 'failed', failureCode: 'product_provisioning_failed', revision: 4,
+  productResults: [
+   { onboardingId: OB_ID, organisationId: orgId, application: 'field', accountLinkRequired: true, outcome: 'succeeded', entitlementId: 'ent-1', entitlementRequestId: 'req-1', linkId: 'lnk-1', linkRequestId: 'req-2', attempts: 2 },
+   { onboardingId: OB_ID, organisationId: orgId, application: 'scheduled', accountLinkRequired: false, outcome: 'failed', failureCode: 'conflict', attempts: 5 },
+  ],
+  ...over,
+ };
+}
+
+test('provisioning: each product shows Central\'s recorded onboarding status as cached, with codes only', async () => {
+ const calls = [];
+ const h = harness({ productStatus: async () => ({ status: 'ok' }), onboardingProgress: async (id) => { calls.push(id); return onboardingView(); } });
+ const grant = await issueGrant(h);
+ const r = await call(h.handler, 'GET', overviewUrl(), { token: token(SUPPORT), grant });
+ assert.equal(r.status, 200);
+ assert.deepEqual(calls, [ORG]);
+ const by = Object.fromEntries(r.body.products.map((p) => [p.legacyApplicationId, p.provisioning]));
+ assert.deepEqual(by.field, { freshness: 'cached', source: 'central', state: 'provisioned', failureCode: null, attempts: 2, accountLinkRequired: true, rolledBack: false, onboardingState: 'failed' });
+ assert.deepEqual(by.desk, { freshness: 'cached', source: 'central', state: 'not_selected', onboardingState: 'failed' });
+ assert.deepEqual(by.academy, { freshness: 'cached', source: 'central', state: 'pending', onboardingState: 'failed' });
+ assert.deepEqual(r.body.sources.productProvisioning, { freshness: 'cached', source: 'central', readAt: new Date(NOW_MS).toISOString(), onboardingState: 'failed' });
+ assert.equal(r.body.sources.productHealth.freshness, 'live');
+ assert.equal(r.body.degraded, false, 'cached provisioning with live health is not degraded');
+ const json = JSON.stringify(r.body);
+ for (const secret of ['onboard-secret-key-0001', 'owner_secret_subject', 'Acme Secret Name', 'd'.repeat(64), 'e'.repeat(64), 'ent-1', 'lnk-1', 'req-1']) {
+  assert.ok(!json.includes(secret), `no ${secret} in the response`);
+ }
+ // Live product health and Central's cached record stay distinguishable.
+ assert.ok(r.body.products.every((p) => p.health.freshness === 'live' && p.provisioning.freshness === 'cached'));
+});
+
+test('provisioning: an organisation with no onboarding says so, and a rolled back one is marked', async () => {
+ let view;
+ const h = harness({ productStatus: async () => ({ status: 'ok' }), onboardingProgress: async () => view });
+ const grant = await issueGrant(h);
+ view = undefined;
+ let r = await call(h.handler, 'GET', overviewUrl(), { token: token(SUPPORT), grant });
+ assert.ok(r.body.products.every((p) => p.provisioning.freshness === 'cached' && p.provisioning.state === 'no_onboarding'));
+ assert.equal(r.body.sources.productProvisioning.onboardingState, null);
+ view = onboardingView(ORG, { rolledBackAt: '2026-11-01T00:00:00.000Z' });
+ r = await call(h.handler, 'GET', overviewUrl(), { token: token(SUPPORT), grant });
+ assert.equal(r.body.products.find((p) => p.legacyApplicationId === 'field').provisioning.rolledBack, true);
+});
+
+test('provisioning: a failing, slow or foreign onboarding record degrades that section only and leaks nothing', async () => {
+ const cases = [
+  [async () => { throw new Error('connection to db-host:5432 failed'); }, 'onboarding_unavailable'],
+  [() => new Promise(() => {}), 'timeout'],
+  [async () => onboardingView(OTHER), 'invalid_record'],
+  [async () => { const v = onboardingView(); v.productResults[0].organisationId = OTHER; return v; }, 'invalid_record'],
+  [async () => ({ state: 'weird' }), 'invalid_record'],
+ ];
+ for (const [onboardingProgress, reason] of cases) {
+  const h = harness({ productStatus: async () => ({ status: 'ok' }), onboardingProgress });
+  const grant = await issueGrant(h);
+  const r = await call(h.handler, 'GET', overviewUrl(), { token: token(SUPPORT), grant });
+  assert.equal(r.status, 200, reason);
+  assert.equal(r.body.memberships.active, 2, 'Central data is still complete');
+  assert.ok(r.body.products.every((p) => p.provisioning.freshness === 'unavailable' && p.provisioning.reason === reason), reason);
+  assert.deepEqual(r.body.sources.productProvisioning, { freshness: 'unavailable', reason });
+  assert.equal(r.body.degraded, true);
+  const text = JSON.stringify(r.body) + JSON.stringify(h.logs);
+  assert.ok(!text.includes('db-host') && !text.includes(OTHER), reason);
+  assert.ok(h.logs.some((l) => l.event === 'support_onboarding_unavailable' && l.fields.reason === reason), reason);
+ }
+});
+
+test('provisioning: the onboarding record is read only after the role, grant and audit checks pass', async () => {
+ const calls = [];
+ const h = harness({ onboardingProgress: async (id) => { calls.push(id); return onboardingView(); } });
+ // No grant: refused, nothing read.
+ assert.equal((await call(h.handler, 'GET', overviewUrl(), { token: token(SUPPORT) })).status, 403);
+ // A grant for another organisation: refused, nothing read.
+ const otherGrant = await issueGrant(h, SUPPORT, OTHER);
+ assert.equal((await call(h.handler, 'GET', overviewUrl(), { token: token(SUPPORT), grant: otherGrant })).status, 403);
+ // A subject without the support role: refused, nothing read.
+ assert.equal((await call(h.handler, 'GET', overviewUrl(), { token: token(PLAIN), grant: otherGrant })).status, 403);
+ // The audit cannot be written: refused, nothing read.
+ const grant = await issueGrant(h);
+ h.store.failAudit = true;
+ assert.equal((await call(h.handler, 'GET', overviewUrl(), { token: token(SUPPORT), grant })).status, 503);
+ assert.deepEqual(calls, []);
+});
+
+test('provisioning: the production reader runs as the trusted reader, finds the onboarding by organisation and never writes', async () => {
+ const OB_ROW = { id: OB_ID, idempotency_key: 'onboard-secret-key-0001', organisation_id: ORG, logto_organisation_id: 'org_acme', owner_logto_subject: 'owner_x',
+  organisation_name: 'Acme', products: ['field'], request_digest: 'd'.repeat(64), state: 'provisioned', owner_proof_digest: 'e'.repeat(64), failure_code: null, rolled_back_at: null, revision: 3 };
+ const RESULT = { onboarding_id: OB_ID, organisation_id: ORG, application_id: 'field', account_link_required: false, outcome: 'succeeded', failure_code: null,
+  entitlement_id: 'ent', entitlement_request_id: 'req', link_id: null, link_request_id: null, attempts: 1, rolled_back_at: null };
+ const statements = [];
+ const pool = { connect: async () => ({ release() {}, async query(sql, args = []) {
+  statements.push(sql);
+  if (/FROM titan\.onboardings WHERE organisation_id=\$1/.test(sql)) return { rows: args[0] === ORG ? [OB_ROW] : [] };
+  if (/FROM titan\.onboardings WHERE id=\$1/.test(sql)) return { rows: args[0] === OB_ID ? [OB_ROW] : [] };
+  if (/FROM titan\.onboarding_product_results/.test(sql)) return { rows: [RESULT] };
+  return { rows: [] };
+ } }) };
+ const read = createSupportOnboardingProgress(pool);
+ const view = await read(ORG);
+ assert.equal(view.organisationId, ORG);
+ assert.equal(view.productResults[0].outcome, 'succeeded');
+ assert.equal(await read(OTHER), undefined);
+ await assert.rejects(read('not-a-uuid'), /UUID/);
+ assert.ok(statements.includes('SET LOCAL ROLE titan_trusted_reader'));
+ assert.ok(!statements.some((q) => /titan_trusted_writer|\b(INSERT|UPDATE|DELETE)\b/.test(q)), 'read-only');
 });

@@ -1,6 +1,6 @@
 -- Migration 0045: 'synced' and 'solo' are accepted as entitlements, account links, link reviews, session revocations
--- and activity sources, and onboarding is not widened. Run against a database where every migration up to 0045 is
--- applied, as a superuser:
+-- and activity sources. Onboarding was widened later, by migration 0046 (tests/sql/onboarding_synced_solo_0046.sql).
+-- Run against a database where every migration up to 0045 is applied, as a superuser:
 --   psql -X -v ON_ERROR_STOP=1 -f tests/sql/canonical_products_0045.sql "$DATABASE_URL"
 -- Rows are seeded as superuser. Any accepted invalid write or wrong SQLSTATE raises an exception and psql exits
 -- non-zero. Everything rolls back at the end.
@@ -44,7 +44,7 @@ INSERT INTO titan.activity_events (event_id, organisation_id, actor_kind, actor_
   ('d6000000-0000-4000-8000-000000000002', 'd1000000-0000-4000-8000-000000000045', 'service', 'svc_solo', 'job.create', 'job', 't2', 'solo', 'success', 'req-canon-0002');
 DO $$ BEGIN RAISE NOTICE 'ok: synced and solo accepted in entitlements, links, link reviews, revocations and activity'; END $$;
 
--- Negative: other ids are still refused, and onboarding does not accept synced or solo.
+-- Negative: other ids are still refused.
 SELECT pg_temp.expect_sqlstate('entitlement with product id instead of application id',
   $q$INSERT INTO titan.entitlements (id, organisation_id, application_id, state) VALUES ('d3000000-0000-4000-8000-0000000000aa','d1000000-0000-4000-8000-000000000045','sorted','active')$q$, '23514');
 SELECT pg_temp.expect_sqlstate('entitlement with wrong case',
@@ -60,10 +60,5 @@ SELECT pg_temp.expect_sqlstate('session revocation with unknown product',
 SELECT pg_temp.expect_sqlstate('activity source with unknown product',
   $q$INSERT INTO titan.activity_events (organisation_id, actor_kind, actor_id, action, target_type, target_id, source_product, outcome, correlation_id)
      VALUES ('d1000000-0000-4000-8000-000000000045','service','svc_x','x.y','x','t3','Solo','success','req-canon-0003')$q$, '23514');
-SELECT pg_temp.expect_sqlstate('onboarding with synced',
-  $q$INSERT INTO titan.onboardings (id, idempotency_key, organisation_id, logto_organisation_id, owner_logto_subject, organisation_name, products, request_digest, state)
-     VALUES ('d7000000-0000-4000-8000-0000000000aa','onboarding-canon-0045','d1000000-0000-4000-8000-0000000000aa','logto_org_canon_x','owner_x','Synced Co',ARRAY['synced'],repeat('a',64),'pending')$q$, '23514');
-SELECT pg_temp.expect_sqlstate('onboarding product result with solo',
-  $q$INSERT INTO titan.onboarding_product_results (onboarding_id, organisation_id, application_id, outcome) VALUES ('d7000000-0000-4000-8000-0000000000ab','d1000000-0000-4000-8000-000000000045','solo','succeeded')$q$, '23514');
 
 ROLLBACK;

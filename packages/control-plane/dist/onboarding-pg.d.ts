@@ -12,6 +12,7 @@ export declare class PostgresOnboardingStore implements OnboardingStore {
     private inRole;
     findByKey(idempotencyKey: string): Promise<OnboardingRow | undefined>;
     findById(id: string): Promise<OnboardingRow | undefined>;
+    findByOrganisation(organisationId: string): Promise<OnboardingRow | undefined>;
     insert(row: OnboardingRow, ctx: WriteContext): Promise<void>;
     transition(input: TransitionChange & {
         id: string;

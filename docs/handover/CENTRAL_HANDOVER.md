@@ -144,13 +144,13 @@ Both deny `/metrics`, `/internal/` and `/v1/admin` (exact and sub-paths) with 40
 ## 9. Products and entitlements
 
 Mapped (in `packages/control-plane/product-entitlement-map.json`):
-- Sorted (field): `session:open`, `clients:read`, `jobs:read`, `visits:read`, `team:read`.
-- Supercharged (desk): `session:open`, `communications:read`, `agents:read`.
-- LMS (academy): `session:open`, `courses:read`, `learners:read`, `certificates:read`.
+- Sorted (field): `session:open`, `session:continue`, `clients:read`, `jobs:read`, `visits:read`, `team:read`.
+- Supercharged (desk): `session:open`, `session:continue`, `communications:read`, `agents:read`.
+- LMS (academy): `session:open`, `session:continue`, `courses:read`, `learners:read`, `certificates:read`.
+- `session:continue` (checked on every session) is granted by every plan and role that grants `session:open` (issue #104).
 
 Gaps (must be decided before go-live):
-- `session:continue` is checked on every session for all apps, but no registry entry or plan grants it. Central would deny it. OPEN.
-- Scheduled, Synced and Solo use their product id as application id and grant `session:open` (Scheduled also `bookings:read`)
+- Scheduled, Synced and Solo use their product id as application id and grant `session:open` and `session:continue` (Scheduled also `bookings:read`)
   when `TITAN_BILLING_CANONICAL_GRANTS` lists them (migrations 0039 and 0045). OPEN: any further keys.
 - Plans and prices: decided 2026-12-13 (`docs/SUBSCRIPTIONS.md`, 22 plans in `plan-catalogue.ts`). OPEN: Front Desk plan
   level writer and site binding, Skilled per-course sales, Unlimited AI fair-use scope, Smart Task limit enforcement.

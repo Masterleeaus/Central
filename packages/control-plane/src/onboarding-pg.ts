@@ -99,6 +99,15 @@ export class PostgresOnboardingStore implements OnboardingStore {
     });
   }
 
+  async findByOrganisation(organisationId: string): Promise<OnboardingRow | undefined> {
+    if (!UUID_TEXT.test(organisationId)) throw new Error('organisation id must be a UUID');
+    return this.inRole('titan_trusted_reader', undefined, async (c) => {
+      const r = await c.query(`SELECT ${COLUMNS} FROM titan.onboardings WHERE organisation_id=$1`, [organisationId]);
+      if (r.rows.length > 1) throw new Error('ambiguous onboarding');
+      return r.rows[0] && onboarding(r.rows[0]);
+    });
+  }
+
   async insert(row: OnboardingRow, ctx: WriteContext): Promise<void> {
     try {
       await this.inRole('titan_trusted_writer', ctx, (c) => c.query(

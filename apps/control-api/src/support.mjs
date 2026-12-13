@@ -25,6 +25,8 @@ import { SUPPORT_PROBE_REASONS } from './support-product-status.mjs';
 import {
  findOrganisationById,
  findOrganisationByLogtoId,
+ OnboardingService,
+ PostgresOnboardingStore,
  readSupportCentralSnapshot,
  recordActivityInOwnTransaction,
  SUPPORT_ACTIVITY_LIMIT_MAX,
@@ -98,6 +100,15 @@ export function createPostgresSupportStore(pool) {
  });
 }
 
+/** Read-only onboarding progress for the support console (issue #39): OnboardingService over the PostgreSQL store, read
+ * as titan_trusted_reader (migration 0017 grants it; no new grant). Its provisioning and owner-proof ports refuse, so
+ * this service can never change access. */
+export function createSupportOnboardingProgress(pool) {
+ const refuse = async () => { throw new Error('the support console is read-only'); };
+ const service = new OnboardingService({ store: new PostgresOnboardingStore(pool), provisioner: { apply: refuse }, ownerProof: { verify: refuse } });
+ return (organisationId) => service.progressForOrganisationId(organisationId);
+}
+
 const dateOrNull = (v) => { if (typeof v !== 'string') return null; const t = Date.parse(v); return Number.isFinite(t) ? new Date(t).toISOString() : null; };
 
 /** Product health from another product. Never trusts extra fields: only a status, a checked-at time and, for a status
@@ -120,15 +131,66 @@ async function productSignal(productStatus, productId, organisationId, timeoutMs
  } finally { clearTimeout(timer); }
 }
 
-/** Builds the overview body from Central's snapshot and the product signals. Pure. */
-function buildSupportOverview({ central, healthSignals, readAt }) {
+const ONBOARDING_STATES = ['pending', 'verified', 'provisioned', 'failed'];
+const PRODUCT_FAILURE_CODES = ['not_authorised', 'conflict', 'account_link_review', 'provisioning_unavailable'];
+
+/** Central's recorded onboarding progress for the organisation (issue #39). This is Central's own record, not a live
+ * answer from the product, so it is marked freshness 'cached' with source 'central'. Returns { ok:false, reason } when
+ * it cannot be read; then each product shows provisioning unavailable and the rest of the view is unaffected.
+ * Only codes, counts and states are kept: no subject, name, digest or idempotency key reaches the response. */
+async function onboardingRecord(onboardingProgress, organisationId, timeoutMs) {
+ if (typeof onboardingProgress !== 'function') return { ok: false, reason: 'not_integrated' };
+ let timer;
+ try {
+  const view = await Promise.race([
+   Promise.resolve().then(() => onboardingProgress(organisationId)),
+   new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('timeout')), timeoutMs); }),
+  ]);
+  if (view === undefined || view === null) return { ok: true, onboarding: null };
+  if (!isObject(view) || view.organisationId !== organisationId || !ONBOARDING_STATES.includes(view.state) || !Array.isArray(view.products) || !Array.isArray(view.productResults)) {
+   return { ok: false, reason: 'invalid_record' };
+  }
+  const results = new Map();
+  for (const r of view.productResults) {
+   // Defence in depth: the read is scoped to the organisation, and a row for any other organisation is never shown.
+   if (!isObject(r) || r.organisationId !== organisationId || typeof r.application !== 'string') return { ok: false, reason: 'invalid_record' };
+   results.set(r.application, r);
+  }
+  return { ok: true, onboarding: { state: view.state, rolledBack: view.rolledBackAt !== undefined, products: view.products.map(String), results } };
+ } catch (e) {
+  return { ok: false, reason: e?.message === 'timeout' ? 'timeout' : 'onboarding_unavailable' };
+ } finally { clearTimeout(timer); }
+}
+
+/** One product's provisioning section from Central's recorded onboarding. */
+function provisioningFor(record, applicationId) {
+ if (!record.ok) return { freshness: 'unavailable', reason: record.reason };
+ const base = { freshness: 'cached', source: 'central' };
+ if (record.onboarding === null) return { ...base, state: 'no_onboarding' };
+ const o = record.onboarding;
+ if (!o.products.includes(applicationId)) return { ...base, state: 'not_selected', onboardingState: o.state };
+ const r = o.results.get(applicationId);
+ if (!r) return { ...base, state: 'pending', onboardingState: o.state };
+ return {
+  ...base,
+  state: r.outcome === 'succeeded' ? 'provisioned' : 'failed',
+  failureCode: r.outcome === 'succeeded' ? null : PRODUCT_FAILURE_CODES.includes(r.failureCode) ? r.failureCode : 'provisioning_unavailable',
+  attempts: Number.isSafeInteger(r.attempts) ? r.attempts : null,
+  accountLinkRequired: r.accountLinkRequired === true,
+  rolledBack: r.rolledBackAt !== undefined || o.rolledBack,
+  onboardingState: o.state,
+ };
+}
+
+/** Builds the overview body from Central's snapshot, the product signals and the recorded onboarding. Pure. */
+function buildSupportOverview({ central, healthSignals, onboarding = { ok: false, reason: 'not_integrated' }, readAt }) {
  const products = central.products.map((p, i) => ({
   product: p.productId,
   legacyApplicationId: p.applicationId,
   entitlement: p.entitlement,
   links: p.links,
   health: healthSignals[i],
-  provisioning: { freshness: 'unavailable', reason: 'not_integrated' },
+  provisioning: provisioningFor(onboarding, p.applicationId),
  }));
  const healthLive = healthSignals.filter((s) => s.freshness === 'live').length;
  const healthSummary = healthLive === healthSignals.length ? 'live' : healthLive === 0 ? 'unavailable' : 'partial';
@@ -142,10 +204,14 @@ function buildSupportOverview({ central, healthSignals, readAt }) {
    central: { freshness: 'live', readAt: central.readAt },
    activity: { freshness: 'live', readAt: central.readAt },
    productHealth: { freshness: healthSummary },
-   productProvisioning: { freshness: 'unavailable', reason: 'not_integrated' },
+   // Central's recorded onboarding status, not a live product answer.
+   productProvisioning: onboarding.ok
+    ? { freshness: 'cached', source: 'central', readAt, onboardingState: onboarding.onboarding?.state ?? null }
+    : { freshness: 'unavailable', reason: onboarding.reason },
   },
-  // True whenever any product section is not live. The Central data above is still complete.
-  degraded: products.some((p) => p.health.freshness !== 'live' || p.provisioning.freshness !== 'live'),
+  // True whenever any product section is unavailable or not live. Cached provisioning is Central's own record and does
+  // not degrade the view. The Central data above is still complete.
+  degraded: products.some((p) => p.health.freshness !== 'live' || p.provisioning.freshness === 'unavailable'),
  };
 }
 
@@ -156,10 +222,14 @@ function buildSupportOverview({ central, healthSignals, readAt }) {
  * productStatus(productId, organisationId): optional live product health (createProbeProductStatus in production, when
  *   TITAN_SUPPORT_PRODUCT_PROBES=1). Called only after the role, grant and audit checks pass. Failures and slow answers
  *   degrade the view.
+ * onboardingProgress(organisationId): optional Central onboarding record (OnboardingService.progressForOrganisationId,
+ *   createSupportOnboardingProgress in production). Shown per product as provisioning with freshness 'cached'. Called
+ *   only after the role, grant and audit checks pass. A failure degrades that section only. Support can only look:
+ *   changes happen on the company admin page or by the operator (docs/SUPPORT_CONSOLE.md).
  */
 export function createSupportHandler({
  verifyToken, authoriseSupport, store, grantKey, clock = () => Date.now(), logger = () => {},
- productStatus, productTimeoutMs = SUPPORT_PRODUCT_TIMEOUT_MS, activityLimit = 20,
+ productStatus, onboardingProgress, productTimeoutMs = SUPPORT_PRODUCT_TIMEOUT_MS, activityLimit = 20,
  rateLimit = SUPPORT_RATE_LIMIT,
 } = {}) {
  if (typeof verifyToken !== 'function' || typeof authoriseSupport !== 'function') throw new Error('support verification and authoriser required');
@@ -295,8 +365,12 @@ export function createSupportHandler({
   if (!central) return send(res, 404, { error: 'not_found' });
   // Defence in depth: the read is scoped in SQL, and a snapshot for any other organisation is never returned.
   if (central.organisation?.id !== organisationId) { log('support_read_scope_violation', { action }); return send(res, 503, { error: 'central_unavailable' }); }
-  const healthSignals = await Promise.all(central.products.map((p) => productSignal(productStatus, p.productId, organisationId, productTimeoutMs)));
-  return send(res, 200, buildSupportOverview({ central, healthSignals, readAt: now.toISOString() }));
+  const [healthSignals, onboarding] = await Promise.all([
+   Promise.all(central.products.map((p) => productSignal(productStatus, p.productId, organisationId, productTimeoutMs))),
+   onboardingRecord(onboardingProgress, organisationId, productTimeoutMs),
+  ]);
+  if (!onboarding.ok && onboarding.reason !== 'not_integrated') log('support_onboarding_unavailable', { action, reason: onboarding.reason });
+  return send(res, 200, buildSupportOverview({ central, healthSignals, onboarding, readAt: now.toISOString() }));
  }
 
  return async function supportHandler(req, res) {

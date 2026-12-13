@@ -32,7 +32,7 @@ export function readOnboardingGate(env) {
 
 const STATUS = Object.freeze({
   invalid_request: 400, unauthenticated: 401, owner_proof_rejected: 403, not_found: 404,
-  idempotency_conflict: 409, invalid_state: 409, rolled_back: 409, stale_revision: 409, duplicate: 409,
+  idempotency_conflict: 409, invalid_state: 409, rolled_back: 409, stale_revision: 409, duplicate: 409, retry_limit: 409,
 });
 
 /** Only what the caller needs. Request digests, proof digests and internal request IDs stay server-side. */

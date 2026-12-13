@@ -173,16 +173,22 @@ every key.
 
 | Product (application id) | Keys | Granted by |
 | --- | --- | --- |
-| Sorted (`field`) | `session:open`, `clients:read`, `jobs:read`, `visits:read`, `team:read` | `sorted_*` |
-| Supercharged (`desk`) | `session:open`, `communications:read`, `agents:read` | `supercharged_*` |
-| LMS, repository Skilled (`academy`) | `session:open`, `courses:read`, `learners:read`, `certificates:read` | `skilled_course` |
-| Scheduled, Synced, Solo | none yet. No application id, so no entitlement row | none |
+| Sorted (`field`) | `session:open`, `session:continue`, `clients:read`, `jobs:read`, `visits:read`, `team:read` | `sorted_*` |
+| Supercharged (`desk`) | `session:open`, `session:continue`, `communications:read`, `agents:read` | `supercharged_*` |
+| LMS, repository Skilled (`academy`) | `session:open`, `session:continue`, `courses:read`, `learners:read`, `certificates:read` | `skilled_course` |
+| Scheduled (`scheduled`) | `session:open`, `session:continue`, `bookings:read` | `scheduled_*` |
+| Synced (`synced`) | `session:open`, `session:continue` | `synced_*` |
+| Solo (`solo`) | `session:open`, `session:continue` | `solo_*` |
+
+`session:continue` is checked on every protected request by `apps/control-api/src/session-security.mjs`. Every plan
+that grants `session:open` also grants it, and every role that may open a session may continue it (2026-12-13).
+Scheduled, Synced and Solo plans write their entitlement rows only for the apps listed in
+`TITAN_BILLING_CANONICAL_GRANTS` (PRs #200 and #201).
 
 Default deny: a product with no active or trialing entitlement, an expired one, or one whose plan does not grant the
 key is refused (`entitlement_missing`, `entitlement_expired` or `feature_denied`).
 
-**TO DECIDE**: the entitlement keys and application ids for Scheduled (`bookings:read` is its declared capability),
-Synced and Solo. Price ids map to catalogue ids in the adapter, never the other way round.
+Price ids map to catalogue ids in the adapter, never the other way round.
 
 ## Smart Task limits
 
@@ -446,8 +452,8 @@ The TypeScript ledger has not been run against a real database; it has only the 
 2. Cancellation: access to the paid period end, or revoke at once. The code does the former when `accessEndsAt` is given.
 3. Reactivation: `cancelled` to `active` is allowed (before access ends). Confirm.
 4. Trial length, conversion, and whether a trial can be refunded.
-5. Plans and prices: decided 2026-12-13 ("Plans and prices"). Still open: the entitlement keys and application ids for
-   Scheduled, Synced and Solo beyond `session:open` (and `bookings:read`); how Skilled's per-course price is sold; add-ons (none decided). Unlimited AI fair use is
+5. Plans and prices: decided 2026-12-13 ("Plans and prices"). Still open: any further keys for Scheduled, Synced and
+   Solo once those products check more than the keys above; how Skilled's per-course price is sold; add-ons (none decided). Unlimited AI fair use is
    counted per app (owner decision 2026-12-13); what happens at the line (refuse, as built, or warn) is open.
 6. More than one subscription in one organisation covering the same application. The model has one entitlement row per
    organisation and application, so the last applied subscription wins for that application. Decide whether this is allowed.
