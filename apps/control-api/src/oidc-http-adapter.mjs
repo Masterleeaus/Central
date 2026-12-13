@@ -21,6 +21,7 @@ import { bindingCookiePolicy, appSessionCookiePolicy, buildPolicyCookie, buildCl
 import { insecureLocalhostAllowed, isSecureEndpoint } from './endpoint-policy.mjs';
 import { createRateLimiter } from './rate-limit.mjs';
 import { createConcurrencyLimiter } from './concurrency-limit.mjs';
+import { REDIRECT_NOT_REGISTERED } from './oidc-login.mjs';
 
 const allowedApps = new Set(['desk', 'field', 'academy']);
 const token = () => randomBytes(32).toString('base64url');
@@ -183,7 +184,10 @@ export function createOidcHttpAdapter({applicationId,oidcLogin,resolveLocalIdent
         const authUrl=new URL(authorizationUrl);
         if(!isSecureEndpoint(authUrl.href,allowInsecureLocalhost))throw Error('invalid_authorization_url');
         redirect(res,authUrl.href,buildPolicyCookie(bindingPolicy,binding,600));
-      }catch(error){audit('login_begin_failed',{error_class:errorClass(error)});reply(res,503,{error:'login_unavailable'});}
+      }catch(error){
+        if(error?.message===REDIRECT_NOT_REGISTERED){audit('login_begin_refused',{reason:REDIRECT_NOT_REGISTERED});reply(res,500,{error:REDIRECT_NOT_REGISTERED});}
+        else{audit('login_begin_failed',{error_class:errorClass(error)});reply(res,503,{error:'login_unavailable'});}
+      }
       return true;
     }
     const fail=(status,reason,extra={})=>{res.writeHead(status,{'cache-control':'no-store','content-type':'application/json','set-cookie':clear,...extra});res.end(JSON.stringify({error:reason}));};

@@ -15,7 +15,7 @@ function fixture(){
     pool:{connect:async()=>{throw Error('not needed for injected store')}},
     sessions:{async issue(value){trace.push(['issue',value]);return {cookie:'__Host-titan-central='+'A'.repeat(43)+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=28800'}}},
     issuer:'https://issuer.example',clientId:'central-client',clientSecret:'unit-test-secret',
-    redirectUri:'https://central.example/auth/central/callback',
+    redirectUri:'https://central.example/auth/central/callback',redirectCheck:()=>({ok:true}),
     verifyIdToken:async()=>({sub:'subject-123',nonce:storedNonce,iss:'https://issuer.example',aud:'central-client',exp:Math.floor(NOW/1000)+120}),
     listEligibleCompanies:async identity=>{trace.push(['eligible',identity]);return [{companyId:ORG,authorised:true}]},
     recheckCompany:async identity=>{trace.push(['recheck',identity]);return true},
@@ -40,7 +40,7 @@ test('OIDC authorization code and bound callback issue Central session only afte
   assert.equal(finish.headers.location,'/central');
   assert.equal(state.size,0);
   assert.deepEqual(trace.map(x=>x[0]),['eligible','recheck','issue']);
-  assert.deepEqual(trace.at(-1)[1],{identityId:'subject-123',companyId:ORG});
+  assert.deepEqual(trace.at(-1)[1],{identityId:'subject-123',companyId:ORG,idToken:'signed-token-placeholder'});
 });
 test('callback state cannot be replayed to issue a second Central session',async()=>{
   const {service,trace}=fixture();
@@ -83,7 +83,7 @@ test('default company authority performs restricted discovery and current RLS me
   const service=createCentralSignInService({
     pool,sessions:{async issue(value){calls.push(value);return {cookie:'__Host-titan-central='+'A'.repeat(43)+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=28800'}}},
     issuer:'https://issuer.example',clientId:'central-client',clientSecret:'secret',
-    redirectUri:'https://central.example/auth/central/callback',
+    redirectUri:'https://central.example/auth/central/callback',redirectCheck:()=>({ok:true}),
     verifyIdToken:async()=>({sub:'subject-123',nonce,iss:'https://issuer.example',aud:'central-client',exp:Math.floor(NOW/1000)+120}),
     stateStore:{async save(key,value){state.set(key,value);nonce=value.nonce},async consume(key){const record=state.get(key);state.delete(key);return record??null}},
     fetcher:async(url)=>String(url).includes('.well-known')?{ok:true,text:async()=>JSON.stringify({issuer:'https://issuer.example',authorization_endpoint:'https://issuer.example/authorize',token_endpoint:'https://issuer.example/token'})}:{ok:true,json:async()=>({id_token:'id-token',access_token:'access-token',token_type:'Bearer'})},
@@ -92,7 +92,7 @@ test('default company authority performs restricted discovery and current RLS me
   const begin=response();await service.handler({method:'GET',url:'/auth/central/start',headers:{}},begin);
   const cb=response();await service.handler({method:'GET',url:'/auth/central/callback?state='+new URL(begin.headers.location).searchParams.get('state')+'&code=code',headers:{cookie:begin.headers['set-cookie'].split(';')[0]}},cb);
   assert.equal(cb.status,303);
-  assert.deepEqual(calls,[{identityId:'subject-123',companyId:ORG}]);
+  assert.deepEqual(calls,[{identityId:'subject-123',companyId:ORG,idToken:'id-token'}]);
   const discovery=trace.find(([sql])=>sql.includes('central_eligible_companies'));
   assert.deepEqual(discovery[1],['subject-123']);
   assert.ok(trace.some(([sql])=>sql==='SET LOCAL ROLE titan_central_discovery'));
@@ -104,7 +104,7 @@ test('partially injected company authority cannot silently bypass trusted RLS ch
   assert.throws(()=>createCentralSignInService({
     pool:{connect:async()=>{}},sessions:{issue:async()=>{}},
     issuer:'https://issuer.example',clientId:'id',clientSecret:'secret',
-    redirectUri:'https://central.example/auth/central/callback',
+    redirectUri:'https://central.example/auth/central/callback',redirectCheck:()=>({ok:true}),
     verifyIdToken:async()=>{},listEligibleCompanies:async()=>[{companyId:ORG,authorised:true}],
     stateStore:{save:async()=>{},consume:async()=>{}}
   }),/trusted Central sign-in dependencies required/);
@@ -118,7 +118,7 @@ test('multi-company OIDC callback hands off to one-use selection and issues sess
     pool:{async connect(){throw Error('injected stores do not touch database')}},
     sessions:{async issue(payload){trace.push(['issue',payload]);return {cookie:'__Host-titan-central='+'A'.repeat(43)+'; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=28800'}}},
     issuer:'https://issuer.example',clientId:'central-client',clientSecret:'unit-test-secret',
-    redirectUri:'https://central.example/auth/central/callback',enableCompanySelection:true,
+    redirectUri:'https://central.example/auth/central/callback',redirectCheck:()=>({ok:true}),enableCompanySelection:true,
     verifyIdToken:async()=>({sub:'subject-123',nonce,iss:'https://issuer.example',aud:'central-client',exp:Math.floor(NOW/1000)+120}),
     listEligibleCompanies:async()=>[{companyId:A,authorised:true},{companyId:B,authorised:true}],
     listOrganisations:async()=>[{id:A,name:'Alpha & Co'},{id:B,name:'Beta Co'}],
@@ -145,7 +145,7 @@ test('multi-company OIDC callback hands off to one-use selection and issues sess
   assert.equal(selected.status,303);
   assert.equal(selected.headers.location,'/central');
   assert.deepEqual(trace.map(x=>x[0]),['recheck','issue']);
-  assert.deepEqual(trace.at(-1)[1],{identityId:'subject-123',companyId:B});
+  assert.deepEqual(trace.at(-1)[1],{identityId:'subject-123',companyId:B,idToken:'signed-token'});
   const replay=response();await service.handler(request,replay);
   assert.equal(replay.status,403);
   assert.equal(trace.filter(x=>x[0]==='issue').length,1);
@@ -162,7 +162,7 @@ test('multi-company handshake propagates original OIDC company eligibility to on
   pool:{connect:async()=>{throw Error('stores injected')}},
   sessions:{issue:async()=>{issued++;return {cookie:'__Host-titan-central='+'A'.repeat(43)}}},
   issuer:'https://issuer.example',clientId:'client',clientSecret:'secret',
-  redirectUri:'https://central.example/auth/central/callback',
+  redirectUri:'https://central.example/auth/central/callback',redirectCheck:()=>({ok:true}),
   enableCompanySelection:true,
   verifyIdToken:async()=>({sub:'subject',nonce,iss:'https://issuer.example',aud:'client',exp:Math.floor(NOW/1000)+120}),
   listEligibleCompanies:async()=>[{companyId:allowed,authorised:true},{companyId:second,authorised:true}],
@@ -190,7 +190,7 @@ test('Central OIDC callback URI rejects nondefault registration ports',()=>{
  assert.throws(()=>createCentralSignInService({
   pool:{connect:async()=>{}},sessions:{issue:async()=>{}},
   issuer:'https://issuer.example',clientId:'id',clientSecret:'secret',
-  redirectUri:'https://central.example:8443/auth/central/callback',
+  redirectUri:'https://central.example:8443/auth/central/callback',redirectCheck:()=>({ok:true}),
   verifyIdToken:async()=>{},listEligibleCompanies:async()=>[],
   recheckCompany:async()=>false,stateStore:{save:async()=>{},consume:async()=>{}}
  }),/exact callback path/);

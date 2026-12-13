@@ -4,7 +4,7 @@
  * No network calls are made here. The id_token_hint must come from the server-side session. */
 import {randomBytes,timingSafeEqual} from 'node:crypto';
 import {logoutStateCookiePolicy,buildPolicyCookie,buildClearCookie,isPolicySetCookie,readCookie} from './oidc-cookie-policy.mjs';
-const APPS=['desk','field','academy'];
+const APPS=['desk','field','academy','scheduled'];
 const ID=/^[A-Za-z0-9:_-]{1,200}$/;
 const STATE=/^[A-Za-z0-9_-]{32,256}$/;
 const ID_TOKEN_HINT=/^[A-Za-z0-9._-]{1,8192}$/;
@@ -13,11 +13,12 @@ const canonicalHttps=value=>{
   try{const u=new URL(value);return u.protocol==='https:'&&!u.username&&!u.password&&!u.hash&&u.href===value;}catch{return false;}
 };
 
-export function createGlobalLogout({issuer,postLogoutRedirectUris,revocations,randomState=()=>randomBytes(32).toString('base64url')}={}) {
+export function createGlobalLogout({issuer,postLogoutRedirectUris,revocations,centralSessions=null,randomState=()=>randomBytes(32).toString('base64url')}={}) {
   if(!canonicalHttps(issuer)||new URL(issuer).search)throw new TypeError('invalid OIDC issuer');
   if(!Array.isArray(postLogoutRedirectUris)||postLogoutRedirectUris.length<1||postLogoutRedirectUris.length>20||!postLogoutRedirectUris.every(canonicalHttps))throw new TypeError('registered post-logout URIs required');
   if(typeof revocations?.revokeAll!=='function')throw new TypeError('revocation store required');
   if(typeof randomState!=='function')throw new TypeError('invalid state generator');
+  if(centralSessions!==null&&typeof centralSessions?.revokeSubjectSessions!=='function')throw new TypeError('invalid central session revocation');
   const registered=new Set(postLogoutRedirectUris);
   const endSessionEndpoint=`${issuer.replace(/\/+$/,'')}/session/end`;
 
@@ -34,8 +35,8 @@ export function createGlobalLogout({issuer,postLogoutRedirectUris,revocations,ra
     return {url:url.href,state:finalState};
   }
 
-  /** Revokes local sessions for every (subject, organisation) pair across all apps, then
-   * returns the Logto redirect. If any revocation fails, no redirect is produced. */
+  /** Revokes local sessions for every (subject, organisation) pair across all apps, then the Central browser
+   * rows for each subject (issue #6), then returns the Logto redirect. If any revocation fails, no redirect is produced. */
   async function logout({idTokenHint,postLogoutRedirectUri,scopes,state}={}){
     if(!Array.isArray(scopes)||scopes.length<1||scopes.length>128||!scopes.every(s=>ID.test(s?.logtoSubject)&&ID.test(s?.organisationId)))throw new TypeError('invalid logout scopes');
     const built=buildEndSessionUrl({idTokenHint,postLogoutRedirectUri,state});
@@ -45,6 +46,7 @@ export function createGlobalLogout({issuer,postLogoutRedirectUris,revocations,ra
       if(!Number.isSafeInteger(generation)||generation<1)throw new Error('revocation not confirmed');
       revoked++;
     }
+    if(centralSessions)for(const subject of new Set(scopes.map(s=>s.logtoSubject)))await centralSessions.revokeSubjectSessions(subject);
     return {location:built.url,state:built.state,revoked};
   }
 

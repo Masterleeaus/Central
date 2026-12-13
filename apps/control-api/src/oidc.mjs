@@ -2,7 +2,7 @@ import { createPublicKey, verify as cryptoVerify } from 'node:crypto';
 import { insecureLocalhostAllowed, isSecureEndpoint } from './endpoint-policy.mjs';
 import { createJwksRefreshGuard } from './jwks-refresh-guard.mjs';
 
-export class OidcVerificationError extends Error { constructor(message) { super(message); this.name='OidcVerificationError'; } }
+class OidcVerificationError extends Error { constructor(message) { super(message); this.name='OidcVerificationError'; } }
 const b64json = (part) => { try { return JSON.parse(Buffer.from(part, 'base64url').toString('utf8')); } catch { throw new OidcVerificationError('malformed JWT'); } };
 const validString = (v) => typeof v === 'string' && v.length > 0;
 /** Strict RS256 JWT resource-server verification with fixed issuer, audience and configured JWKS endpoint.

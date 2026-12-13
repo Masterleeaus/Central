@@ -1,0 +1,26 @@
+{
+  "schema": "certification.v1.schema.json",
+  "valid": [
+    {
+      "name": "certification granted",
+      "payload": { "certificationRef": "cert-0001", "learnerRef": "lrn-0001", "outcome": "granted", "occurredAt": "2026-11-15T12:00:00.000Z" }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "outcome not in enum",
+      "reason": "outcome must be granted or revoked",
+      "payload": { "certificationRef": "cert-0001", "learnerRef": "lrn-0001", "outcome": "maybe", "occurredAt": "2026-11-15T12:00:00.000Z" }
+    },
+    {
+      "name": "missing learner reference",
+      "reason": "learnerRef is required",
+      "payload": { "certificationRef": "cert-0001", "outcome": "granted", "occurredAt": "2026-11-15T12:00:00.000Z" }
+    },
+    {
+      "name": "certificate number present",
+      "reason": "certificateNumber is a forbidden key",
+      "payload": { "certificationRef": "cert-0001", "learnerRef": "lrn-0001", "outcome": "granted", "occurredAt": "2026-11-15T12:00:00.000Z", "certificateNumber": "CN-99" }
+    }
+  ]
+}

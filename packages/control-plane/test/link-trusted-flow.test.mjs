@@ -1,7 +1,7 @@
 /** The real verifier behind TrustedProvisioningService: what reaches the provisioner, and what never does. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TrustedProvisioningService, LinkAssertionVerifier, verifyLinkCommand, LinkReviewRequired } from '../dist/index.js';
+import { TrustedProvisioningService, LinkAssertionVerifier, verifyLinkCommand, LinkReviewRequired, CentralProvisioner } from '../dist/index.js';
 import { makeProductKey, claimsFor, signClaims, memoryNonces, NOW, NOW_S, SUBJECT, ORG_A_LOGTO, ORG_B_LOGTO, LOCAL_USER, LOCAL_ACCOUNT } from './support/link-signing.mjs';
 
 const sorted = makeProductKey('sorted-2026-01');
@@ -92,4 +92,41 @@ test('unlink needs no assertion and still requires canonical organisation resolu
  const { svc, written } = harness();
  await rejects(svc.apply(actor, ctx(13), { kind: 'link_revoke', id: LINK, organisationId: '99999999-9999-4999-8999-999999999999', expectedRevision: 1 }), /unverified organisation/);
  assert.equal(written.length, 0);
+});
+
+// Full path: verifier, TrustedProvisioningService and the real CentralProvisioner over a fake database. A local
+// account already verified for company B must never be linked into company A, even with a fresh assertion.
+function claimedFlowDb({ claimedBy = null } = {}) {
+ const calls = [];
+ const route = (q) => {
+  if (q.includes("WHERE application_id=$1 AND local_account_id=$2 AND state='verified'")) return { rows: claimedBy ? [{ id: claimedBy }] : [] };
+  if (q.startsWith('INSERT INTO titan.local_account_links')) return { rowCount: 1, rows: [{ id: LINK }] };
+  if (q.startsWith('INSERT INTO titan.link_reviews')) return { rowCount: 1, rows: [{ id: '88888888-8888-4888-8888-888888888888' }] };
+  return { rows: [], rowCount: 1 };
+ };
+ return { calls, async connect() { return { async query(q, p) { calls.push([q, p]); return route(q, p); }, release() {} }; } };
+}
+function claimedHarness({ claimedBy }) {
+ const nonces = memoryNonces();
+ const db = claimedFlowDb({ claimedBy });
+ const verifier = new LinkAssertionVerifier([{ productId: 'sorted', keys: [sorted.keyConfig] }], nonces, () => NOW);
+ const resolve = async (type, id) => (type === 'identity' ? (id === IDENT ? SUBJECT : undefined) : id === ORG_A ? ORG_A_LOGTO : id === ORG_B ? ORG_B_LOGTO : undefined);
+ const logto = { assertIdentity: async () => {}, assertOrganisation: async () => {}, assertMembership: async () => {} };
+ const svc = new TrustedProvisioningService(new CentralProvisioner(db), logto, async () => true, resolve, verifyLinkCommand(verifier));
+ return { svc, db, nonces };
+}
+const writesLinks = (db) => db.calls.some(([q]) => q.startsWith('INSERT INTO titan.local_account_links') || q.startsWith('UPDATE titan.local_account_links'));
+
+test('control: a fresh assertion for an unclaimed account creates the link through the full flow', async () => {
+ const { svc, db } = claimedHarness({ claimedBy: null });
+ assert.equal(await svc.apply(actor, ctx(20), cmd(signClaims(sorted, claimsFor()))), 'created');
+ assert.equal(writesLinks(db), true);
+});
+
+test('an account already verified for another company is never linked into this one, even with a fresh assertion', async () => {
+ const { svc, db, nonces } = claimedHarness({ claimedBy: '99999999-9999-4999-8999-999999999999' });
+ await rejects(svc.apply(actor, ctx(21), cmd(signClaims(sorted, claimsFor()))), (e) => e instanceof LinkReviewRequired && e.reason === 'account_claimed_elsewhere');
+ assert.equal(writesLinks(db), false, 'no link row is written or changed');
+ assert.equal(db.calls.at(-1)[0], 'COMMIT', 'the review is committed for an operator');
+ assert.equal(nonces.size, 1, 'the assertion was verified once and its nonce is now spent');
 });

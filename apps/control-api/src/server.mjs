@@ -5,12 +5,14 @@ import { createOidcVerifier } from './oidc.mjs';
 import { createJsonLogger } from './structured-log.mjs';
 import { insecureLocalhostAllowed } from './endpoint-policy.mjs';
 import { createMetrics, pathnameOf, serveMetrics } from './metrics.mjs';
-import { createOperatorAdmin, loadProductRegistry } from './operator-config.mjs';
+import { createOperatorPlane, loadProductRegistry, readOperatorConfig } from './operator-config.mjs';
+import { assertAppRegistrationStartup } from './app-registration-config.mjs';
 import { ORGANISATION_CLAIM, COHORT_CLAIM, createConfigReadHandler, createServiceIdentityVerifier, productAudience } from './config-read.mjs';
 import { FLAG_DECLARATIONS } from './config-declarations.mjs';
 import { FLAG_PRODUCTS, createFlagRegistry, createPostgresFlagStore } from '../../../packages/control-plane/dist/index.js';
 import { readServiceDecisionConfig } from './service-decision-config.mjs';
 import { createSkilledDecisionHandler } from './service-decision-handler.mjs';
+import { createAccessAuditEmitter } from './access-audit.mjs';
 import { readLinkKeySets } from './link-key-config.mjs';
 import { readScheduledSettings } from './scheduled-settings.mjs';
 import { createConfigDbRuntime } from './config-db-runtime.mjs';
@@ -23,7 +25,11 @@ import { createServiceLifecycle } from './service-lifecycle.mjs';
 import { startOidcStatePruning } from './oidc-state-prune-schedule.mjs';
 import { listenCentral } from './service-startup-listener.mjs';
 import { createCentralBrowserRouter } from './central-browser-router.mjs';
-import { createGlobalLogoutMount } from './global-logout-mount.mjs';
+import { createGlobalLogoutMount, readGlobalLogoutGate } from './global-logout-mount.mjs';
+import { createIdTokenVault, createLogoutSessionAuthenticator } from './oidc-id-token-store.mjs';
+import { createCentralSessionManager } from './central-session.mjs';
+import { createPostgresCentralSessionStore } from './central-session-pg.mjs';
+import { createCentralLogoutLoader } from './central-logout-loader.mjs';
 import { createCanonicalCompanySource } from './central-shared-bootstrap.mjs';
 const log = createJsonLogger();
 
@@ -52,6 +58,8 @@ export async function startCentralService({env=process.env, loadPg=()=>import('p
   readScheduledSettings(env);
   // Product registry: validated at every startup, so bad product origins stop startup even with the operator plane off.
   const productRegistry=loadProductRegistry(env);
+  // App registration mapping (issue #98): checked only when the operator plane is enabled; off means nothing is checked here.
+  if(readOperatorConfig(env)) assertAppRegistrationStartup(env);
   assertConfigStartup(env);
   const {Pool}=await loadPg();
   const pool=new Pool({connectionString:TITAN_CENTRAL_DATABASE_URL,max:5,connectionTimeoutMillis:3000,idleTimeoutMillis:10000,application_name:'titan-central-api'});
@@ -74,8 +82,9 @@ export async function startCentralService({env=process.env, loadPg=()=>import('p
   const flagRegistry=createFlagRegistry(FLAG_DECLARATIONS);
   const flagStore=createPostgresFlagStore(pool);
   // Operator plane: null unless TITAN_OPERATOR_* is set, in which case /v1/admin/ is mounted. Invalid settings throw here.
-  let adminHandler;
-  try { adminHandler=createOperatorAdmin({env,verifyToken,metrics,logger:auditLog,fetcher,flags:{registry:flagRegistry,store:flagStore},productRegistry,pool,linkKeySets}); }
+  // Support console (issue #39): mounted only when TITAN_SUPPORT_ROLE_IDS and TITAN_SUPPORT_GRANT_KEY are both set.
+  let adminHandler, supportHandler;
+  try { ({adminHandler,supportHandler}=createOperatorPlane({env,verifyToken,metrics,logger:auditLog,fetcher,flags:{registry:flagRegistry,store:flagStore},productRegistry,pool,linkKeySets})); }
   catch (e) { throw e; }
   // Service read endpoint: one verifier per product audience, each accepting only urn:titan-central:product:<product>.
   const readProducts=readConfigProducts(env);
@@ -84,7 +93,7 @@ export async function startCentralService({env=process.env, loadPg=()=>import('p
     registry:flagRegistry,store:flagStore,logger:auditLog,
   }) : undefined;
   const decisionConfig=readServiceDecisionConfig(env);
-  const serviceDecisionHandler=decisionConfig?createSkilledDecisionHandler({pool,...decisionConfig,logger:auditLog}):undefined;
+  const serviceDecisionHandler=decisionConfig?createSkilledDecisionHandler({pool,...decisionConfig,audit:createAccessAuditEmitter({write:(line)=>process.stderr.write(`${line}\n`)})}):undefined;
   let configEvaluationHandler, port;
   try {
     port=centralListenPort(env);
@@ -101,10 +110,15 @@ export async function startCentralService({env=process.env, loadPg=()=>import('p
     sharedPool=canonical.sharedPool;
     nameProvider=canonical.getCompanyName;
   }
-  browserRouter=createBrowserRouter({env,pool,getCompanyName:nameProvider,fetcher,logger:auditLog});
-  // Global logout (issue #6): off unless TITAN_GLOBAL_LOGOUT_ENABLED=1. No app session loader exists yet, so an enabled gate fails startup here.
-  const globalLogout=createGlobalLogoutMount({env,pool,authenticateSession:undefined,logger:auditLog});
-  const centralHandler=createCentralHandler({pool,verifyToken,issuer:TITAN_OIDC_ISSUER,audiences,adminHandler:adminHandler??undefined,configHandler,configEvaluationHandler,serviceDecisionHandler,globalLogoutHandler:globalLogout?.logoutHandler,logoutLandingHandler:globalLogout?.landingHandler,logger:auditLog});
+  // Global logout (issue #6): off unless TITAN_GLOBAL_LOGOUT_ENABLED=1. When on, the sealed ID token vault is built here.
+  // createIdTokenVault throws without a valid TITAN_OIDC_STATE_KEY, so an enabled gate with no key fails startup (fail closed).
+  const logoutVault=readGlobalLogoutGate(env)?createIdTokenVault({applicationId:'central',env}):null;
+  browserRouter=createBrowserRouter({env,pool,getCompanyName:nameProvider,fetcher,logger:auditLog,...(logoutVault?{idTokenVault:logoutVault}:{})});
+  const logoutSessions=logoutVault?createCentralSessionManager({store:createPostgresCentralSessionStore({pool}),idTokenVault:logoutVault}):null;
+  const authenticateSession=logoutVault?createLogoutSessionAuthenticator({applicationId:'central',vault:logoutVault,
+    loadSession:createCentralLogoutLoader({sessionManager:logoutSessions,vault:logoutVault})}):undefined;
+  const globalLogout=createGlobalLogoutMount({env,pool,authenticateSession,centralSessions:logoutSessions,logger:auditLog});
+  const centralHandler=createCentralHandler({pool,verifyToken,issuer:TITAN_OIDC_ISSUER,audiences,adminHandler:adminHandler??undefined,supportHandler:supportHandler??undefined,configHandler,configEvaluationHandler,serviceDecisionHandler,globalLogoutHandler:globalLogout?.logoutHandler,logoutLandingHandler:globalLogout?.landingHandler,logger:auditLog});
   const handler=async (req,res)=>{
     res.on('finish',()=>{try{metrics.observeResponse(res.statusCode);}catch{/* ignore */}});
     if (req.method==='GET' && pathnameOf(req)==='/metrics') return serveMetrics(req,res,metrics);

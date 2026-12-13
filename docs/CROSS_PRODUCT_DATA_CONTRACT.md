@@ -1,7 +1,12 @@
 # Cross-product data contract
 
-Status: contract document only. It records ownership, identifiers and sync direction for shared entities. It adds no
-runtime behaviour, no database table and no new event type. Refs #103.
+Status: contract document and versioned schemas. It records ownership, identifiers and sync direction for shared
+entities. It adds no runtime behaviour, no database table and no accepted event type. Refs #103.
+
+Machine-readable form: `contracts/cross-product/v1/` (VERSION 1.0.0). `catalogue.json` lists each entity, and one
+`<entity>.v1.schema.json` per entity with an event. The booking schema matches the live Scheduled registry. The other
+schemas are `draft` and are not in the outbox registry. Checks: `packages/control-plane/test/cross-product-contract.test.mjs`
+with the checker in `tools/cross-product-contract/validate.mjs`.
 
 Scope: Titan Central, Sorted, Supercharged, Scheduled and LMS (`Masterleeaus/Skilled`). Each product stays the
 authority for its own records. Central coordinates tenancy, identity, access and handoff events.
@@ -57,7 +62,8 @@ returns not-found or forbidden, and the reference is not stored.
 
 ## Not verified here
 
-- No automated test covers this document. The tests for tenant-safe references belong with each product's adapter
-  (`docs/integration/` and product issues), not in this file.
+- The schema test covers shape, identifiers, forbidden tenant and personal-data keys, and the booking registry match.
+  Tenant-safe references are checked with the shared `checkTenantReference` rule. Each product's own request path
+  still needs its own tests in its repository (`docs/integration/` and product issues).
 - The owners marked **to confirm** are not checked against the Sorted, Supercharged or LMS repositories from this change.
 - Links from each product's integration issue to this document are not added here. They are made in those repositories.

@@ -1,0 +1,9 @@
+{
+  "contract": "titan-central.vectors",
+  "contract_version": "1.0.0",
+  "files": {
+    "VERSION": "59854984853104df5c353e2f681a15fc7924742f9a2e468c29af248dce45ce03",
+    "link-assertion.json": "1c904c71f1b0efdbd76b931abef1d253f4d95f8fbf36811fc6df74027a8163ad",
+    "service-decision.json": "1672c4e88da989fd5d9f2b43f62cd14fa2f32017c5d993b8a26607ffcb5fdedd"
+  }
+}

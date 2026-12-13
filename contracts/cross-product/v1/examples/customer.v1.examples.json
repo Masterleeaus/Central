@@ -1,0 +1,26 @@
+{
+  "schema": "customer.v1.schema.json",
+  "valid": [
+    {
+      "name": "customer created",
+      "payload": { "customerRef": "cust-0001", "changeKind": "created", "occurredAt": "2026-11-15T12:00:00.000Z" }
+    }
+  ],
+  "invalid": [
+    {
+      "name": "change kind not in enum",
+      "reason": "changeKind must be created, updated or archived",
+      "payload": { "customerRef": "cust-0001", "changeKind": "deleted", "occurredAt": "2026-11-15T12:00:00.000Z" }
+    },
+    {
+      "name": "reference with a space",
+      "reason": "customerRef must match the opaque reference pattern",
+      "payload": { "customerRef": "cust 0001", "changeKind": "created", "occurredAt": "2026-11-15T12:00:00.000Z" }
+    },
+    {
+      "name": "personal data key present",
+      "reason": "email is a forbidden key",
+      "payload": { "customerRef": "cust-0001", "changeKind": "created", "occurredAt": "2026-11-15T12:00:00.000Z", "email": "a@example.com" }
+    }
+  ]
+}

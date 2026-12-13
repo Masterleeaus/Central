@@ -10,7 +10,7 @@ import {createCentralCompanyAuthority} from './central-company-authority.mjs';
 import {createCentralSelectionHttp} from './central-selection-http.mjs';
 import {createPostgresCompanySelectionStore} from './central-selection-pg.mjs';
 
-export function createCentralSignInService({pool,sessions,issuer,clientId,clientSecret,redirectUri,
+export function createCentralSignInService({pool,sessions,issuer,clientId,clientSecret,redirectUri,redirectCheck,
   verifyIdToken,listEligibleCompanies,recheckCompany,listOrganisations,getCompanyName,fetcher,stateStore,selectionStore,sealer,clock,
   enableCompanySelection=false,
   allowInsecureLocalhost=false,logger,activityRecorder=null}={}){
@@ -25,7 +25,8 @@ export function createCentralSignInService({pool,sessions,issuer,clientId,client
     !(redirect.protocol==='https:'||(allowInsecureLocalhost&&redirect.protocol==='http:'&&redirect.hostname==='localhost')))
     throw new TypeError('Central redirect URI must match exact callback path');
   const store=stateStore??createCentralOidcStateStore({pool,...(sealer?{sealer}:{}),...(clock?{clock}:{})});
-  const oidcLogin=createOidcLogin({issuer,clientId,clientSecret,redirectUri,
+  // redirectCheck is required by createOidcLogin: without a registered-callback check this service does not start.
+  const oidcLogin=createOidcLogin({issuer,clientId,clientSecret,redirectUri,redirectCheck,
     loginStore:store,verifyIdToken,allowInsecureLocalhost,
     ...(fetcher?{fetcher}:{}),...(clock?{clock}:{})});
   const authority=builtinAuthority?createCentralCompanyAuthority({pool,issuer,getCompanyName}):null;

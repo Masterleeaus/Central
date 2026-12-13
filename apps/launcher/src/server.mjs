@@ -10,6 +10,15 @@ import { createSessionExchangeResolver } from './session-exchange.mjs';
  */
 export const noSessionResolver = async () => null;
 
+/**
+ * The stub (signed out) unless config.sessionExchange is true, in which case the Central exchange resolver is used.
+ * Only this switch replaces the stub; the exchange itself is covered in session-exchange.test.mjs.
+ */
+export function selectSessionResolver(config, fetchImpl) {
+  if (!config.sessionExchange) return noSessionResolver;
+  return createSessionExchangeResolver({ centralOrigin: config.centralOrigin, timeoutMs: config.timeoutMs, fetchImpl });
+}
+
 export function createLauncherServer({ config, resolveSession = noSessionResolver, fetchImpl, logger }) {
   return createServer(createLauncherHandler({ config, resolveSession, fetchImpl, logger }));
 }
@@ -20,12 +29,9 @@ if (isEntrypoint) {
   const config = loadConfigFile(configPath);
   const port = Number(process.env.PORT ?? 3100);
   const host = process.env.HOST ?? '127.0.0.1';
-  const resolveSession = config.sessionExchange
-    ? createSessionExchangeResolver({ centralOrigin: config.centralOrigin, timeoutMs: config.timeoutMs })
-    : undefined;
   const server = createLauncherServer({
     config,
-    resolveSession,
+    resolveSession: selectSessionResolver(config),
     logger: (event, fields) => console.log(JSON.stringify({ event, ...fields })),
   });
   server.listen(port, host, () => console.log(JSON.stringify({ event: 'listening', host, port })));

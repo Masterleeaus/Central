@@ -30,7 +30,7 @@ test('issuance calls locked authority function with bound digest, subject, compa
 test('find maps PostgreSQL rows to session manager record',async()=>{
   const ctx=setup({rows:[{logto_subject:'issuer|sub',organisation_id:ID,expires_at:new Date('2027-01-01T00:00:00Z')}]});
   const record=await ctx.store.find(DIGEST);
-  assert.deepEqual(record,{identityId:'issuer|sub',companyId:ID,expiresAt:Date.parse('2027-01-01T00:00:00Z')});
+  assert.deepEqual(record,{identityId:'issuer|sub',companyId:ID,expiresAt:Date.parse('2027-01-01T00:00:00Z'),sealedIdToken:null});
   assert.deepEqual(ctx.calls.find(x=>x.sql.startsWith('SELECT logto_subject')).values,[DIGEST]);
 });
 test('missing records return null, deletion reports whether it consumed a row',async()=>{
@@ -80,4 +80,38 @@ test('malformed session rows fail closed even when PostgreSQL returns them',asyn
   const ctx=setup({rows:[row]});
   assert.equal(await ctx.store.find(DIGEST),null);
  }
+});
+test('sealed ID token is written once, column-scoped, in the same transaction as the authorised insert',async()=>{
+  const ctx=setup({rows:[{token_digest:DIGEST}]});
+  await ctx.store.insert({digest:DIGEST,identityId:'issuer|sub',companyId:ID,expiresAt:Date.now()+60000,sealedIdToken:'v1.sealed-value'});
+  const update=ctx.calls.find(x=>x.sql.startsWith('UPDATE titan.central_browser_sessions SET sealed_id_token'));
+  assert.ok(update);
+  assert.match(update.sql,/sealed_id_token IS NULL/);
+  assert.deepEqual(update.values,[DIGEST,'v1.sealed-value']);
+  assert.equal(ctx.calls.at(-1).sql,'COMMIT');
+});
+test('a sealed token that is not confirmed rolls back the whole issuance',async()=>{
+  const ctx=setup({rows:[{token_digest:DIGEST}]});
+  const original=ctx.calls;
+  // Insert confirmed, but the UPDATE returns no row.
+  const client={async query(sql,values){original.push({sql,values});
+    if(sql.startsWith('UPDATE'))return {rows:[]};
+    return {rows:sql.includes('central_issue_browser_session')?[{token_digest:DIGEST}]:[]};},release(){}};
+  const store=createPostgresCentralSessionStore({pool:{connect:async()=>client}});
+  await assert.rejects(store.insert({digest:DIGEST,identityId:'issuer|sub',companyId:ID,expiresAt:Date.now()+60000,sealedIdToken:'v1.x'}),/sealed id token not confirmed/);
+  assert.ok(original.some(x=>x.sql==='ROLLBACK'));
+});
+test('invalid sealed values are refused before SQL',async()=>{
+  const ctx=setup();
+  await assert.rejects(ctx.store.insert({digest:DIGEST,identityId:'subject',companyId:ID,expiresAt:Date.now()+1000,sealedIdToken:''}),TypeError);
+  await assert.rejects(ctx.store.insert({digest:DIGEST,identityId:'subject',companyId:ID,expiresAt:Date.now()+1000,sealedIdToken:'x'.repeat(40000)}),TypeError);
+  assert.equal(ctx.calls.length,0);
+});
+test('listOrganisations returns live company ids for one subject through the session role',async()=>{
+  const ctx=setup({rows:[{organisation_id:ID},{organisation_id:'00000000-0000-4000-8000-000000000002'}]});
+  assert.deepEqual(await ctx.store.listOrganisations('issuer|sub'),[ID,'00000000-0000-4000-8000-000000000002']);
+  const query=ctx.calls.find(x=>x.sql.includes('DISTINCT organisation_id'));
+  assert.match(query.sql,/expires_at > now\(\)/);
+  assert.deepEqual(query.values,['issuer|sub']);
+  await assert.rejects(ctx.store.listOrganisations('bad\x00subject'),TypeError);
 });

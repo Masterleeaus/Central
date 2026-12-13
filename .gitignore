@@ -7,3 +7,6 @@ node_modules/
 *.key
 __pycache__/
 *.py[cod]
+
+# Symlink or install dir at repo root; never commit it
+/node_modules

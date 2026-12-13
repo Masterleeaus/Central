@@ -21,10 +21,23 @@ function scripted(handler = () => ({ rows: [], rowCount: 1 })) {
 }
 const insertCount = (calls) => calls.filter(([q]) => q.includes('INSERT INTO titan.activity_events')).length;
 
-test('scheduled is an accepted activity source product, matching migration 0029', () => {
+test('scheduled is an accepted activity source product, matching migration 0030', () => {
  const e = prepareActivityEvent({ ...base, sourceProduct: 'scheduled' });
  assert.equal(e.sourceProduct, 'scheduled');
  assert.throws(() => prepareActivityEvent({ ...base, sourceProduct: 'desk' }), /invalid activity source product/);
+});
+
+test('the source products the code accepts are exactly the latest source_product CHECK in the migrations', async () => {
+ const { readFileSync } = await import('node:fs');
+ const sql = readFileSync(new URL('../../../migrations/0030_activity_events_scheduled_source.sql', import.meta.url), 'utf8');
+ const check = sql.match(/source_product IN \(([^)]*)\)/);
+ assert.ok(check, 'migration 0030 declares the source_product CHECK');
+ const enforced = check[1].split(',').map((s) => s.trim().replace(/^'|'$/g, '')).sort();
+ const accepted = ['sorted', 'supercharged', 'lms', 'central', 'scheduled'];
+ assert.deepEqual(enforced, [...accepted].sort());
+ for (const source of accepted) {
+  assert.equal(prepareActivityEvent({ ...base, sourceProduct: source }).sourceProduct, source);
+ }
 });
 
 test('valid event is prepared with stripped personal keys reported by name', () => {

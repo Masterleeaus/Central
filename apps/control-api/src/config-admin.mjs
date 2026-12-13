@@ -3,10 +3,10 @@
  * token and the Logto operator authority. The actor recorded in history is the verified operator subject;
  * no actor, requester or reason-of-record field is accepted from the body. */
 import { FlagError, changeFlag, rollbackFlag } from '../../../packages/control-plane/dist/feature-flags.js';
+import { isObject } from './shared-helpers.mjs';
 
 export const FLAG_CHANGE_PATH = '/v1/admin/flags/change';
 
-const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const uuid = v => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const revision = v => Number.isSafeInteger(v) && v >= 0;
 const text = (v, max) => typeof v === 'string' && v.trim().length >= 1 && v.length <= max;

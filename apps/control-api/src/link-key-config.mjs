@@ -9,6 +9,7 @@
  */
 import { readFileSync } from 'node:fs';
 import { LINK_ASSERTION_MAX_KEYS_PER_PRODUCT, LinkAssertionVerifier, PRODUCT_IDS } from '../../../packages/control-plane/dist/index.js';
+import { present, isObject } from './shared-helpers.mjs';
 
 export const LINK_KEYS_FILE_VAR = 'TITAN_LINK_KEYS_FILE';
 export const LINK_KEYS_JSON_VAR = 'TITAN_LINK_KEYS_JSON';
@@ -19,8 +20,6 @@ const RFC3339 = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d
 const SET_FIELDS = ['productId', 'keys'];
 const KEY_FIELDS = ['kid', 'alg', 'jwk', 'notBefore', 'notAfter'];
 const JWK_FIELDS = ['kty', 'crv', 'x'];
-const present = v => v !== undefined && v !== '';
-const isObject = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 
 /** Returns the validated key sets, or null when neither variable is set. Throws on any malformed setting. */
 export function readLinkKeySets(env, { readFile = path => readFileSync(path, 'utf8') } = {}) {

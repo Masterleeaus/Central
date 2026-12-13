@@ -131,3 +131,10 @@ test('construction refuses an unknown app, a missing vault or a missing loader',
   assert.throws(()=>createLogoutSessionAuthenticator({applicationId:'desk',vault:null,loadSession:async()=>null}),TypeError);
   assert.throws(()=>createLogoutSessionAuthenticator({applicationId:'desk',vault:vault()}),TypeError);
 });
+
+// Issue #6: the Central browser session uses its own application id for the sealed ID token.
+test('central is a valid vault application and its seal is bound to the central app',()=>{
+  const sealed=vault('central').seal({idToken:TOKEN,sessionId:SID,subject:SUB});
+  assert.equal(vault('central').open({sealed,sessionId:SID,subject:SUB}),TOKEN);
+  assert.throws(()=>vault('desk').open({sealed,sessionId:SID,subject:SUB}));
+});

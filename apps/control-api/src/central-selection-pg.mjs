@@ -2,14 +2,16 @@
  * and selected company choices are authenticated/encrypted at rest. A digest
  * of the random one-use state is the only database lookup key.
  */
-import {createHash} from 'node:crypto';
 import {createStateSealerFromEnv} from './oidc-state-crypto.mjs';
+import { digest } from './shared-helpers.mjs';
 
 const TOKEN=/^[A-Za-z0-9_-]{43}$/;
 const HASH=/^[0-9a-f]{64}$/;
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const digest=value=>createHash('sha256').update(value).digest('hex');
 const SUBJECT=/^[^\s\x00-\x1f\x7f]{1,256}$/u;
+const MAX_ID_TOKEN=16384;
+// Optional sign-in ID token (issue #6). Sealed inside the existing sealed_company_ids value; no new column.
+const validIdToken=value=>value===undefined||value===null||(typeof value==='string'&&value.length>=1&&value.length<=MAX_ID_TOKEN);
 const validIssuer=value=>{try{const x=new URL(value);return x.protocol==='https:'&&!x.username&&!x.password&&!x.search&&!x.hash&&(x.href===value||(x.pathname==='/'&&x.origin===value));}catch{return false;}};
 const aad=(stateDigest,field)=>'central_company_selection|'+stateDigest+'|'+field;
 async function transaction(pool,task){
@@ -38,11 +40,11 @@ export function createPostgresCompanySelectionStore({pool,sealer=createStateSeal
         record.organisationIds.length>128||!record.organisationIds.every(id=>typeof id==='string'&&UUID.test(id))||
         new Set(record.organisationIds).size!==record.organisationIds.length||
         !Number.isSafeInteger(record.expiresAt)||record.expiresAt<=clock()||
-        record.expiresAt>clock()+600000)throw new TypeError('invalid selection state');
+        record.expiresAt>clock()+600000||!validIdToken(record.idToken))throw new TypeError('invalid selection state');
       const key=digest(state);
       const sealedIssuer=sealer.seal(record.issuer,aad(key,'issuer'));
       const sealedSubject=sealer.seal(record.subject,aad(key,'subject'));
-      const sealedIds=sealer.seal(JSON.stringify(record.organisationIds),aad(key,'companies'));
+      const sealedIds=sealer.seal(JSON.stringify({organisationIds:record.organisationIds,idToken:record.idToken??null}),aad(key,'companies'));
       await transaction(pool,async client=>{
         const result=await client.query(
           'INSERT INTO titan.central_company_selection_states (state_digest,binding_hash,sealed_issuer,sealed_subject,sealed_company_ids,expires_at) VALUES ($1,$2,$3,$4,$5,to_timestamp($6::double precision / 1000)) RETURNING state_digest',
@@ -62,12 +64,15 @@ export function createPostgresCompanySelectionStore({pool,sealer=createStateSeal
           const row=result.rows[0];
           const issuer=sealer.open(row.sealed_issuer,aad(key,'issuer'));
           const subject=sealer.open(row.sealed_subject,aad(key,'subject'));
-          const organisationIds=JSON.parse(sealer.open(row.sealed_company_ids,aad(key,'companies')));
-          if(!validIssuer(issuer)||!SUBJECT.test(subject))return null;
+          const decoded=JSON.parse(sealer.open(row.sealed_company_ids,aad(key,'companies')));
+          // Rows written before issue #6 hold a bare array and carry no ID token.
+          const organisationIds=Array.isArray(decoded)?decoded:decoded?.organisationIds;
+          const idToken=Array.isArray(decoded)?null:(decoded?.idToken??null);
+          if(!validIssuer(issuer)||!SUBJECT.test(subject)||!validIdToken(idToken))return null;
           if(!Array.isArray(organisationIds)||organisationIds.length===0||organisationIds.length>128||
             !organisationIds.every(id=>typeof id==='string'&&UUID.test(id))||
             new Set(organisationIds).size!==organisationIds.length||!HASH.test(row.binding_hash))return null;
-          return {issuer,subject,organisationIds,bindingHash:row.binding_hash,expiresAt:new Date(row.expires_at).getTime()};
+          return {issuer,subject,organisationIds,...(idToken!==null?{idToken}:{}),bindingHash:row.binding_hash,expiresAt:new Date(row.expires_at).getTime()};
         }catch{return null;}
       });
     },

@@ -4,6 +4,7 @@
  * Each runner throws on the first mismatch. Nothing here reads a secret or a real key.
  */
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { once } from 'node:events';
@@ -13,6 +14,19 @@ import { createSkilledDecisionHandler } from '../../apps/control-api/src/service
 export const VECTOR_DIR = new URL('../../contracts/vectors/v1/', import.meta.url);
 
 const readVectorText = (name) => readFileSync(new URL(name, VECTOR_DIR), 'utf8');
+
+/** Files that make up one vector set. The manifest lists their SHA-256 digests, which product CI pins. */
+export const VECTOR_FILES = ['VERSION', 'link-assertion.json', 'service-decision.json'];
+
+/** Returns { contract_version, files: { name: sha256 } } for the vector files currently in VECTOR_DIR. */
+export function buildVectorManifest() {
+  const version = readVectorText('VERSION').trim();
+  const files = {};
+  for (const name of VECTOR_FILES) {
+    files[name] = createHash('sha256').update(readFileSync(new URL(name, VECTOR_DIR))).digest('hex');
+  }
+  return { contract: 'titan-central.vectors', contract_version: version, files };
+}
 
 /** Loads VERSION, link-assertion.json and service-decision.json, and checks they agree on the contract version. */
 export function loadVectorSet() {

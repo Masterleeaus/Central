@@ -15,6 +15,7 @@
 import { pathToFileURL } from 'node:url';
 import { createPublisher, createHttpPublishTransport, assertTenantId, resolveRouteKeys } from '../../../packages/control-plane/dist/index.js';
 import { insecureLocalhostAllowed } from './endpoint-policy.mjs';
+import { present } from './shared-helpers.mjs';
 
 const ENV_NAME = /^[A-Z][A-Z0-9_]{2,127}$/;
 const UUID_LIKE = /^[0-9a-fA-F-]{36}$/;
@@ -27,7 +28,6 @@ const ENV_FOR = {
   pollIntervalMs: 'TITAN_OUTBOX_POLL_INTERVAL_MS', batchSize: 'TITAN_OUTBOX_BATCH_SIZE', maxAttempts: 'TITAN_OUTBOX_MAX_ATTEMPTS',
   requestTimeoutMs: 'TITAN_OUTBOX_REQUEST_TIMEOUT_MS', shutdownTimeoutMs: 'TITAN_OUTBOX_SHUTDOWN_TIMEOUT_MS',
 };
-const present = (v) => v !== undefined && v !== '';
 
 function intSetting(env, key) {
   const name = ENV_FOR[key];
@@ -131,7 +131,7 @@ export function interruptibleSleep(ms, signal) {
 }
 
 /** Builds the publisher from configuration. loadPg and fetch are injectable for tests. */
-export async function buildOutboxWorker({ env = process.env, loadPg = () => import('pg'), fetch: fetchImpl, log = () => {} } = {}) {
+async function buildOutboxWorker({ env = process.env, loadPg = () => import('pg'), fetch: fetchImpl, log = () => {} } = {}) {
   const config = readOutboxWorkerConfig(env);
   const { Pool } = await loadPg();
   const pool = new Pool({ connectionString: config.databaseUrl, max: 2, connectionTimeoutMillis: 3000, idleTimeoutMillis: 10000, application_name: 'titan-outbox-worker' });

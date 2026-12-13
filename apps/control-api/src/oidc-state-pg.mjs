@@ -5,11 +5,10 @@
  * Every statement runs in its own transaction as titan_trusted_writer (role-transaction.mjs);
  * the login role has no privilege on titan_oidc_login_states itself (migrations 0007 and 0009).
  * pruneExpired removes rows whose TTL has passed; schedule it under a minimal DB role. */
-import {createHash} from 'node:crypto';
 import {createStateSealerFromEnv} from './oidc-state-crypto.mjs';
 import {withRoleTransaction} from './role-transaction.mjs';
+import { digest } from './shared-helpers.mjs';
 const WRITER='titan_trusted_writer';
-const digest = value => createHash('sha256').update(value).digest('hex');
 const valid = value => typeof value==='string' && /^[A-Za-z0-9_-]{32,256}$/.test(value);
 const aadFor = (applicationId, stateDigest, field) => `titan_oidc_login_states|${applicationId}|${stateDigest}|${field}`;
 export function createPostgresOidcStateStore({pool,applicationId,clock=()=>Date.now(),sealer=createStateSealerFromEnv(),role=WRITER}={}) {

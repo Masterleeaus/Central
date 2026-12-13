@@ -19,6 +19,9 @@ Config keys:
                         app_adapter_implemented; a missing 'scheduled' entry fails the gate.
   provisioned_hostnames hostnames that exist on the server; every hostname in
                         oidc_origin, central_origin and blocking app origins must be listed.
+                        Each entry must be a real, unique hostname, not a placeholder such as
+                        *.example.com or *.test, and no entry may be a parent domain of another
+                        (check_hostnames, issue #106).
   live_app_dirs         app name -> directory name under --live.
 """
 from __future__ import annotations
@@ -54,7 +57,31 @@ def validate_route(route: str) -> bool:
 
 
 def validate_hostname(value) -> bool:
-    return isinstance(value,str) and len(value)<=253 and bool(_HOST_RE.match(value))
+    if not (isinstance(value,str) and len(value)<=253 and bool(_HOST_RE.match(value))): return False
+    return any(c.isalpha() for c in value.rsplit('.',1)[-1])  # an all-digit last label is an IP address, not a hostname
+
+
+_RESERVED_LABELS = ('example','invalid','localhost','test')  # RFC 2606 / RFC 6761 placeholder names
+
+
+def check_hostnames(hosts: list) -> list:
+    """Issues for the provisioned hostname set (issue #106). Empty list means the set is usable.
+
+    - a duplicate hostname is listed twice;
+    - a placeholder (RFC 2606 / 6761 names such as example.com or *.test) is not a real product host;
+    - a hostname that is a parent domain of another one would let a Domain cookie set on the parent
+      reach the child, so each product must have its own hostname with no parent entry in the list.
+    """
+    issues=[]
+    if len(set(hosts))!=len(hosts): issues.append('duplicate_provisioned_hostname')
+    for h in set(hosts):
+        labels=h.split('.')
+        if labels[-1] in _RESERVED_LABELS or (len(labels)>=2 and labels[-2]=='example'):
+            issues.append('placeholder_hostname:'+h)
+    for parent in set(hosts):
+        if any(other!=parent and other.endswith('.'+parent) for other in hosts):
+            issues.append('hostname_parent_shares_cookies:'+parent)
+    return sorted(set(issues))
 
 
 def validate_dirname(value) -> bool:
@@ -90,6 +117,8 @@ def assess(config: dict, root: Path | None = None, live: Path | None = None, ups
     if not isinstance(hosts,list) or not all(validate_hostname(h) for h in hosts):
         issues.append('invalid_provisioned_hostnames')
         hosts=[]
+    else:
+        issues.extend(check_hostnames(hosts))
     named={'oidc_origin':config.get('oidc_origin'),'central_origin':config.get('central_origin')}
     if isinstance(origins,dict):
         for app in blocking: named['app_origins.'+app]=origins.get(app)
