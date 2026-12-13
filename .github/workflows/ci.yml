@@ -67,6 +67,16 @@ jobs:
       # booking and event contract can change with CI green (issue #144).
       - name: Scheduled conformance tests
         run: npm run test:conformance
+      # Product CI downloads this artifact and pins the digests in MANIFEST.json (issue #105).
+      - name: Publish contract test vectors
+        uses: actions/upload-artifact@v4 # major-version pin only
+        with:
+          name: central-contract-vectors-v1
+          path: contracts/vectors/v1/
+          if-no-files-found: error
+      # The Logto setup tool that the go-live runbook uses (deploy/GO_LIVE.md).
+      - name: Logto provisioning tool tests
+        run: npm run test:logto-provision
 
       - name: Python tests (deploy)
         run: python3 -m unittest discover -s deploy/tests -p 'test_*.py' -v

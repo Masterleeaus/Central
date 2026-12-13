@@ -126,7 +126,7 @@ export async function startCentralService({env=process.env, loadPg=()=>import('p
     return centralHandler(req,res);
   };
   // Expired login-state rows are pruned on a timer (issue #11). Stopped by runtime.close on shutdown or failed startup.
-  oidcStatePruner=startOidcStatePruning({pool,onError:error=>auditLog('oidc_state_prune_failed',{message:error?.message??String(error)})});
+  oidcStatePruner=startOidcStatePruning({pool,onError:error=>auditLog('oidc_state_prune_failed',{error_class:typeof error?.name==='string'?error.name.slice(0,64):'Error',sqlstate:typeof error?.code==='string'&&/^[0-9A-Z]{5}$/.test(error.code)?error.code:undefined})});
   const server=createServer(handler);
   server.maxConnections=128;
   server.requestTimeout=15000;

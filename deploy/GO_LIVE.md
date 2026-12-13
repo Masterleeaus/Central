@@ -178,6 +178,24 @@ scp /etc/titan-central/logto/supercharged.env root@SUPERCHARGED_SERVER:/root/cen
 Never paste these files into chat, email, tickets or a repository. The per-app steps, including the Front Desk
 WordPress plugin, are in [Connect your apps](../docs/CONNECT_YOUR_APPS.md).
 
+## Changing an app secret later (issue #99)
+
+Every sign-in app and service client has a secret that Logto keeps. Change one when a person who had it leaves, when it
+may have been seen, or once a year. Logto lets an application hold two secrets at once, so nothing goes offline:
+
+1. [admin] In the Logto console, open **Applications**, then the app (for example `Supercharged service client`), then
+   **App secrets**. Add a new secret and set an expiry date, for example one year ahead. Copy it once.
+2. [root] On that app's own server, put the new value in its settings (for a service client
+   `TITAN_SERVICE_CLIENT_SECRET` or `CENTRAL_SERVICE_CLIENT_SECRET`, for a sign-in app `TITAN_OIDC_CLIENT_SECRET` or
+   `CENTRAL_OIDC_CLIENT_SECRET`; for Central's own page `TITAN_CENTRAL_BROWSER_CLIENT_SECRET` in
+   `/etc/titan-central/central.env`), then restart that app.
+3. [admin] Sign in, or for a service client wait for its next call, and check that it works. Then delete the old secret
+   in **App secrets**.
+
+Put the expiry date in your calendar a month ahead, because an app whose only secret has expired stops signing in. A
+token issued to one product is refused by every other product's audience check (`urn:titan-central:product:<id>`), so a
+leaked service secret reaches one product only; change it anyway.
+
 ## If something goes wrong
 
 - Logto entries: the tool never deletes anything. To start an app over, delete it in the Logto console and run

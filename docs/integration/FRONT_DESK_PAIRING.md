@@ -7,13 +7,11 @@ Code: `apps/control-api/src/front-desk-pairing.mjs` (handler and in-memory store
 store, migration `migrations/0031_front_desk_sites.sql`). Tests: `apps/control-api/test/front-desk-pairing*.test.mjs`.
 Identity rules: `FRONT_DESK_COMPANY_IDENTITY_MAPPING.md` (issue #186).
 
-## Contract conflict (owner decision needed)
+## Contract (settled 2026-12-09)
 
-The issue text uses `central-pairing/1` with the per-site secret in the pairing response (Design A, 2026-11-25). The Front Desk
-plugin on its `main` branch (`docs/CENTRAL-COMPANY-PAIRING.md`, owner decision on #451) uses `central-pairing/1`, body
-`{contract, site, nonce, code}`, eight signed response fields, and no secret in the response. The plugin refuses any
-response field named `secret`. The two cannot both be right. This build follows the issue text. Until the owner picks
-one, a live exchange against the plugin on `main` will be refused.
+The owner settled the contract on 2026-12-09, and PR #191 merged it on 2026-12-13: `central-pairing/1`, body
+`{contract, site, nonce, code}`, and no secret in the response, matching the Front Desk plugin on `main`. PR #190, which
+used `tzfd-pair/1` and returned the secret, was closed in favour of it.
 
 ## POST /api/tzfd/pair
 
@@ -47,10 +45,11 @@ Behaviour:
 - Codes are minted by `mintPairingCode` for one business account (`organisation_id`), valid for 15 minutes by default
   (60 s to 24 h allowed). Only the SHA-256 of a code is stored. The code is single use: completion marks it consumed in
   the same transaction that writes the site.
-- A new pairing creates the site binding, or rotates the secret when the site is already bound to the same company. A
-  revoked site may be paired again. A site bound to another company is refused until the owner disconnects it.
-- The secret is returned once. Only its SHA-256 is stored. Logs record the outcome and the decision, never the code or
-  the secret.
+- Only a site the operator provisioned with `provisionSiteSecret` can be paired. Pairing binds that site to the company
+  and never creates, rotates or returns a secret. A revoked site is refused. A site bound to another company is refused
+  until the owner disconnects it.
+- The secret is shown once, by `provisionSiteSecret`, to the operator. Only its SHA-256 is stored. Logs record the
+  outcome and the decision, never the code or the secret.
 - `feature_endpoint` must be `https`, with no credentials, query or fragment. The handler will not start otherwise.
   The path is not decided: `superchargedat.work` is the host in the issue, and the path is an open owner item.
 
