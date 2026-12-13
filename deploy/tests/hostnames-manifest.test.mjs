@@ -22,6 +22,7 @@ function isValidDnsName(host) {
 
 const products = manifest.products;
 const retired = manifest.retired;
+const pending = manifest.pending ?? [];
 
 test('manifest has products with the required fields', () => {
   assert.ok(Array.isArray(products) && products.length > 0);
@@ -45,8 +46,17 @@ test('every retired host is valid DNS syntax', () => {
   }
 });
 
+test('pending products have status pending and no invented host', () => {
+  for (const p of pending) {
+    assert.equal(typeof p.product, 'string', JSON.stringify(p));
+    assert.equal(p.status, 'pending', `${p.product} status`);
+    assert.equal(Object.hasOwn(p, 'host'), false, `${p.product} must not carry a host until the owner decides one`);
+  }
+  assert.deepEqual(pending.map((p) => p.product).sort(), ['solo', 'synced']);
+});
+
 test('product ids are unique', () => {
-  const ids = products.map((p) => p.product);
+  const ids = [...products, ...pending].map((p) => p.product);
   assert.equal(new Set(ids).size, ids.length, ids.join(', '));
 });
 

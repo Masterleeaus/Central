@@ -26,7 +26,7 @@ const codeOf = fn => { try { fn(); return undefined; } catch (e) { return e; } }
 
 test('no product variables: empty registry, no origins, no error', () => {
   const reg = loadProductRegistry({});
-  assert.equal(reg.length, 4);
+  assert.equal(reg.length, 6);
   assert.ok(reg.every(p => p.serviceOrigin === null));
 });
 
@@ -34,7 +34,8 @@ test('all three origins with an allowlist attach to the canonical products', () 
   const reg = loadProductRegistry(FULL);
   const byId = Object.fromEntries(reg.map(p => [p.id, p.serviceOrigin]));
   // Scheduled remains optional and does not enter legacy-keyed OIDC plans.
-  assert.deepEqual(byId, { sorted: SORTED, supercharged: SUPER, lms: LMS, scheduled: null });
+  // Synced and Solo have no origin variable yet (added 2026-12-13, issue #35), so they stay without an origin.
+  assert.deepEqual(byId, { sorted: SORTED, supercharged: SUPER, lms: LMS, scheduled: null, synced: null, solo: null });
   assert.deepEqual({ ...originsForLegacyIds(reg) }, { field: SORTED, desk: SUPER, academy: LMS });
 });
 
@@ -55,7 +56,7 @@ test('Scheduled may be the only configured product origin while the legacy trio 
     TITAN_PRODUCT_TRUSTED_ORIGINS: SCHEDULED,
   });
   assert.deepEqual(Object.fromEntries(reg.map(p => [p.id, p.serviceOrigin])), {
-    sorted: null, supercharged: null, lms: null, scheduled: SCHEDULED,
+    sorted: null, supercharged: null, lms: null, scheduled: SCHEDULED, synced: null, solo: null,
   });
 });
 

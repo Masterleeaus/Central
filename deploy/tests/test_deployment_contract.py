@@ -13,8 +13,9 @@ MODES = contract['modes']
 
 
 class ProductSet(unittest.TestCase):
-    def test_five_products_are_declared(self):
-        self.assertEqual(sorted(PRODUCTS), ['central', 'lms', 'scheduled', 'sorted', 'supercharged'])
+    def test_seven_products_are_declared(self):
+        # synced and solo were added on 2026-12-13 with the owner's plans (issue #35).
+        self.assertEqual(sorted(PRODUCTS), ['central', 'lms', 'scheduled', 'solo', 'sorted', 'supercharged', 'synced'])
 
     def test_product_ids_match_the_registry_source(self):
         source = REGISTRY_TS.read_text(encoding='utf-8')
@@ -29,6 +30,8 @@ class ProductSet(unittest.TestCase):
         self.assertEqual(PRODUCTS['supercharged']['legacy_id'], 'desk')
         self.assertEqual(PRODUCTS['lms']['legacy_id'], 'academy')
         self.assertIsNone(PRODUCTS['scheduled']['legacy_id'])
+        self.assertIsNone(PRODUCTS['synced']['legacy_id'])
+        self.assertIsNone(PRODUCTS['solo']['legacy_id'])
 
 
 class Modes(unittest.TestCase):

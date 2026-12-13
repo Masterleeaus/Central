@@ -11,19 +11,27 @@ import type { ApplicationId } from './contracts.js';
  * are supplied by the operator through ProductOperatorConfig.
  */
 
-export const PRODUCT_IDS = ['sorted', 'supercharged', 'lms', 'scheduled'] as const;
+export const PRODUCT_IDS = ['sorted', 'supercharged', 'lms', 'scheduled', 'synced', 'solo'] as const;
 export type ProductId = (typeof PRODUCT_IDS)[number];
 
 /** Capabilities every product must declare for the draft contract. */
 export const REQUIRED_CAPABILITIES = ['health', 'version', 'tenant-link:verify'] as const;
 
-export type TenantKeyKind = 'sorted.account_id' | 'supercharged.company_account' | 'lms.companyRef' | 'scheduled.account_id';
+export type TenantKeyKind =
+  | 'sorted.account_id'
+  | 'supercharged.company_account'
+  | 'lms.companyRef'
+  | 'scheduled.account_id'
+  | 'synced.account_id'
+  | 'solo.account_id';
 
 const EXPECTED_TENANT_KEY: Readonly<Record<ProductId, TenantKeyKind>> = {
   sorted: 'sorted.account_id',
   supercharged: 'supercharged.company_account',
   lms: 'lms.companyRef',
   scheduled: 'scheduled.account_id',
+  synced: 'synced.account_id',
+  solo: 'solo.account_id',
 };
 
 /** Legacy application id -> canonical product id. The issue's ordering is field/desk/academy -> Sorted/Supercharged/LMS. */
@@ -45,7 +53,7 @@ export const LINK_APPLICATION_TO_PRODUCT: Readonly<Record<ApplicationId | 'sched
 };
 
 /** Canonical products that never had a legacy application id. They must declare legacyId null. */
-export const LEGACY_FREE_PRODUCTS: readonly ProductId[] = ['scheduled'];
+export const LEGACY_FREE_PRODUCTS: readonly ProductId[] = ['scheduled', 'synced', 'solo'];
 
 /** Canonical products that have a legacy application id (the products in LEGACY_TO_PRODUCT). */
 export const LEGACY_PRODUCT_IDS: readonly ProductId[] = PRODUCT_IDS.filter((id) => !LEGACY_FREE_PRODUCTS.includes(id));
@@ -61,7 +69,7 @@ export interface TenantKeyDefinition {
 
 export interface ProductDefinition {
   id: ProductId;
-  /** Legacy application id, or null for a product that never had one (scheduled). */
+  /** Legacy application id, or null for a product that never had one (scheduled, synced, solo). */
   legacyId: ApplicationId | null;
   displayName: string;
   /** GitHub repository identity. Informational only: it never grants access and never yields a service origin. */
@@ -126,6 +134,30 @@ export const PRODUCT_DEFINITIONS: readonly ProductDefinition[] = [
     contractVersion: '0.1.0-draft',
     capabilities: ['health', 'version', 'tenant-link:verify', 'bookings:read'],
     tenantKey: { kind: 'scheduled.account_id', field: 'account_id' },
+  },
+  {
+    // Added 2026-12-13 with the owner's plans (issue #35). ASSUMED: repository name Masterleeaus/Synced and the tenant
+    // key field account_id, both following the Scheduled precedent; neither is verified against the product repository.
+    id: 'synced',
+    legacyId: null,
+    displayName: 'Synced',
+    repository: { owner: 'Masterleeaus', name: 'Synced' },
+    audience: 'urn:titan-central:product:synced',
+    contractVersion: '0.1.0-draft',
+    capabilities: ['health', 'version', 'tenant-link:verify'],
+    tenantKey: { kind: 'synced.account_id', field: 'account_id' },
+  },
+  {
+    // Added 2026-12-13 with the owner's plans (issue #35). ASSUMED: repository name Masterleeaus/Solo and the tenant
+    // key field account_id, both following the Scheduled precedent; neither is verified against the product repository.
+    id: 'solo',
+    legacyId: null,
+    displayName: 'Solo',
+    repository: { owner: 'Masterleeaus', name: 'Solo' },
+    audience: 'urn:titan-central:product:solo',
+    contractVersion: '0.1.0-draft',
+    capabilities: ['health', 'version', 'tenant-link:verify'],
+    tenantKey: { kind: 'solo.account_id', field: 'account_id' },
   },
 ];
 

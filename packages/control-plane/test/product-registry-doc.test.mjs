@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { LEGACY_TO_PRODUCT, PRODUCT_DEFINITIONS } from '../dist/product-registry.js';
+import { LEGACY_FREE_PRODUCTS, LEGACY_TO_PRODUCT, PRODUCT_DEFINITIONS } from '../dist/product-registry.js';
 
 const doc = readFileSync(new URL('../../../docs/PRODUCT_REGISTRY.md', import.meta.url), 'utf8');
 const lines = doc.split('\n');
@@ -38,10 +38,10 @@ test('canonical products table has one row per registered product, in the same o
   });
 });
 
-test('legacy-to-canonical mapping table matches LEGACY_TO_PRODUCT, plus the Scheduled row with no legacy id', () => {
-  const documented = Object.fromEntries(legacyRows.map(([legacy, canonical]) => [legacy, canonical]));
-  assert.equal(documented.none, 'scheduled');
-  delete documented.none;
+test('legacy-to-canonical mapping table matches LEGACY_TO_PRODUCT, plus one row with no legacy id per legacy-free product', () => {
+  const none = legacyRows.filter(([legacy]) => legacy === 'none').map(([, canonical]) => canonical);
+  assert.deepEqual(none, [...LEGACY_FREE_PRODUCTS]);
+  const documented = Object.fromEntries(legacyRows.filter(([legacy]) => legacy !== 'none').map(([legacy, canonical]) => [legacy, canonical]));
   assert.deepEqual(documented, { ...LEGACY_TO_PRODUCT });
 });
 

@@ -33,6 +33,16 @@
       "role": "communications and agent workflows",
       "product_id": "supercharged",
       "legacy_id": "desk"
+    },
+    "synced": {
+      "role": "SyncedAt.Work; registered 2026-12-13 with the owner's plans (issue #35), role not yet documented here",
+      "product_id": "synced",
+      "legacy_id": null
+    },
+    "solo": {
+      "role": "SoloAt.Work; registered 2026-12-13 with the owner's plans (issue #35), role not yet documented here",
+      "product_id": "solo",
+      "legacy_id": null
     }
   },
   "tenant_namespace": {
@@ -42,7 +52,9 @@
       "sorted": "account_id",
       "supercharged": "company_account_id",
       "lms": "companyRef",
-      "scheduled": "account_id"
+      "scheduled": "account_id",
+      "synced": "account_id",
+      "solo": "account_id"
     },
     "note": "Legacy keys are assumptions until the owning product verifies them.",
     "mapping_table": "titan.application_company_links (company_id, application_id, local_company_id, status)",
@@ -162,6 +174,16 @@
         "version",
         "tenant-link:verify",
         "bookings:read"
+      ],
+      "synced": [
+        "health",
+        "version",
+        "tenant-link:verify"
+      ],
+      "solo": [
+        "health",
+        "version",
+        "tenant-link:verify"
       ]
     },
     "contract_version": "0.1.0-draft for every product (registry)",
@@ -251,13 +273,16 @@
       "supercharged"
     ],
     "per_product_templates_missing": [],
+    "per_product_templates_note": "synced and solo (registered 2026-12-13, issue #35) have an env template only; they have no server templates in deploy/templates until they are deployed.",
     "template_status": "Templates are placeholders only and unverified. Each owning product must confirm its variable names, health paths and runtime start command.",
     "per_product_template_files": {
       "central": "deploy/env.example",
       "sorted": "deploy/sorted.env.example",
       "scheduled": "deploy/scheduled.env.example",
       "lms": "deploy/lms.env.example",
-      "supercharged": "deploy/supercharged.env.example"
+      "supercharged": "deploy/supercharged.env.example",
+      "synced": "deploy/synced.env.example",
+      "solo": "deploy/solo.env.example"
     }
   },
   "open_blockers": [

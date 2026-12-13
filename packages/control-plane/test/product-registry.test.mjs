@@ -18,6 +18,7 @@ import {
   planLookup,
   originsForLegacyIds,
   LINK_APPLICATION_TO_PRODUCT,
+  LEGACY_FREE_PRODUCTS,
 } from '../dist/index.js';
 
 const SORTED = 'https://sorted.titanzero.io';
@@ -31,14 +32,14 @@ const expectCode = (fn, code) => assert.throws(fn, (e) => e instanceof ProductRe
 
 // Definitions
 
-test('default definitions are valid and cover all four products', () => {
+test('default definitions are valid and cover all six products', () => {
   assert.deepEqual(findDefinitionProblems(PRODUCT_DEFINITIONS), []);
-  assert.deepEqual(PRODUCT_DEFINITIONS.map((p) => p.id), ['sorted', 'supercharged', 'lms', 'scheduled']);
+  assert.deepEqual(PRODUCT_DEFINITIONS.map((p) => p.id), ['sorted', 'supercharged', 'lms', 'scheduled', 'synced', 'solo']);
 });
 
 test('registry without operator origins leaves serviceOrigin null', () => {
   const reg = buildProductRegistry({ serviceOrigins: {}, trustedOrigins: [] });
-  assert.equal(reg.length, 4);
+  assert.equal(reg.length, 6);
   assert.ok(reg.every((p) => p.serviceOrigin === null));
 });
 
@@ -330,4 +331,52 @@ test('scheduled is excluded from planLookup and originsForLegacyIds (legacy-keye
 test('a scheduled tenant reference must match its own verified key', () => {
   assert.deepEqual(checkTenantReference('acc-9', 'acc-9'), { ok: true });
   assert.deepEqual(checkTenantReference('acc-9', 'acc-1'), { ok: false, code: 'cross_tenant' });
+});
+
+// Synced and Solo (added 2026-12-13 with the owner's plans, issue #35). Legacy-free like Scheduled; the repository
+// names and tenant key field are ASSUMED. Neither has an origin variable, so both stay without a service origin.
+
+for (const [id, repo] of [['synced', 'Masterleeaus/Synced'], ['solo', 'Masterleeaus/Solo']]) {
+  test(`${id} is a legacy-free canonical product with its own audience, repository and tenant key`, () => {
+    const def = PRODUCT_DEFINITIONS.find((p) => p.id === id);
+    assert.equal(def.legacyId, null);
+    assert.equal(def.audience, `urn:titan-central:product:${id}`);
+    assert.equal(def.tenantKey.kind, `${id}.account_id`);
+    assert.equal(def.tenantKey.field, 'account_id');
+    assert.deepEqual([...def.capabilities], ['health', 'version', 'tenant-link:verify']);
+    assert.ok(LEGACY_FREE_PRODUCTS.includes(id));
+    assert.equal(repositoryIdentity(registry(), repo).product.id, id);
+    assert.equal(repositoryIdentity(registry(), repo).accessGranted, false);
+  });
+
+  test(`${id} cannot be given a legacy id and is rejected by the legacy lookup`, () => {
+    const defs = clone();
+    defs.find((p) => p.id === id).legacyId = 'desk';
+    const codes = findDefinitionProblems(defs).map((p) => p.code);
+    assert.ok(codes.includes('legacy_mapping_mismatch'));
+    expectCode(() => resolveLegacyId(registry(), id), 'unknown_legacy_id');
+    assert.throws(() => toLegacyApplicationId(id), (e) => e instanceof ProductRegistryError && e.code === 'unknown_product');
+  });
+
+  test(`${id} with the wrong tenant key, or missing, is rejected`, () => {
+    const defs = clone();
+    defs.find((p) => p.id === id).tenantKey = { kind: 'scheduled.account_id', field: 'account_id' };
+    assert.ok(findDefinitionProblems(defs).some((p) => p.code === 'invalid_tenant_key'));
+    const without = clone().filter((p) => p.id !== id);
+    assert.ok(findDefinitionProblems(without).some((p) => p.code === 'missing_product' && p.message.endsWith(id)));
+  });
+
+  test(`${id} has no service origin and is not in the legacy-keyed views`, () => {
+    assert.equal(resolveProduct(buildProductRegistry({ serviceOrigins: {}, trustedOrigins: [] }), id).serviceOrigin, null);
+    assert.equal(Object.hasOwn(LINK_APPLICATION_TO_PRODUCT, id), false);
+    assert.deepEqual(Object.keys(originsForLegacyIds(registry())).sort(), ['academy', 'desk', 'field']);
+  });
+}
+
+test('synced and solo share no audience or repository with any other product', () => {
+  const audiences = PRODUCT_DEFINITIONS.map((p) => p.audience);
+  assert.equal(new Set(audiences).size, audiences.length);
+  const dup = clone();
+  dup.find((p) => p.id === 'solo').audience = 'urn:titan-central:product:synced';
+  assert.ok(findDefinitionProblems(dup).some((p) => p.code === 'duplicate_audience'));
 });

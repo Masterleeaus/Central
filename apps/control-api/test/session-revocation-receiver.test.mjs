@@ -24,8 +24,8 @@ function fakeTx(keys=new Set()){return {keys,async query(text,values){
 function recorder(){const calls=[];return {calls,async end(tx,args){calls.push(args);}};}
 const receiver=(product,ends,over={})=>createSessionRevocationReceiver({product,organisationId:ORG,secret:SECRET,now:NOW,endLocalSessions:ends.end,...over});
 
-test('maps every product to its application id, including scheduled',()=>{
- assert.deepEqual({...SESSION_REVOKED_CONSUMERS},{sorted:'field',supercharged:'desk',lms:'academy',scheduled:'scheduled'});
+test('maps every product to its application id, including the legacy-free scheduled, synced and solo',()=>{
+ assert.deepEqual({...SESSION_REVOKED_CONSUMERS},{sorted:'field',supercharged:'desk',lms:'academy',scheduled:'scheduled',synced:'synced',solo:'solo'});
 });
 
 test('the product whose application matches ends its sessions once; a duplicate does nothing',async()=>{
