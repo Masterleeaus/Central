@@ -18,11 +18,16 @@
  * transaction, each with one conditional upsert (INSERT ... ON CONFLICT DO UPDATE ... WHERE used < limit). Concurrent
  * creates for one counter wait on its row lock and see the committed count, so none is lost and none passes the limit.
  * createPostgresSmartTaskLimits reads the organisation's current plans through titan.smart_task_current_plans.
+ *
+ * Outbox copy (migration 0047, docs/EVENTS.md smart_task_changed v1): with copyToOutbox, putWithEvent also writes the
+ * event to titan.outbox_events in the same transaction, so a rolled-back move leaves no outbox row and a failed outbox
+ * write rolls the move back. The idempotency key is smart_task:<organisation>:<eventId>, so a replayed write adds nothing.
+ * createPostgresMemberRoles reads a member's role in the scoped organisation through titan.scoped_member_role (0047).
  */
 import { createHash } from 'node:crypto';
 import { SmartTaskError, SMART_TASK_STATES } from './smart-task-orchestration.mjs';
 import { SMART_TASK_LIMIT_CODES, createCatalogueSmartTaskLimits } from './smart-task-limits.mjs';
-import { PLAN_CATALOGUE } from '../../../packages/control-plane/dist/index.js';
+import { PLAN_CATALOGUE, PRODUCTION_EVENT_REGISTRY, createOutboxWriter } from '../../../packages/control-plane/dist/index.js';
 
 export const SMART_TASK_DATABASE_ROLE = 'titan_smart_tasks';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -138,8 +143,26 @@ function checkCounters(counters) {
   return counters;
 }
 
-export function createPostgresSmartTaskStore({ pool } = {}) {
+/** The outbox copy of one smart task event (docs/EVENTS.md, smart_task_changed v1). Minimum data only: no actor. */
+export function smartTaskOutboxInput(event, task) {
+  return {
+    organisationId: event.organisationId.toLowerCase(),
+    sourceProduct: SMART_TASK_OUTBOX_EVENT.sourceProduct,
+    eventType: SMART_TASK_OUTBOX_EVENT.eventType,
+    schemaVersion: SMART_TASK_OUTBOX_EVENT.schemaVersion,
+    correlationId: event.taskId,
+    idempotencyKey: `smart_task:${event.organisationId.toLowerCase()}:${event.eventId}`,
+    payload: {
+      eventId: event.eventId, taskId: event.taskId, from: event.from ?? null, to: event.to, occurredAt: event.at,
+      contractVersion: event.contractVersion, productId: task?.productId ?? null,
+    },
+  };
+}
+export const SMART_TASK_OUTBOX_EVENT = Object.freeze({ eventType: 'smart_task_changed', schemaVersion: 1, sourceProduct: 'central' });
+
+export function createPostgresSmartTaskStore({ pool, copyToOutbox = false, outboxWriter = createOutboxWriter(PRODUCTION_EVENT_REGISTRY) } = {}) {
   if (typeof pool?.connect !== 'function') throw new TypeError('PostgreSQL connection pool required');
+  if (copyToOutbox && typeof outboxWriter?.enqueue !== 'function') throw new TypeError('outbox writer required');
   return Object.freeze({
     async get(taskId, organisationId) {
       if (!ID.test(taskId ?? '') || !isUuid(organisationId)) return null;
@@ -172,6 +195,7 @@ export function createPostgresSmartTaskStore({ pool } = {}) {
         await writeTask(conn, scope, task, expectedVersion);
         await writeEvent(conn, scope, event);
         await countUsage(conn, scope, counters);
+        if (copyToOutbox) await outboxWriter.enqueue(conn, smartTaskOutboxInput(event, task));
       });
     },
     /** Usage counters of one organisation: [{ productId, period, periodStart, used }], oldest period first. */
@@ -219,6 +243,29 @@ export function createPostgresSmartTaskStore({ pool } = {}) {
       ));
       if (rows.some((r) => r.organisation_id !== scope)) throw new Error('smart task event outside the requested scope');
       return rows.map((r) => r.event);
+    },
+  });
+}
+
+/** Member roles for the smart task route (approval by owner or admin only). Runs as titan_smart_tasks in the
+ * organisation's scope; titan.scoped_member_role returns the role of an active member, or null. */
+export function createPostgresMemberRoles({ pool } = {}) {
+  if (typeof pool?.connect !== 'function') throw new TypeError('PostgreSQL connection pool required');
+  return Object.freeze({
+    async roleOf({ organisationId, subject }) {
+      if (!isUuid(organisationId) || typeof subject !== 'string' || subject.length < 1 || subject.length > 256) return null;
+      const scope = organisationId.toLowerCase();
+      const { rows } = await scoped(pool, scope, (conn) => conn.query(
+        'SELECT titan.scoped_member_role($1::uuid, $2::text) AS role', [scope, subject]));
+      return typeof rows[0]?.role === 'string' ? rows[0].role : null;
+    },
+    /** Startup check: the role switch works and migrations 0040 and 0047 are applied. Throws when not ready. */
+    async verifyReady() {
+      await scoped(pool, '00000000-0000-4000-8000-000000000000', async (conn) => {
+        await conn.query('SELECT 1 FROM titan.smart_tasks LIMIT 0');
+        await conn.query("SELECT titan.scoped_member_role('00000000-0000-4000-8000-000000000000'::uuid, 'ready-check')");
+        await conn.query("SELECT 1 FROM titan.outbox_events WHERE event_type = 'smart_task_changed' LIMIT 0");
+      });
     },
   });
 }

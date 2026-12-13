@@ -201,3 +201,30 @@ test('the async ledger writes to and reads from the real Postgres table',{skip:U
   await pool.end();
  }
 });
+
+test('the Postgres adapter switches to titan_privacy_ledger and scopes every call to the organisation',async()=>{
+ const pool=fakePool();
+ const seen=[];
+ const connect=pool.connect.bind(pool);
+ pool.connect=async()=>{const c=await connect();return {...c,query:(sql,params)=>{seen.push({sql,params});return c.query(sql,params);}};};
+ const org=randomUUID();
+ const store=createPrivacyPgStore(pool);
+ const l=asyncLedger({store});
+ assert.equal((await grant(l,{organisationId:org})).ok,true);
+ await store.list(org);
+ const begins=seen.filter((q)=>q.sql==='BEGIN').length;
+ assert.equal(seen.filter((q)=>q.sql==='SET LOCAL ROLE titan_privacy_ledger').length,begins);
+ assert.ok(seen.filter((q)=>/set_config\('titan.organisation_id'/.test(q.sql)).every((q)=>q.params[0]===org));
+ assert.equal(seen.filter((q)=>q.sql==='COMMIT').length,begins);
+});
+
+test('a data request is rebuilt from stored entries, so a second ledger on the same store continues it',async()=>{
+ const store=createMemoryStore();
+ const a=asyncLedger({store}), b=asyncLedger({store});
+ assert.equal((await a.requestDataAction({organisationId:ORG,requestId:'req-1',kind:'export',scope:'site',siteId:'site-1',actor:admin,products:['sorted','solo']})).ok,true);
+ assert.equal((await b.requestDataAction({organisationId:ORG,requestId:'req-1',kind:'export',scope:'site',siteId:'site-1',actor:admin})).reason,'duplicate_request');
+ assert.equal((await b.recordSubrequest({organisationId:ORG,requestId:'req-1',product:'sorted',outcome:'done'})).status,'open');
+ assert.equal((await a.recordSubrequest({organisationId:ORG,requestId:'req-1',product:'solo',outcome:'done'})).status,'complete');
+ assert.equal((await a.getRequest({organisationId:ORG,requestId:'req-1'})).status,'complete');
+ assert.equal(await a.getRequest({organisationId:OTHER,requestId:'req-1'}),null);
+});

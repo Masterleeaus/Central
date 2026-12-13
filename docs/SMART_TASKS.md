@@ -1,15 +1,18 @@
 # Smart task orchestration (issue #159)
 
-Status: **implemented, off by default, not mounted on any route.** The state machine, the in-memory store, the
-PostgreSQL store (migration `0040_smart_tasks.sql`) and plan limits (migration 0044) are in this repository. The flag `central.smart_task_orchestration`
-(`apps/control-api/src/config-declarations.mjs`) defaults to off. No HTTP route calls the orchestrator yet.
+Status: **implemented, off by default.** The state machine, the in-memory store, the PostgreSQL store (migration
+`0040_smart_tasks.sql`), plan limits (migration 0044), the product routes and the outbox copy (migration 0047) are in
+this repository. The routes are mounted only when `TITAN_SMART_TASKS_ENABLED=1` (see [Routes](#routes)). The declared
+flag `central.smart_task_orchestration` (`apps/control-api/src/config-declarations.mjs`) also defaults to off; the
+routes do not read it, the environment variable is the only switch.
 
 Code: `apps/control-api/src/smart-task-orchestration.mjs` (state machine, memory store) and
 `apps/control-api/src/smart-task-orchestration-pg.mjs` (PostgreSQL store), `apps/control-api/src/smart-task-limits.mjs`
-(limits). Tests: `apps/control-api/test/smart-task-orchestration.test.mjs`,
+(limits), `apps/control-api/src/smart-task-http.mjs` and `smart-task-mount.mjs` (routes). Tests:
+`apps/control-api/test/smart-task-orchestration.test.mjs`, `smart-task-http.test.mjs`, `smart-task-outbox-pg.test.mjs`,
 `apps/control-api/test/smart-task-orchestration-pg.test.mjs`, `apps/control-api/test/smart-task-limits.test.mjs`,
-`apps/control-api/test/smart-task-limits-pg.test.mjs`, `tests/sql/smart_tasks.sql` and `tests/sql/smart_task_limits_0044.sql`
-(CI, real PostgreSQL). `apps/control-api/test/smart-task-docs.test.mjs` keeps this file in
+`apps/control-api/test/smart-task-limits-pg.test.mjs`, `tests/sql/smart_tasks.sql`, `tests/sql/smart_task_limits_0044.sql`
+and `tests/sql/smart_task_outbox_0047.sql` (CI, real PostgreSQL). `apps/control-api/test/smart-task-docs.test.mjs` keeps this file in
 step with the code.
 
 ## Contract version
@@ -51,6 +54,32 @@ Codes: `feature_disabled`, `invalid_request`, `not_found`, `duplicate_task`, `in
 `self_approval_refused`, `invalid_transition`, `approval_expired`, `receipt_required`, `retries_exhausted`,
 `not_compensatable`, `stale_version`, `product_required`, `daily_limit_reached`, `monthly_limit_reached`.
 
+## Routes
+
+Mounted by `smart-task-mount.mjs` only when `TITAN_SMART_TASKS_ENABLED=1`. Then the service refuses to start unless
+`TITAN_SMART_TASKS_PRODUCTS` (products whose service tokens may call), `TITAN_SMART_TASKS_SCOPES` (the policy scopes a
+task may name), the OIDC issuer and JWKS, the Central database and migrations 0040, 0044 and 0047 are in place.
+
+| Route | Does |
+| --- | --- |
+| `POST /v1/smart-tasks` | `create`, then `validate` against `TITAN_SMART_TASKS_SCOPES`. 201, or 200 on replay. |
+| `GET /v1/smart-tasks/<taskId>` | `read` one task of the caller's organisation. |
+| `POST /v1/smart-tasks/<taskId>/approve` | `approve`. The approver must be an owner or admin (below). |
+| `POST /v1/smart-tasks/<taskId>/result` | Executor report: `status` `executing`, `succeeded` (with receipt), `failed` or `compensated` (with receipt). |
+| `POST /v1/smart-tasks/<taskId>/escalate` | `escalate` a failed task to `manual_intervention`. |
+
+- Callers: a product service token (`urn:titan-central:product:<id>` audience). The organisation is the token's
+  `titan_organisation_id` claim, never the body. The task's app (`productId`) is the calling product (`lms` is
+  `skilled`); a body naming another app is refused with `product_mismatch` (403).
+- Approval: only an active `owner` or `admin` member of the token's organisation may approve (owner review, decision).
+  The role is read from `titan.memberships` through `titan.scoped_member_role` (migration 0047). Anyone else gets
+  `approver_not_permitted` (403). The orchestrator still refuses self-approval and expired approvals.
+- Limits stay as built: a task over the daily limit or the fair-use line is refused (429, nothing stored).
+- Status codes: 400 for `invalid_request`, `invalid_policy`, `receipt_required`, `product_required`; 404 `not_found`;
+  422 `scope_not_permitted`; 429 limits; 503 `store_unavailable` (only the error class is logged); other refusals 409.
+- No routes for `pause`, `resume`, `retry` or `compensate` without a result. Front Desk has no service token (it pairs
+  per site), so it cannot call these routes yet.
+
 ## Limits
 
 Owner decision 2026-12-13: Standard AI up to 200 Smart Tasks a day per app; Unlimited AI fair use of 150,000 a month,
@@ -79,13 +108,31 @@ One event per state change: `{ eventId: "<taskId>:<version>", type: "smart_task.
 from, to, at, contractVersion }`. Keyed by `eventId`, so a replayed write adds nothing. `onEvent` receives each event
 for observability; a failing observer never changes the task.
 
+Outbox copy (migration 0047; mounted routes with `TITAN_SMART_TASKS_OUTBOX=1`, default off): each event is also
+written to `titan.outbox_events` as
+`smart_task_changed` v1 from `central` (registry entry in [EVENTS.md](EVENTS.md#smart-task-events-issue-159)), in the
+same transaction as the task row and its event. If the outbox write fails, neither the task change nor the event is
+kept. The outbox idempotency key is `smart_task:<organisationId>:<eventId>`, so a replay adds no second row. The
+payload has ids, states, times and the app only: no task body, actor or receipt. Turn the copy on only once an outbox
+route lists `smart_task_changed` for the organisation: the publisher keeps each organisation's events in order, so an
+unrouted row holds back that organisation's later events (`session_revoked` included) until it goes dead.
+
+## Retention
+
+Owner decision (audit retention): 1 year. `tools/retention_purge.py` purges `titan.smart_task_events` and
+`titan.smart_task_results` rows whose `recorded_at` is older than the cutoff (default 365 days), with
+`titan_retention_purger` rights from migration 0047. `--export-table` keeps a minimised copy in
+`titan.retention_exports` (events: ids, type, states, contract version, time; results: `ok` and `code` only). Task rows
+(`titan.smart_tasks`) are not purged. See [RETENTION.md](RETENTION.md).
+
 ## Tenancy and replay
 
 - Every command checks that the task belongs to `organisationId`. Another organisation gets `not_found`.
 - Replay keys include the organisation, so one organisation's stored result is never returned to another.
 - Task ids are unique across organisations, so `create` with an id another organisation holds answers
   `duplicate_task`. Owner decision open: scope ids per organisation instead (security review 2026-12-10, item 4).
-- The module does not check which roles may approve (item 5 of the same review). The caller must.
+- The module does not check which roles may approve (item 5 of the same review). The mounted route does: owner or
+  admin only (see [Routes](#routes)).
 
 ## PostgreSQL store (migration 0040)
 
@@ -109,11 +156,9 @@ operator reads the task and its events (`listEvents` on the PostgreSQL store) fo
 
 ## Not done
 
-- No route, worker or executor calls the orchestrator. Wiring it to Front Desk needs the flag owner and the API shape.
-- Events are kept in `titan.smart_task_events`. They are not copied to the shared outbox (`titan.outbox_events`); that
-  needs an event registry entry and an owner decision.
-- Retention of events and results is not set.
-- Limits are enforced only where the orchestrator runs, and nothing mounts it yet. What happens at the fair-use line
-  (refuse, as built, or warn or slow down) is open; see [SUBSCRIPTIONS.md](SUBSCRIPTIONS.md#smart-task-limits).
+- The executor (Supercharged) and the products' callers are in other repositories; nothing calls the routes yet.
+- Front Desk has no service token, so it cannot create tasks through these routes.
+- No outbox route sends `smart_task_changed` to a consumer yet (`tools/outbox-routes`), so the copy stays off.
+- Task ids are still unique across organisations (open decision above). No operator route for `manual_intervention`.
 - Release status has not been measured on staging. Cross-links: integration master #149, Front Desk plugin issue #1
   (Front Desk repository, not checked from here).

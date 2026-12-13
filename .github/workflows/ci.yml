@@ -173,7 +173,8 @@ jobs:
       # The Front Desk pairing and privacy ledger PostgreSQL store tests write sites, codes, organisations and ledger rows.
       # They get their own migrated database for the same reason as the feature-flag tests (the reconciliation audit reads
       # every row in titan_central). The pairing tests log in as titan_central_app, so they go through migration 0037's
-      # role, grants and RLS. The privacy ledger has no granted role yet (migration 0034), so its tests log in as postgres.
+      # role, grants and RLS. The privacy ledger tests log in as postgres because their fixtures write organisations and
+      # memberships; the store itself still switches to titan_privacy_ledger (migration 0047) for every call.
       - name: Provision isolated store test database (Front Desk pairing, privacy ledger)
         run: |
           psql -X -v ON_ERROR_STOP=1 "$TITAN_CI_DATABASE_URL" -c "CREATE DATABASE titan_stores_ci"
@@ -265,6 +266,15 @@ jobs:
       # Synced and Solo as onboarding products (migration 0046, issue #41). One transaction that rolls back.
       - name: Onboarding Synced and Solo products (SQL, migration 0046)
         run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/onboarding_synced_solo_0046.sql "$TITAN_CI_DATABASE_URL"
+
+      # Privacy ledger access (migration 0047, issue #158). Insert and read only, per organisation, append-only, and
+      # the member role lookup. One transaction that rolls back.
+      - name: Privacy ledger role, RLS and append-only trigger (SQL, migration 0047)
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/privacy_ledger_grants.sql "$TITAN_CI_DATABASE_URL"
+
+      # Smart task outbox copy and retention (migration 0047, issue #159). One transaction that rolls back.
+      - name: Smart task outbox rows and 1-year retention export (SQL, migration 0047)
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/smart_task_outbox_0047.sql "$TITAN_CI_DATABASE_URL"
 
       - name: Central browser session access-reduction revocation
         run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/central_session_access_revocation.sql "$TITAN_CI_DATABASE_URL"

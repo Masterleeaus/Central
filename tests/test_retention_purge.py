@@ -122,6 +122,37 @@ class DryRun(unittest.TestCase):
         self.assertIn('titan.activity_events', dry)
         self.assertNotIn('titan.provisioning_audit', dry)
 
+    def test_smart_task_tables_are_targets_by_recorded_at(self):
+        by_table = {t.table: t for t in purge.TARGETS}
+        for name in ('titan.smart_task_events', 'titan.smart_task_results'):
+            with self.subTest(name=name):
+                self.assertEqual(by_table[name].timestamp_column, 'recorded_at')
+                self.assertTrue(by_table[name].needs_grant)
+        self.assertNotIn('titan.smart_tasks', by_table)
+        self.assertFalse(by_table['titan.activity_events'].needs_grant)
+
+    def test_table_check_needs_the_0047_grant_for_smart_task_tables(self):
+        sql = purge.build_table_check_sql()
+        self.assertIn("has_table_privilege('titan_retention_purger', name, 'delete')", sql)
+        self.assertIn("ARRAY['titan.smart_task_events', 'titan.smart_task_results']", sql)
+        self.assertIn("WHEN NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'titan_retention_purger') THEN false", sql)
+
+    def test_smart_task_tables_without_the_grant_are_skipped(self):
+        r = FakeRunner()
+        r.tables_present = True
+        original = r.__call__
+
+        def answer(sql):
+            if 'to_regclass' in sql:
+                r.scripts.append(sql)
+                return ''.join(f'{t.table}|{"f" if t.needs_grant else "t"}\n' for t in purge.TARGETS)
+            return original(sql)
+        code, _, _ = run([], answer)
+        self.assertEqual(code, 0)
+        dry = [s for s in r.scripts if s.startswith('BEGIN READ ONLY')][0]
+        self.assertIn('titan.provisioning_audit', dry)
+        self.assertNotIn('smart_task', dry)
+
 
 class Execute(unittest.TestCase):
     def setUp(self):
@@ -185,7 +216,7 @@ class Execute(unittest.TestCase):
         run(self.exec_args(), r)
         first_delete = min(i for i, s in enumerate(r.scripts) if 'DELETE FROM' in s)
         last_export = max(i for i, s in enumerate(r.scripts) if 'COPY (' in s)
-        self.assertEqual(len(r.exports()), 2)
+        self.assertEqual(len(r.exports()), len(purge.TARGETS))
         self.assertLess(last_export, first_delete)
 
     def test_export_writes_csv_with_0600_mode_and_no_delete_in_export(self):
@@ -193,7 +224,7 @@ class Execute(unittest.TestCase):
         code, out, _ = run(self.exec_args(), r)
         self.assertEqual(code, 0)
         files = sorted(os.listdir(self.export_dir))
-        self.assertEqual(len(files), 2)
+        self.assertEqual(len(files), len(purge.TARGETS))
         activity_file = [f for f in files if f.startswith('titan_activity_events-')][0]
         path = os.path.join(self.export_dir, activity_file)
         self.assertEqual(stat.S_IMODE(os.stat(path).st_mode), 0o600)

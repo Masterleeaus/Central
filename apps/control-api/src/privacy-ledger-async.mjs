@@ -4,7 +4,11 @@
  * The decision logic is kept in step with the sync ledger; test/privacy-ledger-async.test.mjs runs the same
  * scenarios through both and checks they agree. This is policy and audit code only. It is not legal sign-off.
  *
- * Open data requests are held in process memory, as in the sync ledger. Only ledger entries reach the store. */
+ * Unlike the sync ledger, open data requests are not held in process memory: each request is rebuilt from its stored
+ * entries (the data_request entry, then each subrequest_done and exception entry in order), so a restart or a second
+ * instance sees the same request. The status rule is the same: complete when every product is done, otherwise open.
+ * A duplicate request id is refused from the stored entries, and the database refuses a concurrent duplicate
+ * (unique index, migration 0047, SQLSTATE 23505), which is reported as duplicate_request too. */
 import {
   PRIVACY_PRODUCTS, CONSENT_PURPOSES, ACTIONS, valid, signReceipt, authorise, checkSecretAndProviders, createMemoryStore,
 } from './privacy-ledger.mjs';
@@ -14,7 +18,22 @@ const isoNow = () => new Date().toISOString();
 /** Same contract as createPrivacyLedger, with awaited store calls. Returns a Promise for every method. */
 export function createAsyncPrivacyLedger({ secret, providers = {}, store = createMemoryStore(), productionAttested = false, clock = isoNow } = {}) {
   checkSecretAndProviders(secret, providers);
-  const requests = new Map();
+
+  /** The request as its stored entries describe it, or null. Another organisation's entries are never read. */
+  async function loadRequest(organisationId, requestId) {
+    let request = null;
+    for (const e of await store.list(organisationId)) {
+      if (e?.requestId !== requestId) continue;
+      if (e.kind === 'data_request' && !request) {
+        request = { organisationId, requestId, kind: e.action, scope: e.scope, siteId: e.siteId ?? null,
+          subrequests: Object.fromEntries((e.products ?? []).map((p) => [p, 'pending'])), status: 'open' };
+      } else if (request && (e.kind === 'subrequest_done' || e.kind === 'exception') && Object.hasOwn(request.subrequests, e.product)) {
+        request.subrequests[e.product] = e.kind === 'subrequest_done' ? 'done' : 'failed';
+      }
+    }
+    if (request) request.status = Object.values(request.subrequests).every((v) => v === 'done') ? 'complete' : 'open';
+    return request;
+  }
 
   async function append(organisationId, body) {
     const entry = { ...body, organisationId, occurredAt: clock() };
@@ -60,32 +79,33 @@ export function createAsyncPrivacyLedger({ secret, providers = {}, store = creat
     if (!Array.isArray(products) || products.length < 1 || !products.every((p) => PRIVACY_PRODUCTS.includes(p))) return { ok: false, reason: 'invalid_products' };
     const denied = authorise(actor, kind === 'export' ? 'data:export' : 'data:erase', { companyWide: scope === 'company' });
     if (denied) return { ok: false, reason: denied };
-    const key = `${organisationId}|${requestId}`;
-    if (requests.has(key)) return { ok: false, reason: 'duplicate_request' };
-    const request = { organisationId, requestId, kind, scope, siteId: scope === 'site' ? siteId : null,
-      subrequests: Object.fromEntries(products.map((p) => [p, 'pending'])), status: 'open' };
-    requests.set(key, request);
-    const entry = await append(organisationId, { kind: 'data_request', requestId, action: kind, scope, siteId: request.siteId,
-      products: [...products], actorSubject: actor.subject });
+    if (await loadRequest(organisationId, requestId)) return { ok: false, reason: 'duplicate_request' };
+    let entry;
+    try {
+      entry = await append(organisationId, { kind: 'data_request', requestId, action: kind, scope, siteId: scope === 'site' ? siteId : null,
+        products: [...products], actorSubject: actor.subject });
+    } catch (error) {
+      if (error?.code === '23505') return { ok: false, reason: 'duplicate_request' };
+      throw error;
+    }
     return { ok: true, receipt: entry.receipt, status: 'open' };
   }
 
   /** Records one product's result. A failure is written to the exception log and keeps the request open. */
   async function recordSubrequest({ organisationId, requestId, product, outcome }) {
-    const request = requests.get(`${organisationId}|${requestId}`);
-    if (!request || !Object.hasOwn(request.subrequests, product) || !['done', 'failed'].includes(outcome)) return { ok: false, reason: 'not_found' };
+    if (!valid(organisationId) || !valid(requestId) || !['done', 'failed'].includes(outcome)) return { ok: false, reason: 'not_found' };
+    const request = await loadRequest(organisationId, requestId);
+    if (!request || !Object.hasOwn(request.subrequests, product)) return { ok: false, reason: 'not_found' };
     request.subrequests[product] = outcome;
     await append(organisationId, { kind: outcome === 'done' ? 'subrequest_done' : 'exception', requestId, product });
-    const values = Object.values(request.subrequests);
-    if (values.every((v) => v === 'done')) request.status = 'complete';
-    else if (values.includes('failed')) request.status = 'open';
-    return { ok: true, status: request.status };
+    const status = Object.values(request.subrequests).every((v) => v === 'done') ? 'complete' : 'open';
+    return { ok: true, status };
   }
 
   /** Tenant-scoped read: another organisation's request id returns null. */
   async function getRequest({ organisationId, requestId }) {
-    const request = requests.get(`${organisationId}|${requestId}`);
-    return request ? structuredClone(request) : null;
+    if (!valid(organisationId) || !valid(requestId)) return null;
+    return loadRequest(organisationId, requestId);
   }
 
   async function exceptions(organisationId) {

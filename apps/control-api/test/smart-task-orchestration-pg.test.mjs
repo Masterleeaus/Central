@@ -5,7 +5,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { createSmartTaskOrchestrator, SMART_TASK_CONTRACT_VERSION, SMART_TASK_EDGES, SMART_TASK_STATES } from '../src/smart-task-orchestration.mjs';
-import { createPostgresSmartTaskStore, SMART_TASK_DATABASE_ROLE } from '../src/smart-task-orchestration-pg.mjs';
+import { createPostgresSmartTaskStore, createPostgresMemberRoles, smartTaskOutboxInput, SMART_TASK_DATABASE_ROLE } from '../src/smart-task-orchestration-pg.mjs';
+import { PRODUCTION_EVENT_REGISTRY, prepareEvent } from '../../../packages/control-plane/dist/index.js';
 
 const ORG = '00000000-0000-4000-8000-0000000004a1';
 const OTHER = '00000000-0000-4000-8000-0000000004b2';
@@ -19,7 +20,7 @@ class RlsError extends Error { constructor() { super('new row violates row-level
 
 /** In-memory stand-in for the three 0040 tables, with transactions and the organisation scope. */
 function fakePool({ failOn, failBegin = false } = {}) {
-  const db = { tasks: new Map(), events: new Map(), results: new Map() };
+  const db = { tasks: new Map(), events: new Map(), results: new Map(), outbox: new Map() };
   const log = [];
   let seq = 0;
   const releases = [];
@@ -82,6 +83,23 @@ function fakePool({ failOn, failBegin = false } = {}) {
             const rows = row && row.organisation_id === scope && row.organisation_id === org ? [{ organisation_id: row.organisation_id, result: structuredClone(row.result) }] : [];
             return { rows, rowCount: rows.length };
           }
+          if (sql.includes('INSERT INTO titan.outbox_events')) {
+            const [org, source, type, version, , key, payload, digest] = values;
+            // Migration 0047 policy: own organisation, smart_task_changed from central only.
+            if (org !== scope || type !== 'smart_task_changed' || source !== 'central') throw new RlsError();
+            if (db.outbox.has(key)) return { rows: [], rowCount: 0 };
+            db.outbox.set(key, { organisation_id: org, source_product: source, event_type: type, schema_version: version, payload: JSON.parse(payload), payload_digest: digest });
+            return { rows: [{ id: `ob-${db.outbox.size}` }], rowCount: 1 };
+          }
+          if (sql.includes('FROM titan.outbox_events')) {
+            const row = db.outbox.get(values[0]);
+            const rows = row && row.organisation_id === scope ? [row] : [];
+            return { rows, rowCount: rows.length };
+          }
+          if (sql.includes('scoped_member_role')) {
+            const roles = { usr_owner: 'owner', usr_member: 'member' };
+            return { rows: [{ role: values[0] === scope ? roles[values[1]] ?? null : null }], rowCount: 1 };
+          }
           if (sql.includes('FROM titan.smart_task_events')) {
             const [org, taskId] = values;
             const rows = [...db.events.values()].filter((e) => e.organisation_id === scope && e.organisation_id === org && e.task_id === taskId)
@@ -100,7 +118,7 @@ function fakePool({ failOn, failBegin = false } = {}) {
 function harness(options = {}) {
   const fake = fakePool(options);
   let clock = Date.parse('2026-12-09T10:00:00.000Z');
-  const store = createPostgresSmartTaskStore({ pool: fake.pool });
+  const store = createPostgresSmartTaskStore({ pool: fake.pool, copyToOutbox: options.copyToOutbox === true });
   const o = createSmartTaskOrchestrator({ store, now: () => clock, isEnabled: async () => true });
   return { ...fake, store, o, advance: (ms) => { clock += ms; } };
 }
@@ -246,4 +264,83 @@ test('migration 0040 allows exactly the states and moves the orchestrator uses',
   const stateCheck = sql.match(/state text NOT NULL CHECK \(state IN \(([^)]*)\)\)/);
   assert.ok(stateCheck, 'state CHECK found');
   assert.deepEqual([...stateCheck[1].matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort(), [...SMART_TASK_STATES].sort());
+});
+
+// Outbox copy (migration 0047, docs/EVENTS.md smart_task_changed v1).
+
+test('outbox copy: every move writes one smart_task_changed row in the same transaction, with no actor in it', async () => {
+  const h = harness({ copyToOutbox: true });
+  await approved(h.o);
+  await h.o.start({ organisationId: ORG, taskId: TASK, actorId: REQUESTER });
+  await h.o.succeed({ organisationId: ORG, taskId: TASK, actorId: REQUESTER, receipt });
+  const rows = [...h.db.outbox.entries()];
+  assert.deepEqual(rows.map(([key]) => key), [1, 2, 3, 4, 5].map((v) => `smart_task:${ORG}:${TASK}:${v}`));
+  assert.deepEqual(rows.map(([, r]) => r.payload.to), ['requested', 'validated', 'approved', 'executing', 'succeeded']);
+  for (const [, r] of rows) {
+    assert.equal(r.organisation_id, ORG);
+    assert.deepEqual(Object.keys(r.payload).sort(), ['contractVersion', 'eventId', 'from', 'occurredAt', 'productId', 'taskId', 'to']);
+    assert.ok(!JSON.stringify(r.payload).includes(REQUESTER) && !JSON.stringify(r.payload).includes(APPROVER));
+  }
+  const moves = h.log.filter((tx) => tx.some((c) => c.sql.includes('INSERT INTO titan.smart_task_events')));
+  assert.ok(moves.every((tx) => {
+    const i = tx.findIndex((c) => c.sql.includes('INSERT INTO titan.smart_task_events'));
+    const j = tx.findIndex((c) => c.sql.includes('INSERT INTO titan.outbox_events'));
+    return j > i && tx.at(-1).sql === 'COMMIT';
+  }), 'the outbox row is written after the event, before COMMIT, in the same transaction');
+});
+
+test('outbox rollback: a failed outbox write rolls back the task move and its event', async () => {
+  const h = harness({ copyToOutbox: true });
+  await h.o.create({ organisationId: ORG, taskId: TASK, actorId: REQUESTER, policy: { scope: 'calendar:write' } });
+  const failing = fakePool({ failOn: /INSERT INTO titan\.outbox_events/ });
+  Object.assign(failing.db, { tasks: h.db.tasks, events: h.db.events, outbox: h.db.outbox });
+  const o = createSmartTaskOrchestrator({ store: createPostgresSmartTaskStore({ pool: failing.pool, copyToOutbox: true }), isEnabled: async () => true });
+  await assert.rejects(o.validate({ organisationId: ORG, taskId: TASK, actorId: REQUESTER, allowedScopes: SCOPES }), /connection lost/);
+  assert.equal(failing.db.tasks.get(TASK).state, 'requested');
+  assert.equal(failing.db.events.size, 1, 'only the create event remains');
+  assert.equal(failing.db.outbox.size, 1, 'only the create copy remains');
+  assert.ok(failing.log.at(-1).some((c) => c.sql === 'ROLLBACK'));
+  assert.ok(!failing.log.at(-1).some((c) => c.sql === 'COMMIT'));
+});
+
+test('outbox replay: a repeated idempotency key writes no second outbox row', async () => {
+  const h = harness({ copyToOutbox: true });
+  const first = await h.o.create({ organisationId: ORG, taskId: TASK, actorId: REQUESTER, policy: { scope: 'calendar:write' }, idempotencyKey: 'k1' });
+  const again = await h.o.create({ organisationId: ORG, taskId: TASK, actorId: REQUESTER, policy: { scope: 'calendar:write' }, idempotencyKey: 'k1' });
+  assert.equal(first.ok, true);
+  assert.equal(again.replayed, true);
+  assert.equal(h.db.outbox.size, 1);
+});
+
+test('without copyToOutbox the store never touches the outbox', async () => {
+  const h = harness();
+  await approved(h.o);
+  assert.equal(h.db.outbox.size, 0);
+  assert.ok(h.log.every((tx) => tx.every((c) => !c.sql.includes('outbox_events'))));
+});
+
+test('the outbox copy is a valid smart_task_changed v1 event in the production registry', () => {
+  const event = { eventId: `${TASK}:1`, type: 'smart_task.requested', organisationId: ORG, taskId: TASK, from: null, to: 'requested',
+    at: '2026-12-09T10:00:00.000Z', contractVersion: SMART_TASK_CONTRACT_VERSION };
+  const prepared = prepareEvent(PRODUCTION_EVENT_REGISTRY, smartTaskOutboxInput(event, { productId: 'supercharged' }));
+  assert.equal(prepared.eventType, 'smart_task_changed');
+  assert.equal(prepared.sourceProduct, 'central');
+  assert.equal(prepared.idempotencyKey, `smart_task:${ORG}:${TASK}:1`);
+  assert.throws(() => prepareEvent(PRODUCTION_EVENT_REGISTRY, { ...smartTaskOutboxInput(event, null), sourceProduct: 'sorted' }), /may not emit/);
+});
+
+test('member roles: one scoped transaction as titan_smart_tasks, unknown members and bad input give null', async () => {
+  const fake = fakePool();
+  const roles = createPostgresMemberRoles({ pool: fake.pool });
+  assert.equal(await roles.roleOf({ organisationId: ORG, subject: 'usr_owner' }), 'owner');
+  assert.equal(await roles.roleOf({ organisationId: ORG, subject: 'usr_member' }), 'member');
+  assert.equal(await roles.roleOf({ organisationId: ORG, subject: 'usr_unknown' }), null);
+  assert.equal(await roles.roleOf({ organisationId: 'not-a-uuid', subject: 'usr_owner' }), null);
+  assert.equal(await roles.roleOf({ organisationId: ORG, subject: '' }), null);
+  assert.equal(fake.log.length, 3);
+  for (const tx of fake.log) {
+    assert.equal(tx[1].sql, `SET LOCAL ROLE ${SMART_TASK_DATABASE_ROLE}`);
+    assert.deepEqual(tx[3].values, [ORG]);
+  }
+  assert.throws(() => createPostgresMemberRoles({}), /pool/);
 });
