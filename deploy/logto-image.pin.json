@@ -1,0 +1,7 @@
+{
+  "image_repository": "ghcr.io/logto-io/logto",
+  "tag": "1.45.0",
+  "digest": "OWNER: sha256:<fill in the digest from the production host, for example with docker image inspect --format '{{index .RepoDigests 0}}'>",
+  "upstream_release_tag": "v1.45.0",
+  "note": "Issue #24. The production Logto container runs this tag with no digest recorded. The digest field is a placeholder: the owner must replace it with the sha256 digest of the image the server actually runs. Templates must pin the tag, and the digest once it is filled in. Do not use ':latest' or an untagged reference. Do not float to another tag without a new review."
+}

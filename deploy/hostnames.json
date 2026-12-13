@@ -1,0 +1,70 @@
+{
+  "schema": 1,
+  "issue": 106,
+  "note": "Single manifest of public product hostnames (GitHub issue #106). Status 'decided' is settled by the owner. Status 'OWNER' still needs the owner to confirm. No DNS record or certificate is created by this file.",
+  "products": [
+    {
+      "product": "central",
+      "title": "Central sign-in",
+      "host": "central.titanzero.io",
+      "port": 443,
+      "status": "OWNER",
+      "note": "Central sign-in host. Owner to confirm."
+    },
+    {
+      "product": "supercharged",
+      "title": "Titan Desk (legacy id desk)",
+      "host": "app.superchargedat.work",
+      "port": 443,
+      "status": "decided",
+      "decided_on": "2026-12-11"
+    },
+    {
+      "product": "sorted",
+      "title": "AI FSM (legacy id field)",
+      "host": "app.sortedat.work",
+      "port": 443,
+      "status": "decided",
+      "decided_on": "2026-12-11"
+    },
+    {
+      "product": "scheduled",
+      "title": "Scheduled",
+      "host": "scheduled.titanzero.io",
+      "port": 443,
+      "status": "OWNER",
+      "note": "Host taken from deploy/staging.example.json. Owner to confirm the public host."
+    },
+    {
+      "product": "lms",
+      "title": "LMS (legacy id academy)",
+      "host": "lms.titanzero.io",
+      "port": 443,
+      "status": "OWNER",
+      "note": "Host taken from apps/launcher/config/launcher.json. Owner to confirm the public host."
+    }
+  ],
+  "retired": [
+    {
+      "host": "desk.titanzero.io",
+      "was": "Titan Desk",
+      "redirect": false,
+      "status": "decided",
+      "decided_on": "2026-12-11"
+    },
+    {
+      "host": "trade.titanzero.io",
+      "was": "trade",
+      "redirect": false,
+      "status": "decided",
+      "decided_on": "2026-12-11"
+    }
+  ],
+  "unassigned": [
+    {
+      "product": "skilled",
+      "status": "OWNER",
+      "note": "Named in README.md as a product but has no hostname in issue #106. Owner to assign one."
+    }
+  ]
+}

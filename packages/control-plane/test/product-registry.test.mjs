@@ -17,6 +17,7 @@ import {
   LEGACY_TO_PRODUCT,
   planLookup,
   originsForLegacyIds,
+  LINK_APPLICATION_TO_PRODUCT,
 } from '../dist/index.js';
 
 const SORTED = 'https://sorted.titanzero.io';
@@ -309,6 +310,15 @@ test('scheduled origin is attached only when configured and on the allowlist', (
 test('scheduled is not a legacy id and is rejected by the legacy lookup', () => {
   expectCode(() => resolveLegacyId(registry(), 'scheduled'), 'unknown_legacy_id');
   assert.throws(() => toLegacyApplicationId('scheduled'), (e) => e instanceof ProductRegistryError && e.code === 'unknown_product');
+});
+
+test('link name scheduled resolves to the scheduled product; legacy link names keep their mapping', () => {
+  assert.equal(LINK_APPLICATION_TO_PRODUCT.scheduled, 'scheduled');
+  assert.equal(LINK_APPLICATION_TO_PRODUCT.field, 'sorted');
+  assert.equal(LINK_APPLICATION_TO_PRODUCT.desk, 'supercharged');
+  assert.equal(LINK_APPLICATION_TO_PRODUCT.academy, 'lms');
+  assert.deepEqual(Object.keys(LINK_APPLICATION_TO_PRODUCT).sort(), ['academy', 'desk', 'field', 'scheduled']);
+  assert.equal(Object.hasOwn(LEGACY_TO_PRODUCT, 'scheduled'), false);
 });
 
 test('scheduled is excluded from planLookup and originsForLegacyIds (legacy-keyed views)', () => {

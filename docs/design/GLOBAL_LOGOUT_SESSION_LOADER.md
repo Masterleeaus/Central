@@ -1,6 +1,6 @@
 # Global logout: session loader design (issue #6)
 
-Status: PROPOSAL for owner review. Nothing here is wired into startup. Date: 2026-12-09.
+Status: SUPERSEDED IN PART (2026-12-11). Option A was chosen and built: migration 0035 stores the sealed ID token, `central-logout-loader.mjs` builds `loadSession(req)`, and `apps/control-api/src/server.mjs` passes `authenticateSession` when `TITAN_GLOBAL_LOGOUT_ENABLED=1`. The sections below describe the state before that work and are kept for history. Still owner-only: the three-app live logout test on staging. Original date: 2026-12-09.
 
 ## What is blocked
 

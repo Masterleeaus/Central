@@ -1,0 +1,46 @@
+# LMS standalone systemd unit TEMPLATE (source repository Masterleeaus/Skilled). Not installed by this repository.
+#
+# Replace every __PLACEHOLDER__ on the target host, then:
+#   sudo install -m 0644 lms.service /etc/systemd/system/titan-lms.service
+#   sudo systemctl daemon-reload
+#   sudo systemctl enable --now titan-lms
+#
+# Status / logs:  systemctl status titan-lms ; journalctl -u titan-lms -n 200
+# Stop:           systemctl stop titan-lms   (SIGTERM closes the HTTP server and database pool)
+# Rollback:       point __APP_DIR__ at the previous immutable release directory, then restart.
+# Health:         curl --fail http://127.0.0.1:__PORT__/healthz  (liveness) and /readyz (readiness)
+#
+# Secrets live only in /etc/titan-lms/lms.env (root:root, mode 0600), created from
+# deploy/templates/lms.env.example. They never appear in this unit.
+# __EXEC_START__ is the product's start command, confirmed by LMS. __PORT__ must match TITAN_LMS_PORT.
+
+[Unit]
+Description=Titan LMS (standalone, loopback only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=__SERVICE_USER__
+Group=__SERVICE_GROUP__
+WorkingDirectory=__APP_DIR__
+EnvironmentFile=/etc/titan-lms/lms.env
+ExecStart=__EXEC_START__
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=20
+Restart=on-failure
+RestartSec=5
+
+# Hardening. Add ReadWritePaths= only for directories the product must write to.
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=yes
+
+[Install]
+WantedBy=multi-user.target

@@ -167,7 +167,7 @@ test('tenant admin changes a member role downward and suspends a manager with se
  assert.equal(suspend.status,200);
  const row=db.memberships.find(m=>m.id===M.memberA);assert.equal(row.state,'suspended');assert.equal(row.revision,2);
  for(const app of ['desk','field','academy']) assert.equal(db.revocations.get(`${app}|usr_member|${ORG_A}`),1,`revoked for ${app}`);
- assert.ok(db.audit.some(a=>a.request_id===undefined||a.command_kind==='membership_update'));
+ assert.ok(db.audit.some(a=>a.command_kind==='membership_update'&&a.actor==='usr_admin'&&a.subject===M.memberA));
 }));
 test('a promotion does not trigger session revocation',async()=>withTenant(async({srv,db})=>{
  const r=await send(srv,req(membershipUpdate(M.memberA,{role:'manager',expectedRevision:1})));
@@ -247,6 +247,45 @@ test('a replayed request ID returns the original result without a second write',
  assert.equal((await send(srv,r)).status,201);
  assert.equal((await send(srv,r)).status,200);
  assert.equal(db.writes.filter(([k])=>k==='insert_membership').length,1);
+}));
+
+// ---------- issue #34 cross-product rules: tenant isolation and removal revokes sessions ----------
+test('removing a member (state revoked) revokes sessions for every product, including scheduled work',async()=>withTenant(async({srv,db})=>{
+ const r=await send(srv,req(membershipUpdate(M.memberA,{state:'revoked',expectedRevision:1})));
+ assert.equal(r.status,200);
+ assert.equal(db.memberships.find(m=>m.id===M.memberA).state,'revoked');
+ for(const app of ['desk','field','academy','scheduled']) assert.equal(db.revocations.get(`${app}|usr_member|${ORG_A}`),1,`revoked for ${app}`);
+ assert.equal(db.revocations.size,4);
+ assert.equal((db.outbox??[]).filter(e=>e.event_type==='session_revoked').length,4);
+}));
+test('removal in one organisation does not revoke the same person in another organisation',async()=>withTenant(async({srv,db})=>{
+ assert.equal((await send(srv,req(membershipUpdate(M.memberA,{state:'revoked',expectedRevision:1})))).status,200);
+ for(const key of db.revocations.keys()) assert.ok(key.endsWith(`|${ORG_A}`),`only organisation A revoked: ${key}`);
+ assert.equal(db.memberships.find(m=>m.id===M.memberB).state,'active');
+}));
+test('an organisation B administrator cannot read organisation A users',async()=>withTenant(async({srv,db})=>{
+ db.memberships.find(m=>m.id===M.memberB).role='admin';
+ assert.equal((await srv.call(ACCESS(ORG_A),{token:'tok_other'})).status,403);
+ assert.equal(db.activity.length,0);
+}));
+test('an organisation B administrator cannot suspend, demote or add members in organisation A',async()=>withTenant(async({srv,db})=>{
+ db.memberships.find(m=>m.id===M.memberB).role='admin';
+ const send2=(r)=>srv.call(r.path,{method:'POST',token:'tok_other',body:r.body});
+ assert.equal((await send2(req(membershipUpdate(M.memberA,{state:'suspended'})))).status,403);
+ assert.equal((await send2(req(membershipUpdate(M.managerA,{role:'learner'})))).status,403);
+ assert.equal((await send2(req({kind:'membership',id:seq(),identityId:I.newbie,organisationId:ORG_A,role:'member'}))).status,403);
+ assert.equal(db.writes.length,0);
+ assert.equal(db.revocations.size,0);
+}));
+test('an organisation A administrator cannot change a membership of organisation B by naming organisation B',async()=>withTenant(async({srv,db})=>{
+ assert.equal((await send(srv,req(membershipUpdate(M.memberB,{state:'revoked'},ORG_B)))).status,403);
+ assert.equal(db.memberships.find(m=>m.id===M.memberB).state,'active');
+ assert.equal(db.revocations.size,0);
+ assert.equal(db.writes.length,0);
+}));
+test('an organisation A administrator cannot read organisation B users through the operator route',async()=>withTenant(async({srv,db})=>{
+ assert.equal((await srv.call(ACCESS(ORG_B),{token:'tok_admin'})).status,403);
+ assert.equal(db.activity.length,0);
 }));
 
 // ---------- operator read audit (issue #34): every organisation read is recorded before its data is returned ----------
