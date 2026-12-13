@@ -199,3 +199,13 @@ test('a failing invitation step never blocks sign-in',async()=>{
   const page=res();await f.router.handler(req('/central','GET',{cookie:token}),page);
   assert.equal(page.status,200);
 });
+
+test('optional Scheduled, Synced and Solo launcher origins: unset is fine, a set one must be an HTTPS origin',()=>{
+  const base={pool:{connect:async()=>{}},getCompanyName:async()=> 'a'};
+  assert.ok(createCentralBrowserRouter({env,...base}));
+  assert.ok(createCentralBrowserRouter({env:{...env,TITAN_CENTRAL_SCHEDULED_ORIGIN:'https://app.scheduledat.work',TITAN_CENTRAL_SYNCED_ORIGIN:'https://app.syncedat.work',TITAN_CENTRAL_SOLO_ORIGIN:''},...base}));
+  for(const name of ['TITAN_CENTRAL_SCHEDULED_ORIGIN','TITAN_CENTRAL_SYNCED_ORIGIN','TITAN_CENTRAL_SOLO_ORIGIN']){
+    assert.throws(()=>createCentralBrowserRouter({env:{...env,[name]:'http://app.example.work'},...base}),/HTTPS origins/,name);
+    assert.throws(()=>createCentralBrowserRouter({env:{...env,[name]:'https://sorted.example/'},...base}),/distinct/,name);
+  }
+});

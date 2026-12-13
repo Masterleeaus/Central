@@ -42,6 +42,10 @@ function config(env){
     supercharged:env.TITAN_CENTRAL_SUPERCHARGED_ORIGIN,
     lms:env.TITAN_CENTRAL_LMS_ORIGIN
   };
+  // Optional launcher links (integration before go-live, 2026-12-13). Unset or empty: the card shows, but never links.
+  for(const [product,name] of [['scheduled','TITAN_CENTRAL_SCHEDULED_ORIGIN'],['synced','TITAN_CENTRAL_SYNCED_ORIGIN'],['solo','TITAN_CENTRAL_SOLO_ORIGIN']]){
+    if(env[name]!==undefined&&env[name]!=='')destinations[product]=env[name];
+  }
   // Company admin page (issue #34, owner decision 2026-12-13). Off unless TITAN_CENTRAL_ADMIN_ENABLED=1.
   return {origin,redirectUri,destinations,rememberLastCompany:remember==='1',adminEnabled:readCentralAdminGate(env)};
 }

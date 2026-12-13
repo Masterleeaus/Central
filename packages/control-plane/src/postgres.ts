@@ -1,4 +1,4 @@
-import type { CentralRepository, Identity, Organisation, Membership, AppEntitlement, LocalAccountLink, ApplicationId } from './contracts.js';
+import type { CentralRepository, Identity, Organisation, Membership, AppEntitlement, LocalAccountLink, ApplicationId, GrantApplicationId } from './contracts.js';
 
 /** Adapter boundary: accepts a node-postgres Pool/PoolClient shaped object without importing pg.
  * All queries are parameterised; never interpolate tenant, identity, or role values into SQL. */
@@ -33,11 +33,12 @@ export class PostgresCentralRepository implements CentralRepository {
     const r=await this.sql.query('SELECT id, identity_id, organisation_id, role, state, expires_at, revision FROM titan.memberships WHERE identity_id=$1 AND organisation_id=$2',[identityId,organisationId]);
     return r.rows.map(membership);
   }
-  async entitlements(organisationId: string, applicationId: ApplicationId): Promise<readonly AppEntitlement[]> {
+  /** Accepts every grant application id: the access check passes legacy ids; billing and the launcher also read scheduled, synced and solo. */
+  async entitlements(organisationId: string, applicationId: GrantApplicationId): Promise<readonly AppEntitlement[]> {
     const r=await this.sql.query('SELECT id, organisation_id, application_id, state, features, expires_at, revision FROM titan.entitlements WHERE organisation_id=$1 AND application_id=$2',[organisationId,applicationId]);
     return r.rows.map(entitlement);
   }
-  async localLinks(identityId: string, organisationId: string, applicationId: ApplicationId): Promise<readonly LocalAccountLink[]> {
+  async localLinks(identityId: string, organisationId: string, applicationId: GrantApplicationId): Promise<readonly LocalAccountLink[]> {
     const r=await this.sql.query('SELECT id, identity_id, organisation_id, application_id, local_user_id, local_account_id, state, verified_at, revision FROM titan.local_account_links WHERE identity_id=$1 AND organisation_id=$2 AND application_id=$3',[identityId,organisationId,applicationId]);
     return r.rows.map(link);
   }

@@ -1,4 +1,4 @@
-import type { ApplicationId } from './contracts.js';
+import type { GrantApplicationId } from './contracts.js';
 import { type ProductId } from './product-registry.js';
 import type { SqlPool } from './postgres.js';
 import type { VerifyLocalLink } from './trusted-provisioning.js';
@@ -35,8 +35,8 @@ export interface LinkNonceStore {
     consume(productId: ProductId, nonce: string, expiresAt: string, now: string): Promise<boolean>;
 }
 export interface LinkAssertionExpectation {
-    /** Application id of the account being linked (legacy id, or 'scheduled'). Must map to the asserting product. */
-    applicationId: ApplicationId | 'scheduled';
+    /** Application id of the account being linked (legacy id, or scheduled, synced or solo). Must map to the asserting product. */
+    applicationId: GrantApplicationId;
     /** Central identity subject (Logto subject) resolved by Central from identities.id. */
     logtoSubject: string;
     /** Logto organisation ID resolved by Central from organisations.id. */

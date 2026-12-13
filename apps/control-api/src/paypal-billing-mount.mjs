@@ -17,6 +17,9 @@
  * Logs carry outcome codes only, never the body, headers, tokens or secrets.
  * With TITAN_FRONT_DESK_BILLING_ENABLED=1, a Front Desk plan (frontdesk_*) also sets plan_level on the subscribing
  * company's Front Desk sites through the titan_front_desk_billing role (front-desk-plan-levels-pg.mjs, migration 0044).
+ * TITAN_BILLING_CANONICAL_GRANTS (optional, default empty) is a comma-separated list from scheduled, synced and solo.
+ * Each one listed has its plans write its entitlement (scheduled_*, synced_*, solo_*); unlisted, those plans record
+ * the subscription and change no entitlement, as before. Synced and Solo need migration 0045; startup checks it.
  */
 import { readFile as fsReadFile, stat as fsStat } from 'node:fs/promises';
 import {
@@ -35,6 +38,8 @@ const GRACE_DAYS_ENV = 'TITAN_PAYPAL_GRACE_DAYS';
 const API_BASE_ENV = 'TITAN_PAYPAL_API_BASE';
 const CLIENT_ID_ENV = 'TITAN_PAYPAL_CLIENT_ID';
 const CLIENT_SECRET_FILE_ENV = 'TITAN_PAYPAL_CLIENT_SECRET_FILE';
+export const CANONICAL_GRANTS_ENV = 'TITAN_BILLING_CANONICAL_GRANTS';
+const CANONICAL_GRANT_IDS = Object.freeze(['scheduled', 'synced', 'solo']);
 export const PAYPAL_WEBHOOK_PATH = '/billing/paypal/webhook';
 export const MAX_WEBHOOK_BODY_BYTES = 65_536;
 const WEBHOOK_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
@@ -70,6 +75,32 @@ function graceDaysOf(value) {
   if (!/^\d{1,2}$/.test(value)) return null;
   const n = Number(value);
   return n >= 1 && n <= 90 ? n : null;
+}
+
+/** Reads TITAN_BILLING_CANONICAL_GRANTS: unset or empty is none. Each entry must be scheduled, synced or solo, once. */
+export function readCanonicalGrants(env = {}) {
+  const raw = env[CANONICAL_GRANTS_ENV];
+  if (raw === undefined || raw === '') return Object.freeze([]);
+  const ids = String(raw).split(',').map(s => s.trim());
+  if (ids.some(id => !CANONICAL_GRANT_IDS.includes(id)) || new Set(ids).size !== ids.length) {
+    throw new TypeError(`invalid ${CANONICAL_GRANTS_ENV}: a comma-separated list of distinct ids from ${CANONICAL_GRANT_IDS.join(', ')}`);
+  }
+  return Object.freeze(CANONICAL_GRANT_IDS.filter(id => ids.includes(id)));
+}
+
+/** Checks that titan.entitlements accepts every listed canonical application (migrations 0039 and 0045). Writes nothing. */
+export async function verifyCanonicalGrantsReady(pool, grants) {
+  if (grants.length === 0) return;
+  const conn = await pool.connect();
+  try {
+    const result = await conn.query(
+      "SELECT pg_get_constraintdef(oid) AS def FROM pg_constraint WHERE conrelid = 'titan.entitlements'::regclass AND conname = 'entitlements_application_id_check'");
+    const def = String(result.rows?.[0]?.def ?? '');
+    const missing = grants.filter(id => !def.includes(`'${id}'`));
+    if (missing.length) throw new Error(`titan.entitlements does not accept ${missing.join(', ')}`);
+  } finally {
+    conn.release?.();
+  }
 }
 
 /** Reads and checks the settings. Throws one Error that names every missing or invalid setting, never a value. */
@@ -212,10 +243,11 @@ export function createPayPalWebhookHandler({ lifecycle, certificates, logger = (
  * database pool or a database without migration 0015. */
 export async function createPayPalBillingMount({ env = {}, pool, logger = () => {}, fetch = globalThis.fetch, clock,
   catalogue = PLAN_CATALOGUE, verifyReady = verifyBillingTablesReady, createLifecycle, readFile = fsReadFile, stat = fsStat,
-  createFrontDeskPlanLevels = createFrontDeskPlanLevelPgStore } = {}) {
+  createFrontDeskPlanLevels = createFrontDeskPlanLevelPgStore, verifyCanonicalReady = verifyCanonicalGrantsReady } = {}) {
   if (readBillingProviderGate(env) === null) return null;
   const settings = readPayPalBillingSettings(env, catalogue);
   const frontDeskBilling = readFrontDeskBillingGate(env);
+  const canonicalGrants = readCanonicalGrants(env);
   if (typeof pool?.connect !== 'function') {
     throw new Error('PayPal billing is on but no Central database pool is available (TITAN_CENTRAL_DATABASE_URL)');
   }
@@ -223,6 +255,9 @@ export async function createPayPalBillingMount({ env = {}, pool, logger = () => 
   await checkClientSecretFile(settings.clientSecretFile, { stat, readFile });
   try { await verifyReady(pool); } catch (error) {
     throw new Error('PayPal billing: database not ready (apply migration 0015; the service login needs the titan_trusted_writer role)', { cause: error });
+  }
+  try { await verifyCanonicalReady(pool, canonicalGrants); } catch (error) {
+    throw new Error(`${CANONICAL_GRANTS_ENV}: database not ready (apply migrations 0039 and 0045)`, { cause: error });
   }
   let frontDeskPlanLevels;
   if (frontDeskBilling) {
@@ -243,7 +278,8 @@ export async function createPayPalBillingMount({ env = {}, pool, logger = () => 
     adapter, secret: settings.webhookId, catalogue,
     ledger: new PostgresBillingLedger(pool),
     entitlements: new PostgresEntitlementReader(pool),
-    provisioning: new CentralProvisioner(pool),
+    provisioning: new CentralProvisioner(pool, Object.fromEntries(canonicalGrants.map(id => [id, true]))),
+    canonicalGrants,
     ...(clock ? { clock } : {}),
     ...(frontDeskPlanLevels ? { frontDeskPlanLevels } : {}),
   };

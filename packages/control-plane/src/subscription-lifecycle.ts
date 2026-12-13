@@ -20,7 +20,7 @@
  *   replay writes the same level again. No other plan ever calls the port.
  */
 import { createHash } from 'node:crypto';
-import type { ApplicationId } from './contracts.js';
+import type { CanonicalApplicationId, GrantApplicationId } from './contracts.js';
 import type { GrantState } from './postgres.js';
 import type { ProvisioningCommand, ProvisioningContext } from './provisioning.js';
 import { CatalogueError, coveredApplications, frontDeskPlanLevel, type FrontDeskPlanLevel, type PlanCatalogue } from './plan-catalogue.js';
@@ -51,7 +51,7 @@ export interface BillingLedger {
 }
 export interface EntitlementRow { id: string; revision: number; state: GrantState; features: readonly string[]; expiresAt: string | null; }
 export interface EntitlementReader {
-  entitlement(organisationId: string, applicationId: ApplicationId): Promise<EntitlementRow | undefined>;
+  entitlement(organisationId: string, applicationId: GrantApplicationId): Promise<EntitlementRow | undefined>;
 }
 /** The trusted provisioning mutation path. CentralProvisioner satisfies this; the caller may wrap it in an authority gate. */
 export interface ProvisioningPort {
@@ -93,7 +93,13 @@ export interface LifecycleOptions {
   clock?: () => Date;
   /** Optional. When given, Front Desk plans set the plan level of the organisation's Front Desk sites. */
   frontDeskPlanLevels?: FrontDeskPlanLevelPort;
+  /** Scheduled, Synced or Solo grants to write (TITAN_BILLING_CANONICAL_GRANTS). Default none: their plans then change
+   * no entitlement, as before migration 0045. Each one listed needs a provisioning port that accepts it. */
+  canonicalGrants?: readonly CanonicalApplicationId[];
 }
+
+const CANONICAL_GRANTS: ReadonlySet<string> = new Set(['scheduled', 'synced', 'solo']);
+const LEGACY_GRANTS: ReadonlySet<string> = new Set(['field', 'desk', 'academy']);
 
 const sha256Hex = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
 
@@ -124,7 +130,15 @@ export class SubscriptionLifecycle {
   constructor(private readonly options: LifecycleOptions) {
     if (!options.catalogue || options.catalogue.validated !== true) throw new Error('a validated plan catalogue is required');
     if (typeof options.secret !== 'string' || options.secret.length === 0) throw new Error('webhook secret is required');
+    const extra = options.canonicalGrants ?? [];
+    if (!Array.isArray(extra) || extra.some(id => !CANONICAL_GRANTS.has(id)) || new Set(extra).size !== extra.length) {
+      throw new Error('canonicalGrants must list distinct ids from scheduled, synced and solo');
+    }
+    this.writable = new Set([...LEGACY_GRANTS, ...extra]);
   }
+
+  /** Applications whose entitlement changes this lifecycle writes. */
+  private readonly writable: ReadonlySet<string>;
 
   async handle(request: ProviderRequest): Promise<LifecycleOutcome> {
     const now = this.options.clock?.() ?? new Date();
@@ -164,7 +178,8 @@ export class SubscriptionLifecycle {
     let frontDesk: { planLevel: 'free' | FrontDeskPlanLevel; until: string | null } | null = null;
     try {
       const covered = coveredApplications(this.options.catalogue, event.snapshot.planId, event.snapshot.addOnIds);
-      changes = mapSubscriptionToEntitlements(event.snapshot, this.options.catalogue).filter(change => covered.has(change.applicationId));
+      changes = mapSubscriptionToEntitlements(event.snapshot, this.options.catalogue)
+        .filter(change => covered.has(change.applicationId) && this.writable.has(change.applicationId));
       accessUntil = subscriptionAccessUntil(event.snapshot);
       if (frontDeskPlanLevel(this.options.catalogue, event.snapshot.planId) !== null) {
         frontDesk = frontDeskPlanLevelForSnapshot(event.snapshot, this.options.catalogue);

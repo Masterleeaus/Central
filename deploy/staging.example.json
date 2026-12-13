@@ -5,21 +5,27 @@
     "desk": "https://app.superchargedat.work",
     "field": "https://app.sortedat.work",
     "academy": "https://app.skilledat.work",
-    "scheduled": "https://app.scheduledat.work"
+    "scheduled": "https://app.scheduledat.work",
+    "synced": "https://app.syncedat.work",
+    "solo": "https://app.soloat.work"
   },
   "callback_paths": {
     "desk": "/auth/titan/desk/callback",
     "field": "/auth/titan/field/callback",
     "academy": "/auth/titan/academy/callback",
-    "scheduled": "/auth/titan/scheduled/callback"
+    "scheduled": "/auth/titan/scheduled/callback",
+    "synced": "/auth/titan/synced/callback",
+    "solo": "/auth/titan/solo/callback"
   },
   "logout_paths": {
     "desk": "/auth/titan/desk/logout",
     "field": "/auth/titan/field/logout",
     "academy": "/auth/titan/academy/logout",
-    "scheduled": "/auth/titan/scheduled/logout"
+    "scheduled": "/auth/titan/scheduled/logout",
+    "synced": "/auth/titan/synced/logout",
+    "solo": "/auth/titan/solo/logout"
   },
-  "deferred_apps": ["academy"],
+  "deferred_apps": ["academy", "synced", "solo"],
   "provisioned_hostnames": [
     "auth.titanzero.io",
     "titanzero.pro",
@@ -30,12 +36,14 @@
     "desk": "desk",
     "field": "ai-fsm",
     "academy": "academy",
-    "scheduled": "scheduled"
+    "scheduled": "scheduled",
+    "synced": "synced",
+    "solo": "solo"
   },
   "central_db_separate": false,
   "logto_db_separate": false,
   "supported_postgres": false,
-  "app_adapter_implemented": {"desk": false, "field": false, "academy": false, "scheduled": false},
+  "app_adapter_implemented": {"desk": false, "field": false, "academy": false, "scheduled": false, "synced": false, "solo": false},
   "real_logto_verified": false,
   "migration_verified": false,
   "two_tenant_test_passed": false,

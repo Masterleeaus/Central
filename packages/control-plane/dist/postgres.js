@@ -32,6 +32,7 @@ export class PostgresCentralRepository {
         const r = await this.sql.query('SELECT id, identity_id, organisation_id, role, state, expires_at, revision FROM titan.memberships WHERE identity_id=$1 AND organisation_id=$2', [identityId, organisationId]);
         return r.rows.map(membership);
     }
+    /** Accepts every grant application id: the access check passes legacy ids; billing and the launcher also read scheduled, synced and solo. */
     async entitlements(organisationId, applicationId) {
         const r = await this.sql.query('SELECT id, organisation_id, application_id, state, features, expires_at, revision FROM titan.entitlements WHERE organisation_id=$1 AND application_id=$2', [organisationId, applicationId]);
         return r.rows.map(entitlement);

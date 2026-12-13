@@ -188,7 +188,7 @@ test('construction requires trusted dependencies and an HTTPS origin',()=>{
 });
 
 test('launcher shows the switch link only when switching is enabled',()=>{
-  const products=['sorted','supercharged','lms','scheduled'].map(id=>({id,status:'denied'}));
+  const products=['sorted','supercharged','lms','scheduled','synced','solo'].map(id=>({id,status:'denied'}));
   const company={id:A,name:'Alpha'};
   assert.match(renderCentralLauncher({company,products,destinations:{},switchEnabled:true}),/href="\/central\/switch-company"/);
   assert.doesNotMatch(renderCentralLauncher({company,products,destinations:{}}),/switch-company/);

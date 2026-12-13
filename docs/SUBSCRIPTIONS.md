@@ -128,15 +128,20 @@ Skilled (SkilledAt.Work, the LMS): `skilled_course`, A$59 per course.
 | `sorted_*` | `field` | `session:open`, `clients:read`, `jobs:read`, `visits:read`, `team:read` |
 | `supercharged_*` | `desk` | `session:open`, `communications:read`, `agents:read` |
 | `skilled_course` | `academy` | `session:open`, `courses:read`, `learners:read`, `certificates:read` |
-| `scheduled_*`, `synced_*`, `solo_*` | none yet | nothing (pending) |
+| `scheduled_*` | `scheduled` | `session:open`, `bookings:read` (only when `TITAN_BILLING_CANONICAL_GRANTS` lists `scheduled`) |
+| `synced_*` | `synced` | `session:open` (only when `TITAN_BILLING_CANONICAL_GRANTS` lists `synced`) |
+| `solo_*` | `solo` | `session:open` (only when `TITAN_BILLING_CANONICAL_GRANTS` lists `solo`) |
 | `frontdesk_*` | not an application | nothing (pending, see Front Desk below) |
 
 The three AI options of an app grant the same features; they differ in price and Smart Task allowance only. The
 granted features are `session:open` plus every key `product-entitlement-map.json` maps for that application. Scheduled,
-Synced and Solo have no application id in `applications.ts`, so Central has no entitlement row for them; their keys and
-application ids are an owner decision, and none are invented. Adding one needs an `ApplicationId`, the registry's
-features, and a migration widening the `application_id` CHECK on `titan.entitlements` (as migration 0039 did for
-Scheduled). Until then their subscriptions are recorded and grant nothing.
+Synced and Solo use their product id as application id (`canonicalRegistry` in `applications.ts`, integration before
+go-live, 2026-12-13) and grant `session:open` plus the keys the product registry declares for them (Scheduled:
+`bookings:read`). Their rows need migrations 0039 (`scheduled`) and 0045 (`synced`, `solo`). They are written only for
+the ids in `TITAN_BILLING_CANONICAL_GRANTS` (comma list from `scheduled`, `synced`, `solo`; unset is off). With the
+setting on, Central checks at startup that the database allows each listed id and refuses to start otherwise, and an
+access reduction bumps that app's session generation and emits `session_revoked`, as for the other apps. Unset, their
+subscriptions are recorded and grant nothing, as before.
 
 **OPEN:** Skilled is priced per course. A PayPal subscription plan is monthly; whether a course is sold as a PayPal
 plan, a one-off order, or something else, and how a course reaches Central, is not decided. `skilled_course` grants
@@ -442,7 +447,7 @@ The TypeScript ledger has not been run against a real database; it has only the 
 3. Reactivation: `cancelled` to `active` is allowed (before access ends). Confirm.
 4. Trial length, conversion, and whether a trial can be refunded.
 5. Plans and prices: decided 2026-12-13 ("Plans and prices"). Still open: the entitlement keys and application ids for
-   Scheduled, Synced and Solo; how Skilled's per-course price is sold; add-ons (none decided). Unlimited AI fair use is
+   Scheduled, Synced and Solo beyond `session:open` (and `bookings:read`); how Skilled's per-course price is sold; add-ons (none decided). Unlimited AI fair use is
    counted per app (owner decision 2026-12-13); what happens at the line (refuse, as built, or warn) is open.
 6. More than one subscription in one organisation covering the same application. The model has one entitlement row per
    organisation and application, so the last applied subscription wins for that application. Decide whether this is allowed.

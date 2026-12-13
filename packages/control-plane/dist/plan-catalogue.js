@@ -1,16 +1,19 @@
 /** Declared plan and add-on catalogue (issue #35). Data lives in code and is validated when this module loads.
- * A plan or add-on may grant features only in applications that exist in the application registry, and
- * only the features that registry declares for that application. Nothing else can reach an entitlement.
+ * A plan or add-on may grant features only in applications that exist in the application registry
+ * (allGrantApplications: field, desk, academy, scheduled, synced, solo), and only the features that registry declares
+ * for that application. Nothing else can reach an entitlement.
  *
  * Plans and prices: owner decision 2026-12-13 (docs/SUBSCRIPTIONS.md). Each plan carries an `offer`: price and
  * description data for display and reference only. Central never charges from it; the amount charged is the PayPal
  * plan's own price. PayPal plan ids map to these plan ids through TITAN_PAYPAL_PLAN_MAP, never the other way round.
  *
  * Grants: Sorted (field), Supercharged (desk) and Skilled (academy) grant session:open plus every key mapped in
- * product-entitlement-map.json. Front Desk, Scheduled, Synced and Solo have no application id in applications.ts, so
- * their plans grant no entitlement yet; each says why in `offer.pendingGrants`. Their keys are not invented here.
+ * product-entitlement-map.json. Scheduled, Synced and Solo grant session:open plus the keys their registry entry
+ * declares (Scheduled: bookings:read), under their canonical ids (integration before go-live, 2026-12-13). The billing
+ * lifecycle writes those three only when TITAN_BILLING_CANONICAL_GRANTS names them (off by default, migration 0045).
+ * Front Desk is a WordPress plugin, not an application, so its plans grant no entitlement (`offer.pendingGrants`).
  */
-import { allApplications } from './applications.js';
+import { allGrantApplications } from './applications.js';
 /** Products the owner prices (2026-12-13). Display grouping only; grants are keyed by application id. */
 export const CATALOGUE_PRODUCTS = ['frontdesk', 'scheduled', 'supercharged', 'sorted', 'synced', 'solo', 'skilled'];
 /** The three AI options of each app plan. Front Desk and Skilled plans have none (null). */
@@ -38,12 +41,12 @@ export class CatalogueError extends Error {
 const ID_PATTERN = /^[a-z][a-z0-9_]{0,63}$/;
 /** Features an application may grant: exactly the actions its registry declares (any role). */
 export function knownFeatures(applicationId) {
-    const app = allApplications().find(a => a.id === applicationId);
+    const app = allGrantApplications().find(a => a.id === applicationId);
     if (!app)
         return new Set();
     return new Set(Object.values(app.defaultActions).flatMap(actions => [...actions]));
 }
-const KNOWN_APPLICATIONS = new Set(allApplications().map(a => a.id));
+const KNOWN_APPLICATIONS = new Set(allGrantApplications().map(a => a.id));
 const has = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
 const isText = (v, max = 200) => typeof v === 'string' && v.trim() === v && v.length > 0 && v.length <= max;
 /** Checks one offer. Returns a frozen copy, or undefined after recording problems. */
@@ -248,10 +251,12 @@ export function frontDeskPlanLevel(catalogue, planId) {
 const SORTED_KEYS = ['session:open', 'clients:read', 'jobs:read', 'visits:read', 'team:read'];
 const SUPERCHARGED_KEYS = ['session:open', 'communications:read', 'agents:read'];
 const SKILLED_KEYS = ['session:open', 'courses:read', 'learners:read', 'certificates:read'];
+const SCHEDULED_KEYS = ['session:open', 'bookings:read'];
+const SYNCED_KEYS = ['session:open'];
+const SOLO_KEYS = ['session:open'];
 const OWN_KEYS = { kind: 'own_keys' };
 const STANDARD_AI = { kind: 'daily_limit', perDay: STANDARD_AI_SMART_TASKS_PER_DAY, scope: 'per_app' };
 const UNLIMITED_AI = { kind: 'monthly_fair_use', perMonth: UNLIMITED_AI_FAIR_USE_SMART_TASKS_PER_MONTH, scope: UNLIMITED_AI_FAIR_USE_SCOPE };
-const NO_APPLICATION_ID = (name) => `${name} has no application id in applications.ts, so Central has no entitlement row for it yet. Its keys are an owner decision; none are invented.`;
 const FRONT_DESK_ASSISTANT_INCLUDED = [
     'Answers site enquiries',
     'Guided booking',
@@ -313,11 +318,11 @@ const DECLARED = {
         frontdesk_agent_team_light: frontDeskPlan('agent_team', 'light', 79),
         frontdesk_agent_team_standard: frontDeskPlan('agent_team', 'standard', 99),
         frontdesk_agent_team_heavy: frontDeskPlan('agent_team', 'heavy', 129),
-        ...appPlans({ product: 'scheduled', name: 'Scheduled', grants: {}, pending: NO_APPLICATION_ID('Scheduled (ScheduledAt.Work)'), prices: [49, 59, 89] }),
+        ...appPlans({ product: 'scheduled', name: 'Scheduled', grants: { scheduled: SCHEDULED_KEYS }, prices: [49, 59, 89] }),
         ...appPlans({ product: 'supercharged', name: 'Supercharged', grants: { desk: SUPERCHARGED_KEYS }, prices: [99, 129, 179] }),
         ...appPlans({ product: 'sorted', name: 'Sorted', grants: { field: SORTED_KEYS }, prices: [49, 59, 99] }),
-        ...appPlans({ product: 'synced', name: 'Synced', grants: {}, pending: NO_APPLICATION_ID('Synced (SyncedAt.Work)'), prices: [49, 59, 99] }),
-        ...appPlans({ product: 'solo', name: 'Solo', grants: {}, pending: NO_APPLICATION_ID('Solo (SoloAt.Work)'), prices: [49, 79, 149] }),
+        ...appPlans({ product: 'synced', name: 'Synced', grants: { synced: SYNCED_KEYS }, prices: [49, 59, 99] }),
+        ...appPlans({ product: 'solo', name: 'Solo', grants: { solo: SOLO_KEYS }, prices: [49, 79, 149] }),
         skilled_course: {
             products: { academy: SKILLED_KEYS },
             offer: {

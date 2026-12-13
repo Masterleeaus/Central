@@ -25,6 +25,9 @@ export class SubscriptionMappingError extends Error {
     constructor(message) { super(message); this.name = 'SubscriptionMappingError'; }
 }
 export const APPLICATION_IDS = Object.freeze(['field', 'desk', 'academy']);
+/** Applications with no legacy id. A change is produced for one only when the plan or an add-on grants it, so a plan
+ * for a legacy application maps exactly as before (one change per legacy application). */
+export const CANONICAL_GRANT_APPLICATION_IDS = Object.freeze(['scheduled', 'synced', 'solo']);
 /** Access states grant features while the expiry allows. Anything else grants nothing. */
 const ACCESS_GRANT_STATES = new Set(['active', 'trialing']);
 export function isAccessGrantState(state) { return ACCESS_GRANT_STATES.has(state); }
@@ -41,7 +44,8 @@ function required(snapshot, field) {
  *  - cancelled -> active until accessEndsAt when given; otherwise revoked now (TO DECIDE)
  *  - refunded  -> revoked, no features
  *  - expired   -> expired, no features
- * An application that the plan and add-ons do not cover is always revoked with no features.
+ * An application that the plan and add-ons do not cover is always revoked with no features. Scheduled, Synced and
+ * Solo appear only when the plan or an add-on grants them.
  * Throws SubscriptionMappingError or CatalogueError; the caller must treat both as a rejected event. */
 export function mapSubscriptionToEntitlements(snapshot, catalogue) {
     const grants = resolveGrants(catalogue, snapshot.planId, snapshot.addOnIds);
@@ -69,7 +73,8 @@ export function mapSubscriptionToEntitlements(snapshot, catalogue) {
             break;
         default: throw new SubscriptionMappingError('unknown subscription state');
     }
-    return APPLICATION_IDS.map((applicationId) => {
+    const applications = [...APPLICATION_IDS, ...CANONICAL_GRANT_APPLICATION_IDS.filter(id => grants.has(id))];
+    return applications.map((applicationId) => {
         const features = grants.get(applicationId);
         if (features && features.length > 0 && access.granting) {
             return { applicationId, state: access.state, features: [...features], expiresAt: access.expiresAt };

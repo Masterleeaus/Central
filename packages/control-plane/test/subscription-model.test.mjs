@@ -131,3 +131,18 @@ test('subscriptionAccessUntil: the end of access for each state, null without ac
   assert.equal(subscriptionAccessUntil({ ...base, state: 'expired' }), null);
   assert.throws(() => subscriptionAccessUntil({ ...base, state: 'active' }), /requires periodEndsAt/);
 });
+
+test('a legacy plan maps one change per legacy application; a Scheduled, Synced or Solo plan adds its own', () => {
+  const active = { state: 'active', planId: PLAN, addOnIds: [], periodEndsAt: '2026-12-01T00:00:00.000Z' };
+  assert.deepEqual(mapSubscriptionToEntitlements(active, cat).map(c => c.applicationId), ['field', 'desk', 'academy']);
+  for (const [plan, app, features] of [['scheduled_standard_ai', 'scheduled', ['bookings:read', 'session:open']], ['synced_byo_keys', 'synced', ['session:open']], ['solo_unlimited_ai', 'solo', ['session:open']]]) {
+    const changes = byApp(mapSubscriptionToEntitlements({ ...active, planId: plan }, cat));
+    assert.deepEqual(Object.keys(changes), ['field', 'desk', 'academy', app], plan);
+    assert.deepEqual(changes[app], { applicationId: app, state: 'active', features, expiresAt: '2026-12-01T00:00:00.000Z' }, plan);
+    assert.deepEqual(changes.field.features, [], 'not granted, nothing to keep');
+    const refunded = byApp(mapSubscriptionToEntitlements({ state: 'refunded', planId: plan, addOnIds: [] }, cat));
+    assert.deepEqual(refunded[app], { applicationId: app, state: 'revoked', features: [], expiresAt: null }, plan);
+  }
+  // A Front Desk plan covers no application at all.
+  assert.deepEqual(mapSubscriptionToEntitlements({ ...active, planId: 'frontdesk_assistant_light' }, cat).map(c => c.applicationId), ['field', 'desk', 'academy']);
+});

@@ -63,7 +63,10 @@ Leave the other `REPLACE_ME` lines. Step 4 fills them in.
 
 If an app does not live at the example address, edit `/etc/titan-central/logto-provision.json` too
 (`nano /etc/titan-central/logto-provision.json`). Remove any app you are not launching yet. Field (Sorted), Desk
-(Supercharged) and Academy (Skilled) must be listed together or not at all.
+(Supercharged) and Academy (Skilled) must be listed together or not at all. The example lists all six apps at the
+decided addresses in `deploy/hostnames.json`. The Synced and Solo addresses (`app.syncedat.work`, `app.soloat.work`)
+are reversible defaults: change them in both files if the owner picks others. Front Desk is not listed: WordPress sites
+connect by site pairing (Step 9).
 
 ## Step 3 [root]: build and preview the Logto setup
 
@@ -90,10 +93,19 @@ ls -l /etc/titan-central/logto
 
 What this does:
 
-- Creates, in Logto, the Central sign-in app, one sign-in app per product, one service key per product, the
-  matching API resources and roles. Running it again changes nothing, and fixes redirect addresses that drifted.
-- Writes `/etc/titan-central/logto/central.env` and one `<product>.env` per app (root only, 0600). New app secrets
-  are written only there and are never printed.
+- Creates, in Logto, the Central sign-in app, one sign-in app per product (redirect `/auth/titan/<id>/callback`;
+  after sign-out the app root and `/auth/titan/<id>/logout`), one service key per product with the scopes
+  `service:call` and `config:read`, the matching API resources (audiences) and roles. Running it again changes
+  nothing, and fixes redirect addresses that drifted.
+- Writes into `/etc/titan-central/logto/` (directory 0700, files 0600, never printed):
+  - `central.env`: issuer, audiences, product and launcher addresses, trusted origins, the Central sign-in client.
+  - `outbox-worker.env`: one session sign-out route secret per app, generated on this server at run time.
+  - `<product>.env`, one per app (`sorted.env`, `supercharged.env`, `lms.env`, `scheduled.env`, `synced.env`,
+    `solo.env`): product id, Central address, issuer, client id and secret, redirect and sign-out addresses,
+    audience, service key, the session sign-out secret (same value as in `outbox-worker.env`), and the application
+    id Central expects on signed account links. The link signing key is not in it: each app makes its own key pair
+    and gives Central only the public key (docs/LINKING.md).
+  A second run keeps every saved secret.
 - Merges the Central values into `/etc/titan-central/central.env`, keeping a dated `.bak-` copy.
 - The last `--check` should report nothing left to do.
 
@@ -202,12 +214,16 @@ To turn the page off, change the line to `TITAN_CENTRAL_ADMIN_ENABLED=0` and res
 
 ## Step 9 [root]: hand each app its settings
 
-Each file in `/etc/titan-central/logto/` belongs to one app: `supercharged.env`, `sorted.env`, `lms.env`,
-`scheduled.env`. Copy each one to its own app's server over SSH and merge it into that app's settings, for example:
+Each product file in `/etc/titan-central/logto/` belongs to one app: `supercharged.env`, `sorted.env`, `lms.env`,
+`scheduled.env`, `synced.env`, `solo.env`. Copy each one to its own app's server over SSH and merge it into that app's
+settings, for example:
 
 ```sh
 scp /etc/titan-central/logto/supercharged.env root@SUPERCHARGED_SERVER:/root/central-login.env
 ```
+
+Merge the secret lines of `outbox-worker.env` into `/etc/titan-central/outbox-worker.env`, and add one route per
+company to `TITAN_OUTBOX_ROUTES` as the comments in that file show, once each app has its inbound endpoint.
 
 Never paste these files into chat, email, tickets or a repository. The per-app steps, including the Front Desk
 WordPress plugin, are in [Connect your apps](../docs/CONNECT_YOUR_APPS.md).
@@ -238,7 +254,10 @@ prices are the owner's decision of 2026-12-13 ([plans and prices](../docs/SUBSCR
    | `solo_unlimited_ai` | 149 | | |
 
    Know before you sell: Sorted, Supercharged and Skilled plans grant access in Central. Scheduled, Synced and Solo
-   plans are recorded but grant nothing yet (no application id). Front Desk plans change the site's plan level only after
+   plans grant access (session:open, and bookings:read for Scheduled) only for the apps listed in
+   `TITAN_BILLING_CANONICAL_GRANTS` in central.env, for example `TITAN_BILLING_CANONICAL_GRANTS=scheduled,synced,solo`.
+   Unset, they are recorded and grant nothing. It needs migrations 0039 and 0045 (Step 5); Central refuses to start
+   if the database does not allow a listed app. Front Desk plans change the site's plan level only after
    item 6 below; one Front Desk subscription then covers every site of the company. `skilled_course` is per course; how
    a course is sold through PayPal is still open. See SUBSCRIPTIONS.md.
 

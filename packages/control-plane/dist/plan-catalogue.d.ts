@@ -1,4 +1,4 @@
-import type { ApplicationId } from './contracts.js';
+import type { GrantApplicationId } from './contracts.js';
 /** Products the owner prices (2026-12-13). Display grouping only; grants are keyed by application id. */
 export declare const CATALOGUE_PRODUCTS: readonly ["frontdesk", "scheduled", "supercharged", "sorted", "synced", "solo", "skilled"];
 export type CatalogueProduct = (typeof CATALOGUE_PRODUCTS)[number];
@@ -59,7 +59,7 @@ export interface PlanOffer {
 }
 export interface CatalogueEntry {
     /** Features granted per application. Every key must be a known application. Empty only with offer.pendingGrants. */
-    readonly products: Readonly<Partial<Record<ApplicationId, readonly string[]>>>;
+    readonly products: Readonly<Partial<Record<GrantApplicationId, readonly string[]>>>;
     /** Price and description (display only). Required on every declared plan; optional in test catalogues. */
     readonly offer?: PlanOffer;
 }
@@ -75,7 +75,7 @@ export declare class CatalogueError extends Error {
     constructor(problems: readonly string[]);
 }
 /** Features an application may grant: exactly the actions its registry declares (any role). */
-export declare function knownFeatures(applicationId: ApplicationId): ReadonlySet<string>;
+export declare function knownFeatures(applicationId: GrantApplicationId): ReadonlySet<string>;
 export interface ValidateOptions {
     /** Every plan must carry an offer (the declared catalogue). Default false, so small test catalogues stay short. */
     requireOffers?: boolean;
@@ -83,9 +83,9 @@ export interface ValidateOptions {
 /** Validates a catalogue and returns a frozen copy. Throws CatalogueError listing every problem found. */
 export declare function validateCatalogue(input: unknown, options?: ValidateOptions): PlanCatalogue;
 /** Grants for one subscription: the plan plus any add-ons, merged per application. Unknown ids throw. */
-export declare function resolveGrants(catalogue: PlanCatalogue, planId: string, addOnIds: readonly string[]): ReadonlyMap<ApplicationId, readonly string[]>;
+export declare function resolveGrants(catalogue: PlanCatalogue, planId: string, addOnIds: readonly string[]): ReadonlyMap<GrantApplicationId, readonly string[]>;
 /** Applications a plan and its add-ons grant features in. A plan with pending grants covers none. Unknown ids throw. */
-export declare function coveredApplications(catalogue: PlanCatalogue, planId: string, addOnIds: readonly string[]): ReadonlySet<ApplicationId>;
+export declare function coveredApplications(catalogue: PlanCatalogue, planId: string, addOnIds: readonly string[]): ReadonlySet<GrantApplicationId>;
 /** Smart Task allowance of a plan, or null when it has none or no offer. Unknown ids throw. */
 export declare function smartTaskAllowance(catalogue: PlanCatalogue, planId: string): SmartTaskAllowance | null;
 /** The Front Desk plan level (titan.front_desk_sites.plan_level) a plan stands for, or null for any other plan. */

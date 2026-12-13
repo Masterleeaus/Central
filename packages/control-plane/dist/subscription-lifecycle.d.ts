@@ -1,4 +1,4 @@
-import type { ApplicationId } from './contracts.js';
+import type { CanonicalApplicationId, GrantApplicationId } from './contracts.js';
 import type { GrantState } from './postgres.js';
 import type { ProvisioningCommand, ProvisioningContext } from './provisioning.js';
 import { type FrontDeskPlanLevel, type PlanCatalogue } from './plan-catalogue.js';
@@ -48,7 +48,7 @@ export interface EntitlementRow {
     expiresAt: string | null;
 }
 export interface EntitlementReader {
-    entitlement(organisationId: string, applicationId: ApplicationId): Promise<EntitlementRow | undefined>;
+    entitlement(organisationId: string, applicationId: GrantApplicationId): Promise<EntitlementRow | undefined>;
 }
 /** The trusted provisioning mutation path. CentralProvisioner satisfies this; the caller may wrap it in an authority gate. */
 export interface ProvisioningPort {
@@ -95,6 +95,9 @@ export interface LifecycleOptions {
     clock?: () => Date;
     /** Optional. When given, Front Desk plans set the plan level of the organisation's Front Desk sites. */
     frontDeskPlanLevels?: FrontDeskPlanLevelPort;
+    /** Scheduled, Synced or Solo grants to write (TITAN_BILLING_CANONICAL_GRANTS). Default none: their plans then change
+     * no entitlement, as before migration 0045. Each one listed needs a provisioning port that accepts it. */
+    canonicalGrants?: readonly CanonicalApplicationId[];
 }
 /** Deterministic UUID (version 5 layout) from the given parts. Used for request ids and entitlement ids, so a
  * replayed event produces the same request id and is recognised by the provisioning audit table. */
@@ -102,6 +105,8 @@ export declare function deriveUuid(...parts: readonly string[]): string;
 export declare class SubscriptionLifecycle {
     private readonly options;
     constructor(options: LifecycleOptions);
+    /** Applications whose entitlement changes this lifecycle writes. */
+    private readonly writable;
     handle(request: ProviderRequest): Promise<LifecycleOutcome>;
     private process;
     /** Writes one application's change through the provisioning port. Returns the request ids it used. */

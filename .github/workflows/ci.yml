@@ -77,6 +77,9 @@ jobs:
       # The Logto setup tool that the go-live runbook uses (deploy/GO_LIVE.md).
       - name: Logto provisioning tool tests
         run: npm run test:logto-provision
+      # Every registry product is in every place Central needs it before go-live, and Front Desk pairing is set up.
+      - name: Product integration consistency
+        run: npm run test:products
 
       - name: Python tests (deploy)
         run: python3 -m unittest discover -s deploy/tests -p 'test_*.py' -v
@@ -249,6 +252,10 @@ jobs:
       # One transaction that rolls back.
       - name: Smart Task usage counters and plan lookup (SQL, migration 0044)
         run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/smart_task_limits_0044.sql "$TITAN_CI_DATABASE_URL"
+
+      # Synced and Solo ids (migration 0045). Widening only; onboarding stays as it was. One transaction that rolls back.
+      - name: Synced and Solo entitlements, links, revocations and activity (SQL, migration 0045)
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/canonical_products_0045.sql "$TITAN_CI_DATABASE_URL"
 
       - name: Central browser session access-reduction revocation
         run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/central_session_access_revocation.sql "$TITAN_CI_DATABASE_URL"

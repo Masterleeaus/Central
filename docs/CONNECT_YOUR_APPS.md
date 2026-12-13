@@ -25,9 +25,14 @@ Central decides **who belongs to which company and which apps they may open**. E
 | SuperchargedAt.Work | SuperchargedAt.Work | `<supercharged origin>/auth/titan/desk/callback` | `urn:titan-central:app:supercharged` | `urn:titan-central:product:supercharged` | `supercharged.env` |
 | SkilledAt.Work | SkilledAt.Work | `<skilled origin>/auth/titan/academy/callback` | `urn:titan-central:app:lms` | `urn:titan-central:product:lms` | `lms.env` |
 | ScheduledAt.Work | ScheduledAt.Work | `<scheduled origin>/auth/titan/scheduled/callback` | `urn:titan-central:app:scheduled` | `urn:titan-central:product:scheduled` | `scheduled.env` |
+| SyncedAt.Work | SyncedAt.Work | `<synced origin>/auth/titan/synced/callback` | `urn:titan-central:app:synced` | `urn:titan-central:product:synced` | `synced.env` |
+| SoloAt.Work | SoloAt.Work | `<solo origin>/auth/titan/solo/callback` | `urn:titan-central:app:solo` | `urn:titan-central:product:solo` | `solo.env` |
 | Front Desk WordPress plugin | none (site pairing, see below) | — | — | — | per-site secret |
 
-The `field`, `desk` and `academy` app IDs are the stored legacy IDs for Sorted, Supercharged and Skilled. Do not rename them in tokens, routes or the database.
+The `field`, `desk` and `academy` app IDs are the stored legacy IDs for Sorted, Supercharged and Skilled. Do not rename them in tokens, routes or the database. Scheduled, Synced and Solo use their product id.
+
+App addresses are in `deploy/hostnames.json` and the example setup config `deploy/logto-provision.example.json`. The Synced and Solo addresses (`app.syncedat.work`, `app.soloat.work`) are reversible defaults chosen before go-live.
+After sign-out, Logto accepts both `<app origin>/` and `<app origin>/auth/titan/<app id>/logout`.
 
 Every product file holds the same names, so any stack can read them:
 
@@ -39,7 +44,10 @@ Every product file holds the same names, so any stack can read them:
 | `TITAN_OIDC_RESOURCE` | Send as `resource` when signing in, so the access token is a JWT for this app's audience. |
 | `TITAN_OIDC_SCOPES` | `openid profile email` |
 | `TITAN_SERVICE_TOKEN_URL`, `TITAN_SERVICE_CLIENT_ID`, `TITAN_SERVICE_CLIENT_SECRET`, `TITAN_SERVICE_RESOURCE` | Machine-to-machine token for server-to-server calls to Central. Logto takes `resource`, not `audience`. |
-| `TITAN_CENTRAL_ORIGIN` | `https://titanzero.pro` |
+| `TITAN_CENTRAL_ORIGIN`, `TITAN_CENTRAL_API_BASE` | `https://titanzero.pro` |
+| `TITAN_PRODUCT_ID`, `TITAN_OIDC_AUDIENCE` | The product id and its sign-in audience. |
+| `TITAN_SESSION_REVOCATION_APPLICATION_ID`, `TITAN_SESSION_REVOCATION_SECRET` | The app id in signed `session_revoked` events, and the route secret that signs them (generated on the server; the outbox worker holds the same value). See `apps/control-api/src/session-revocation-receiver.mjs`. |
+| `TITAN_LINK_ASSERTION_APPLICATION_ID` | The app id Central expects on signed account links. The app makes its own Ed25519 key and gives Central only the public key ([LINKING.md](LINKING.md)). |
 
 ## The access check every app calls
 
@@ -55,7 +63,7 @@ Authorization: Bearer <the user's access token for urn:titan-central:app:superch
 | `401` | Token missing, expired, wrong issuer or wrong audience. Sign in again. |
 | `429` / `503` | Too many requests, or Central cannot decide. Fail closed and retry later. |
 
-`application` is `field`, `desk` or `academy`. Actions per role are in `packages/control-plane/src/applications.ts` (for example `session:open`, `jobs:read`, `communications:read`). Scheduled is not accepted by this route yet (Central [#100](https://github.com/Masterleeaus/Central/issues/100)).
+`application` is `field`, `desk` or `academy`. Actions per role are in `packages/control-plane/src/applications.ts` (for example `session:open`, `jobs:read`, `communications:read`). Scheduled, Synced and Solo are not accepted by this route yet (Central [#100](https://github.com/Masterleeaus/Central/issues/100)), though their plans can already grant `session:open` (and `bookings:read` for Scheduled) when `TITAN_BILLING_CANONICAL_GRANTS` lists them ([SUBSCRIPTIONS.md](SUBSCRIPTIONS.md)).
 
 ## SuperchargedAt.Work (Node, Express)
 
@@ -113,14 +121,15 @@ ScheduledAt.Work is one Laravel app (ADR-009). It already has a Central route be
 
 ## Sign out
 
-Each app clears its own session, then sends the browser to Logto's end-session endpoint with its registered post-logout URI (`<app origin>/`). Central-wide global logout (`TITAN_GLOBAL_LOGOUT_ENABLED`) stays off until every product has a session loader (Central [#6](https://github.com/Masterleeaus/Central/issues/6), [#102](https://github.com/Masterleeaus/Central/issues/102)).
+Each app clears its own session, then sends the browser to Logto's end-session endpoint with a registered post-logout URI (`<app origin>/` or `<app origin>/auth/titan/<app id>/logout`). Central-wide global logout (`TITAN_GLOBAL_LOGOUT_ENABLED`) stays off until every product has a session loader (Central [#6](https://github.com/Masterleeaus/Central/issues/6), [#102](https://github.com/Masterleeaus/Central/issues/102)).
 
 ## Still open before every app can switch on
 
 | Item | Where |
 | --- | --- |
 | Which company a person is working in when they arrive at a product | Central #186, #32 |
-| Scheduled in the access check route | Central #100 |
+| Scheduled, Synced and Solo in the access check route | Central #100 |
+| Synced and Solo products built and deployed at their addresses | product owners |
 | Switch on the Front Desk pairing route | Central #189, #152 |
 | Each product's local account links | Sorted #38, Supercharged #193, Skilled #71 |
 | One real staging sign-in per app, then the go/no-go checklist | Central #141, #160 |

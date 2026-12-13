@@ -23,6 +23,8 @@ import { createHash } from 'node:crypto';
 import { CatalogueError, coveredApplications, frontDeskPlanLevel } from './plan-catalogue.js';
 import { frontDeskPlanLevelForSnapshot, isAccessGrantState, isAllowedTransition, mapSubscriptionToEntitlements, subscriptionAccessUntil, SubscriptionMappingError, } from './subscription-model.js';
 import { ProviderUnavailableError } from './billing-adapter.js';
+const CANONICAL_GRANTS = new Set(['scheduled', 'synced', 'solo']);
+const LEGACY_GRANTS = new Set(['field', 'desk', 'academy']);
 const sha256Hex = (value) => createHash('sha256').update(value, 'utf8').digest('hex');
 /** Deterministic UUID (version 5 layout) from the given parts. Used for request ids and entitlement ids, so a
  * replayed event produces the same request id and is recognised by the provisioning audit table. */
@@ -54,7 +56,14 @@ export class SubscriptionLifecycle {
             throw new Error('a validated plan catalogue is required');
         if (typeof options.secret !== 'string' || options.secret.length === 0)
             throw new Error('webhook secret is required');
+        const extra = options.canonicalGrants ?? [];
+        if (!Array.isArray(extra) || extra.some(id => !CANONICAL_GRANTS.has(id)) || new Set(extra).size !== extra.length) {
+            throw new Error('canonicalGrants must list distinct ids from scheduled, synced and solo');
+        }
+        this.writable = new Set([...LEGACY_GRANTS, ...extra]);
     }
+    /** Applications whose entitlement changes this lifecycle writes. */
+    writable;
     async handle(request) {
         const now = this.options.clock?.() ?? new Date();
         const verification = this.options.adapter.verify(request, this.options.secret, now);
@@ -95,7 +104,8 @@ export class SubscriptionLifecycle {
         let frontDesk = null;
         try {
             const covered = coveredApplications(this.options.catalogue, event.snapshot.planId, event.snapshot.addOnIds);
-            changes = mapSubscriptionToEntitlements(event.snapshot, this.options.catalogue).filter(change => covered.has(change.applicationId));
+            changes = mapSubscriptionToEntitlements(event.snapshot, this.options.catalogue)
+                .filter(change => covered.has(change.applicationId) && this.writable.has(change.applicationId));
             accessUntil = subscriptionAccessUntil(event.snapshot);
             if (frontDeskPlanLevel(this.options.catalogue, event.snapshot.planId) !== null) {
                 frontDesk = frontDeskPlanLevelForSnapshot(event.snapshot, this.options.catalogue);

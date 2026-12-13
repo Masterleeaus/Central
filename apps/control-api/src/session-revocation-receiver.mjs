@@ -8,8 +8,8 @@ import {handleInbound} from '../../../packages/control-plane/dist/outbox-consume
 import {OutboxError} from '../../../packages/control-plane/dist/outbox.js';
 
 /** Product id -> application id carried in the session_revoked payload. Scheduled, Synced and Solo have no legacy id
- * and use their own. Central emits session_revoked for synced and solo only once they hold entitlements (not yet:
- * see docs/SUBSCRIPTIONS.md); the receiver contract is declared now so each registry product has one. */
+ * and use their own. Central emits session_revoked for synced and solo only when the operator turns their grants on
+ * (TITAN_BILLING_CANONICAL_GRANTS, after migration 0045; docs/SUBSCRIPTIONS.md). */
 export const SESSION_REVOKED_CONSUMERS=Object.freeze({sorted:'field',supercharged:'desk',lms:'academy',scheduled:'scheduled',synced:'synced',solo:'solo'});
 const SESSION_REVOKED_EVENT_TYPE='session_revoked';
 /** The only envelope schema this receiver understands (session-revocation-event.ts, registry in outbox.ts). */

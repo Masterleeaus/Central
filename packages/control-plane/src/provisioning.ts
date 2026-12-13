@@ -5,15 +5,18 @@
  * before this class is called (see link-assertion.ts and docs/LINKING.md).
  */
 import { createHash } from 'node:crypto';
-import type { ApplicationId, MembershipRole } from './contracts.js';
+import type { ApplicationId, GrantApplicationId, MembershipRole } from './contracts.js';
 import type { SqlPool, SqlClient, MemberState, GrantState } from './postgres.js';
 import { recordActivity } from './activity-events.js';
 import { enqueueSessionRevoked } from './session-revocation-event.js';
 import type { ActivityEventInput } from './activity-events.js';
 
-/** Application of an entitlement or link. 'scheduled' passes validation only on a provisioner built with
- * { scheduled: true }; by default it is refused, as before. */
-export type ProvisionedApplicationId = ApplicationId | 'scheduled';
+/** Application of an entitlement or link. 'scheduled', 'synced' and 'solo' pass validation only on a provisioner built
+ * with { scheduled: true }, { synced: true } or { solo: true } respectively; by default each is refused, as before.
+ * Synced and Solo need migration 0045 (their CHECK constraints). */
+export type ProvisionedApplicationId = GrantApplicationId;
+/** Which non-legacy applications a provisioner accepts. Every flag defaults to false. */
+export interface ProvisionerOptions { scheduled?: boolean; synced?: boolean; solo?: boolean }
 export type ProvisioningCommand =
  | { kind:'identity'; id:string; logtoSubject:string }
  | { kind:'organisation'; id:string; logtoOrganisationId:string }
@@ -66,16 +69,16 @@ const uuid = (v:unknown):v is string=>typeof v==='string' && /^[a-f\d]{8}-(?:[a-
 const nonempty=(s:unknown,max=256):s is string=>typeof s==='string' && s.length>0 && s.length<=max && s.trim()===s && !/[\x00-\x1f\x7f]/.test(s);
 const revision=(v:unknown):v is number=>Number.isSafeInteger(v) && (v as number)>=1;
 const roles=new Set(['owner','admin','manager','member','learner']);
-const LEGACY_APPS:ReadonlySet<string>=new Set(['field','desk','academy']);
-const WITH_SCHEDULED:ReadonlySet<string>=new Set(['field','desk','academy','scheduled']);
+const LEGACY_APPS:readonly ApplicationId[]=['field','desk','academy'];
 const memberStates=new Set<MemberState>(['active','invited','suspended','revoked']);
 const grantStates=new Set<GrantState>(['active','trialing','paused','expired','revoked']);
 /** Compact JWS shape only; the signature itself is verified by TrustedProvisioningService. */
 const assertionShape=(v:unknown):v is string=>typeof v==='string' && v.length<=4096 && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(v);
 /** Role rank used only to detect demotion; higher is more privileged. */
 const ROLE_RANK: Record<MembershipRole, number> = { learner:0, member:1, manager:2, admin:3, owner:4 };
-/** Every application whose sessions must be revoked when a member's access is reduced. */
-const SESSION_APPS: readonly (ApplicationId|'scheduled')[] = ['desk','field','academy','scheduled'];
+/** Applications whose sessions are always revoked when a member's access is reduced. Synced and Solo are added only on
+ * a provisioner that accepts them, because their revocation rows need migration 0045. */
+const SESSION_APPS: readonly GrantApplicationId[] = ['desk','field','academy','scheduled'];
 const validDate=(d:string|undefined)=>!d || (Number.isFinite(Date.parse(d)) && new Date(d).toISOString()===d);
 const validFeatures=(f:unknown):f is readonly string[]=>Array.isArray(f)&&f.length<=100&&f.every(x=>nonempty(x,100))&&new Set(f).size===f.length;
 const isoOrNull=(v:unknown):string|null=>{if(v===null||v===undefined) return null;const d=new Date(v as string|Date);if(!Number.isFinite(d.valueOf())) throw Error('invalid stored expiry');return d.toISOString();};
@@ -122,8 +125,14 @@ function validate(c:ProvisioningCommand, context:ProvisioningContext, apps:Reado
  */
 export class CentralProvisioner {
  private readonly apps:ReadonlySet<string>;
- /** options.scheduled accepts 'scheduled' entitlements and links (migration 0039). Default false. */
- constructor(private readonly pool:SqlPool, options:{scheduled?:boolean}={}){ this.apps=options.scheduled===true?WITH_SCHEDULED:LEGACY_APPS; }
+ private readonly sessionApps:readonly GrantApplicationId[];
+ /** options.scheduled accepts 'scheduled' entitlements and links (migration 0039); options.synced and options.solo accept
+  * theirs (migration 0045). Each defaults to false. */
+ constructor(private readonly pool:SqlPool, options:ProvisionerOptions={}){
+  const extra=(['scheduled','synced','solo'] as const).filter(id=>options[id]===true);
+  this.apps=new Set<string>([...LEGACY_APPS,...extra]);
+  this.sessionApps=[...SESSION_APPS,...extra.filter(id=>!SESSION_APPS.includes(id))];
+ }
  async apply(context:ProvisioningContext, command:ProvisioningCommand):Promise<'created'|'updated'|'replayed'> {
   validate(command,context,this.apps);
   const conn=await this.pool.connect(); let begun=false;
@@ -144,7 +153,7 @@ export class CentralProvisioner {
    try {
     outcome = isCreate(command) ? (await insertProvisioning(conn,command), 'created')
      : command.kind==='link_review_resolve' ? await resolveLinkReview(conn,context,command)
-     : (await applyUpdate(conn,command), 'updated');
+     : (await applyUpdate(conn,command,this.sessionApps), 'updated');
    } catch (e) {
     if(!(e instanceof LinkReviewSignal)) throw e;
     // Fail closed: the link is not written. The review and the audit record commit, then the caller is told.
@@ -281,7 +290,7 @@ async function createLink(conn:SqlClient,c:LinkCommand):Promise<void>{
 
 /** Update and revoke commands. Each row is locked with FOR UPDATE, the expected revision is
  * compared, and the revision is advanced by the same statement that changes the state. */
-async function applyUpdate(conn:SqlClient,c:Exclude<ProvisioningCommand,CreateCommand>):Promise<void>{
+async function applyUpdate(conn:SqlClient,c:Exclude<ProvisioningCommand,CreateCommand>,sessionApps:readonly GrantApplicationId[]):Promise<void>{
  switch(c.kind){
   case 'membership_update': {
    const locked=await conn.query('SELECT m.organisation_id, m.role, m.state, m.revision, i.logto_subject FROM titan.memberships m JOIN titan.identities i ON i.id=m.identity_id WHERE m.id=$1 FOR UPDATE OF m',[c.id]);
@@ -294,7 +303,7 @@ async function applyUpdate(conn:SqlClient,c:Exclude<ProvisioningCommand,CreateCo
    const updated=await conn.query('UPDATE titan.memberships SET role=$3, state=$4, revision=revision+1 WHERE id=$1 AND revision=$2',[c.id,c.expectedRevision,nextRole,nextState]);
    if(updated.rowCount!==1) throw Error('revision conflict: membership changed');
    const reduced=nextState!=='active'||ROLE_RANK[nextRole]<ROLE_RANK[currentRole];
-   if(reduced) for(const app of SESSION_APPS) await bumpGeneration(conn,app,String(current.logto_subject),String(current.organisation_id));
+   if(reduced) for(const app of sessionApps) await bumpGeneration(conn,app,String(current.logto_subject),String(current.organisation_id));
    return;
   }
   case 'entitlement_update': {
@@ -313,7 +322,7 @@ async function applyUpdate(conn:SqlClient,c:Exclude<ProvisioningCommand,CreateCo
    const removedFeature=currentFeatures.some(f=>!nextFeatures.includes(f));
    const expiryReduced=nextExpiry!==null&&(currentExpiry===null||Date.parse(nextExpiry)<Date.parse(currentExpiry));
    if(c.state!=='active'&&c.state!=='trialing'||removedFeature||expiryReduced){
-    const app=String(current.application_id) as ApplicationId;
+    const app=String(current.application_id) as GrantApplicationId;
     const members=await conn.query('SELECT i.logto_subject, m.organisation_id FROM titan.memberships m JOIN titan.identities i ON i.id=m.identity_id WHERE m.organisation_id=$1',[String(current.organisation_id)]);
     for(const row of members.rows) await bumpGeneration(conn,app,String(row.logto_subject),String(row.organisation_id));
    }
@@ -340,7 +349,7 @@ async function applyUpdate(conn:SqlClient,c:Exclude<ProvisioningCommand,CreateCo
    }
    if(updated.rowCount!==1) throw Error('revision conflict: account link changed');
    // The account a session was issued for has changed (or was re-established): revoke sessions for this subject and app.
-   await bumpGeneration(conn,String(current.application_id) as ApplicationId,String(current.logto_subject),String(current.organisation_id));
+   await bumpGeneration(conn,String(current.application_id) as GrantApplicationId,String(current.logto_subject),String(current.organisation_id));
    return;
   }
   case 'link_revoke': {
@@ -351,7 +360,7 @@ async function applyUpdate(conn:SqlClient,c:Exclude<ProvisioningCommand,CreateCo
    if(current.state!=='verified') throw Error('account link is not verified');
    const updated=await conn.query("UPDATE titan.local_account_links SET state='revoked', revision=revision+1 WHERE id=$1 AND revision=$2 AND state='verified'",[c.id,c.expectedRevision]);
    if(updated.rowCount!==1) throw Error('revision conflict: account link changed');
-   await bumpGeneration(conn,String(current.application_id) as ApplicationId,String(current.logto_subject),String(current.organisation_id));
+   await bumpGeneration(conn,String(current.application_id) as GrantApplicationId,String(current.logto_subject),String(current.organisation_id));
    return;
   }
  }
@@ -360,7 +369,7 @@ async function applyUpdate(conn:SqlClient,c:Exclude<ProvisioningCommand,CreateCo
 /** Advances the session revocation generation for one application, subject and organisation, and writes the matching
  * signed session_revoked event. Runs on the caller's transaction so a failure rolls back the row change, the audit record
  * and the event. */
-async function bumpGeneration(conn:SqlClient,applicationId:ApplicationId|'scheduled',logtoSubject:string,organisationId:string):Promise<void>{
+async function bumpGeneration(conn:SqlClient,applicationId:GrantApplicationId,logtoSubject:string,organisationId:string):Promise<void>{
  const result=await conn.query(`INSERT INTO titan.titan_session_revocations (application_id,logto_subject,organisation_id,generation)
 VALUES ($1,$2,$3,1) ON CONFLICT (application_id,logto_subject,organisation_id)
 DO UPDATE SET generation=titan_session_revocations.generation+1,revoked_at=now()

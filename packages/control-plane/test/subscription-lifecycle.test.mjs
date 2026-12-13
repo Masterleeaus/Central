@@ -212,7 +212,7 @@ test('plans are per app: one subscription never revokes an application another s
   assert.equal(h.db.revocationsFor('desk', 'usr_1', ORG), 1);
 });
 
-test('a plan with pending grants records the subscription state and writes no entitlement', async () => {
+test('by default a Scheduled, Synced, Solo or Front Desk plan records the subscription state and writes no entitlement', async () => {
   const h = harness();
   await h.send(ev('s1', 'active', { subscription: 'sub_sorted', plan: 'sorted_byo_keys', periodEndsAt: '2026-12-01T00:00:00.000Z', occurred: '2026-11-01T00:00:00Z' }));
   const audit = h.db.state.audit.length;
@@ -226,6 +226,51 @@ test('a plan with pending grants records the subscription state and writes no en
   assert.equal(h.db.state.audit.length, audit, 'no provisioning write for any pending plan');
   assert.equal(h.field().state, 'active');
   assert.equal(h.db.revocationsFor(...REVOKE_KEY()), 0);
+});
+
+test('with canonicalGrants, Scheduled, Synced and Solo plans grant through the provisioning path and revoke on refund', async () => {
+  const db = fakeControlDb({ memberships: [MEMBER], entitlements: [] });
+  const lc = new SubscriptionLifecycle({
+    adapter: fakeAdapter(), secret: FAKE_SECRET, ledger: memoryLedger(), entitlements: new PostgresEntitlementReader(db.pool),
+    provisioning: new CentralProvisioner(db.pool, { scheduled: true, synced: true, solo: true }), catalogue: PLAN_CATALOGUE,
+    canonicalGrants: ['scheduled', 'synced', 'solo'],
+  });
+  const send = (body) => lc.handle(deliver(body));
+  const row = (app) => db.state.entitlements.find(e => e.application_id === app);
+  const granted = { scheduled: ['bookings:read', 'session:open'], synced: ['session:open'], solo: ['session:open'] };
+  for (const [app, plan] of [['scheduled', 'scheduled_standard_ai'], ['synced', 'synced_byo_keys'], ['solo', 'solo_unlimited_ai']]) {
+    const out = await send(ev(`g-${app}`, 'active', { subscription: `sub_${app}`, plan, periodEndsAt: '2026-12-01T00:00:00.000Z', occurred: '2026-11-01T00:00:00Z' }));
+    assert.deepEqual(out, { status: 'applied', mutations: 1 }, app);
+    assert.equal(row(app).state, 'active', app);
+    assert.deepEqual([...row(app).features].sort(), granted[app], app);
+    assert.equal(row(app).expires_at, '2026-12-01T00:00:00.000Z', app);
+    const refund = await send(ev(`r-${app}`, 'refunded', { subscription: `sub_${app}`, plan, occurred: '2026-11-02T00:00:00Z' }));
+    assert.equal(refund.status, 'applied', app);
+    assert.equal(row(app).state, 'revoked', app);
+    assert.equal(db.revocationsFor(app, 'usr_1', ORG), 1, `${app} sessions end on refund`);
+  }
+  assert.equal(db.state.entitlements.some(e => ['field', 'desk', 'academy'].includes(e.application_id)), false, 'no legacy row written');
+});
+
+test('canonicalGrants writes only the applications it names', async () => {
+  const db = fakeControlDb({ memberships: [MEMBER], entitlements: [] });
+  const lc = new SubscriptionLifecycle({
+    adapter: fakeAdapter(), secret: FAKE_SECRET, ledger: memoryLedger(), entitlements: new PostgresEntitlementReader(db.pool),
+    provisioning: new CentralProvisioner(db.pool, { scheduled: true }), catalogue: PLAN_CATALOGUE, canonicalGrants: ['scheduled'],
+  });
+  const synced = await lc.handle(deliver(ev('o1', 'active', { subscription: 'sub_s', plan: 'synced_standard_ai', periodEndsAt: '2026-12-01T00:00:00.000Z' })));
+  assert.deepEqual(synced, { status: 'applied', mutations: 0 });
+  const scheduled = await lc.handle(deliver(ev('o2', 'active', { subscription: 'sub_t', plan: 'scheduled_byo_keys', periodEndsAt: '2026-12-01T00:00:00.000Z' })));
+  assert.deepEqual(scheduled, { status: 'applied', mutations: 1 });
+  assert.deepEqual(db.state.entitlements.map(e => e.application_id), ['scheduled']);
+});
+
+test('the lifecycle refuses canonicalGrants with an unknown, legacy or repeated id', () => {
+  const base = { adapter: fakeAdapter(), secret: FAKE_SECRET, ledger: memoryLedger(), entitlements: { entitlement: async () => undefined }, provisioning: { apply: async () => {} }, catalogue: PLAN_CATALOGUE };
+  for (const bad of [['field'], ['sorted'], ['frontdesk'], ['synced', 'synced'], 'synced']) {
+    assert.throws(() => new SubscriptionLifecycle({ ...base, canonicalGrants: bad }), /canonicalGrants/, JSON.stringify(bad));
+  }
+  assert.ok(new SubscriptionLifecycle({ ...base, canonicalGrants: [] }));
 });
 
 test('the lifecycle refuses an unvalidated catalogue and a missing secret', () => {

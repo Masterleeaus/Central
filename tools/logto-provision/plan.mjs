@@ -6,6 +6,7 @@
  *
  * Paths come from the existing contracts, never hand-written:
  *  - product callback  /auth/titan/{applicationId}/callback   (packages/control-plane/src/applications.ts)
+ *  - product logout    /auth/titan/{applicationId}/logout     (oidcLogoutPath, deploy/logto-applications.json)
  *  - Central callback  /auth/central/callback                 (apps/control-api/src/central-browser-router.mjs)
  *  - service audience  urn:titan-central:product:{product}    (apps/control-api/src/config-read.mjs productAudience)
  */
@@ -15,7 +16,10 @@ export const PRODUCTS = Object.freeze({
   sorted: Object.freeze({ appId: 'field', label: 'SortedAt.Work', audienceVar: 'TITAN_FIELD_AUDIENCE', originVar: 'TITAN_FIELD_ORIGIN', launcherVar: 'TITAN_CENTRAL_SORTED_ORIGIN' }),
   supercharged: Object.freeze({ appId: 'desk', label: 'SuperchargedAt.Work', audienceVar: 'TITAN_DESK_AUDIENCE', originVar: 'TITAN_DESK_ORIGIN', launcherVar: 'TITAN_CENTRAL_SUPERCHARGED_ORIGIN' }),
   lms: Object.freeze({ appId: 'academy', label: 'SkilledAt.Work', audienceVar: 'TITAN_ACADEMY_AUDIENCE', originVar: 'TITAN_ACADEMY_ORIGIN', launcherVar: 'TITAN_CENTRAL_LMS_ORIGIN' }),
-  scheduled: Object.freeze({ appId: 'scheduled', label: 'ScheduledAt.Work', audienceVar: 'TITAN_SCHEDULED_AUDIENCE', originVar: 'TITAN_SCHEDULED_ORIGIN', launcherVar: null }),
+  scheduled: Object.freeze({ appId: 'scheduled', label: 'ScheduledAt.Work', audienceVar: 'TITAN_SCHEDULED_AUDIENCE', originVar: 'TITAN_SCHEDULED_ORIGIN', launcherVar: 'TITAN_CENTRAL_SCHEDULED_ORIGIN' }),
+  // Synced and Solo have no legacy id and Central reads no audience variable for them.
+  synced: Object.freeze({ appId: 'synced', label: 'SyncedAt.Work', audienceVar: null, originVar: 'TITAN_SYNCED_ORIGIN', launcherVar: 'TITAN_CENTRAL_SYNCED_ORIGIN' }),
+  solo: Object.freeze({ appId: 'solo', label: 'SoloAt.Work', audienceVar: null, originVar: 'TITAN_SOLO_ORIGIN', launcherVar: 'TITAN_CENTRAL_SOLO_ORIGIN' }),
 });
 /** The three legacy origins must be set together or not at all (docs/PRODUCT_REGISTRY.md). */
 export const LEGACY_TRIO = Object.freeze(['sorted', 'supercharged', 'lms']);
@@ -24,11 +28,14 @@ export const CENTRAL_CALLBACK_PATH = '/auth/central/callback';
 /** Registered post-logout landing for global logout (TITAN_GLOBAL_LOGOUT_POST_URI). */
 export const CENTRAL_SIGNED_OUT_PATH = '/auth/titan/signed-out';
 export const SERVICE_SCOPE = 'service:call';
+/** Scopes on each product's service audience. config:read is the scope deploy/logto-m2m-clients.json declares. */
+export const SERVICE_SCOPES = Object.freeze([SERVICE_SCOPE, 'config:read']);
 export const MARKER = 'titanCentralKey';
 
 export const userAudience = product => `urn:titan-central:app:${product}`;
 export const serviceAudience = product => `urn:titan-central:product:${product}`;
 export const callbackPath = appId => `/auth/titan/${appId}/callback`;
+export const logoutPath = appId => `/auth/titan/${appId}/logout`;
 export const serviceRoleName = product => `titan-${product}-service`;
 
 export class PlanError extends Error {
@@ -67,7 +74,7 @@ export function buildPlan(config) {
   const centralOrigin = httpsOrigin('centralOrigin', config.centralOrigin);
   const productsIn = config.products ?? {};
   if (typeof productsIn !== 'object' || Array.isArray(productsIn)) throw new PlanError('products must be an object');
-  for (const key of Object.keys(productsIn)) if (!PRODUCTS[key]) throw new PlanError(`unknown product: ${key}`);
+  for (const key of Object.keys(productsIn)) if (!Object.hasOwn(PRODUCTS, key)) throw new PlanError(`unknown product: ${key}`);
 
   const products = [];
   for (const [product, meta] of Object.entries(PRODUCTS)) {
@@ -77,7 +84,7 @@ export function buildPlan(config) {
     const extra = entry.extraRedirectUris ?? [];
     if (!Array.isArray(extra) || extra.length > 5) throw new PlanError(`products.${product}.extraRedirectUris must be a list of at most 5`);
     const redirectUris = [`${origin}${callbackPath(meta.appId)}`, ...extra.map((u, i) => sameOriginUri(`products.${product}.extraRedirectUris[${i}]`, origin, u))];
-    products.push({ product, ...meta, origin, redirectUris: [...new Set(redirectUris)], postLogoutRedirectUris: [`${origin}/`] });
+    products.push({ product, ...meta, origin, redirectUris: [...new Set(redirectUris)], postLogoutRedirectUris: [`${origin}/`, `${origin}${logoutPath(meta.appId)}`] });
   }
   const origins = [centralOrigin, ...products.map(p => p.origin)];
   if (new Set(origins).size !== origins.length) throw new PlanError('Central and every product need their own origin');
@@ -95,8 +102,8 @@ export function buildPlan(config) {
   const roles = [];
   for (const p of products) {
     resources.push({ key: `app:${p.product}`, name: `${p.label} sign-in`, indicator: userAudience(p.product), scopes: [] });
-    resources.push({ key: `service:${p.product}`, name: `${p.label} service calls`, indicator: serviceAudience(p.product), scopes: [SERVICE_SCOPE] });
-    roles.push({ name: serviceRoleName(p.product), description: `${p.label} service client`, scopes: [{ indicator: serviceAudience(p.product), scope: SERVICE_SCOPE }] });
+    resources.push({ key: `service:${p.product}`, name: `${p.label} service calls`, indicator: serviceAudience(p.product), scopes: [...SERVICE_SCOPES] });
+    roles.push({ name: serviceRoleName(p.product), description: `${p.label} service client`, scopes: SERVICE_SCOPES.map(scope => ({ indicator: serviceAudience(p.product), scope })) });
     applications.push({
       key: `product:${p.product}`, name: p.label, description: `${p.label} sign-in through Titan Central`, type: 'Traditional',
       redirectUris: p.redirectUris, postLogoutRedirectUris: p.postLogoutRedirectUris,

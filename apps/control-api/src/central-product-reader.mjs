@@ -1,14 +1,15 @@
 /**
  * Read-only trusted launch access. Legacy app identifiers are mapped to their
  * displayed product names until the shared schema migration is adopted.
- * Scheduled has no legacy identifier, so its canonical ID is used directly; the
- * legacy entitlement table does not accept it, so it stays denied until the
- * canonical registry (migration 0013) is the read source.
+ * Scheduled, Synced and Solo have no legacy identifier, so their canonical IDs are
+ * used directly (migrations 0039 and 0045 let titan.entitlements and
+ * titan.local_account_links hold them). Each stays denied until a plan grants it.
  * Every decision is taken from a single RLS-scoped repeatable-read snapshot.
  */
 import {withCentralReadSnapshot} from '../../../packages/control-plane/dist/index.js';
 
-const APPLICATIONS=Object.freeze({sorted:'field',supercharged:'desk',lms:'academy',scheduled:'scheduled'});
+export const PRODUCT_READER_APPLICATIONS=Object.freeze({sorted:'field',supercharged:'desk',lms:'academy',scheduled:'scheduled',synced:'synced',solo:'solo'});
+const APPLICATIONS=PRODUCT_READER_APPLICATIONS;
 const validCompany=value=>typeof value==='string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value);
 const validSubject=value=>typeof value==='string' && value.length>0 && value.length<=256 && !/[\r\n\0]/.test(value);
 const live=expiry=>!expiry || (Number.isFinite(Date.parse(expiry)) && Date.parse(expiry)>Date.now());

@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const read = (rel) => readFileSync(resolve(root, rel), 'utf8');
 
-const APPS = ['Central', 'Scheduled', 'Sorted', 'Skilled', 'Supercharged'];
+const APPS = ['Central', 'Scheduled', 'Sorted', 'Skilled', 'Supercharged', 'Synced', 'Solo'];
 const STATES = new Set(['yes', 'partial', 'no']);
 
 // Returns the data rows of the first markdown table under the given heading.
@@ -207,6 +207,8 @@ test('brand map has four plugin app upgrades and every registry product appears 
 test('brand map rules reject an invented host, an unconfirmed host and an unknown product', () => {
   assert.notDeepEqual(brandRowProblems(['Solo', 'soloat.work', 'TO DECIDE', 'none', 'TO DECIDE', 'no']), []);
   assert.notDeepEqual(brandRowProblems(['Skilled', 'skilledat.work', 'lms.titanzero.io', 'lms (academy)', 'Backend authority', 'yes']), []);
-  assert.notDeepEqual(brandRowProblems(['Solo', 'TO DECIDE', 'TO DECIDE', 'solo (none)', 'Backend authority', 'yes']), []);
+  assert.notDeepEqual(brandRowProblems(['Solo', 'TO DECIDE', 'app.solo.example', 'solo (none)', 'Backend authority', 'no']), []);
+  assert.notDeepEqual(brandRowProblems(['Solo', 'TO DECIDE', 'app.soloat.work', 'solo (none)', 'Experience surface', 'no']), []);
+  assert.notDeepEqual(brandRowProblems(['Solo', 'TO DECIDE', 'app.soloat.work', 'trade (none)', 'Backend authority', 'no']), []);
   assert.notDeepEqual(brandRowProblems(['Synced', 'TO DECIDE', 'TO DECIDE', 'none', 'Experience surface', 'yes']), []);
 });

@@ -1,7 +1,7 @@
 /** Canonical subscription state model and its mapping to entitlements (issue #35).
  * Pure functions: no I/O and no clock. See docs/SUBSCRIPTIONS.md for the full rules and open decisions.
  */
-import type { ApplicationId } from './contracts.js';
+import type { ApplicationId, CanonicalApplicationId, GrantApplicationId } from './contracts.js';
 import type { GrantState } from './postgres.js';
 import { type FrontDeskPlanLevel, type PlanCatalogue } from './plan-catalogue.js';
 export declare const SUBSCRIPTION_STATES: readonly ["trial", "active", "grace", "cancelled", "refunded", "expired"];
@@ -29,7 +29,7 @@ export interface SubscriptionSnapshot {
     readonly accessEndsAt?: string;
 }
 export interface EntitlementChange {
-    readonly applicationId: ApplicationId;
+    readonly applicationId: GrantApplicationId;
     readonly state: GrantState;
     readonly features: readonly string[];
     readonly expiresAt: string | null;
@@ -38,6 +38,9 @@ export declare class SubscriptionMappingError extends Error {
     constructor(message: string);
 }
 export declare const APPLICATION_IDS: readonly ApplicationId[];
+/** Applications with no legacy id. A change is produced for one only when the plan or an add-on grants it, so a plan
+ * for a legacy application maps exactly as before (one change per legacy application). */
+export declare const CANONICAL_GRANT_APPLICATION_IDS: readonly CanonicalApplicationId[];
 export declare function isAccessGrantState(state: GrantState): boolean;
 /** Deterministic mapping from one subscription snapshot to one entitlement change per application.
  *  - trial     -> trialing until trialEndsAt
@@ -46,7 +49,8 @@ export declare function isAccessGrantState(state: GrantState): boolean;
  *  - cancelled -> active until accessEndsAt when given; otherwise revoked now (TO DECIDE)
  *  - refunded  -> revoked, no features
  *  - expired   -> expired, no features
- * An application that the plan and add-ons do not cover is always revoked with no features.
+ * An application that the plan and add-ons do not cover is always revoked with no features. Scheduled, Synced and
+ * Solo appear only when the plan or an add-on grants them.
  * Throws SubscriptionMappingError or CatalogueError; the caller must treat both as a rejected event. */
 export declare function mapSubscriptionToEntitlements(snapshot: SubscriptionSnapshot, catalogue: PlanCatalogue): readonly EntitlementChange[];
 /** When access from one subscription snapshot ends: the trial, period, grace or paid access end, or null when the

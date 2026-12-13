@@ -1,5 +1,10 @@
 /** Titan-owned contracts. Logto remains authoritative for identity and OIDC authentication. */
 export type ApplicationId = 'field' | 'desk' | 'academy';
+/** Products that never had a legacy application id. They use their canonical product id as application id
+ * (entitlements, account links, session revocation, OIDC paths). They are not accepted by the access check route yet. */
+export type CanonicalApplicationId = 'scheduled' | 'synced' | 'solo';
+/** Every application id a plan may grant and an entitlement row may carry (migrations 0039 and 0045). */
+export type GrantApplicationId = ApplicationId | CanonicalApplicationId;
 export type IdentityId = string;
 export type OrganisationId = string;
 export type MembershipRole = 'owner' | 'admin' | 'manager' | 'member' | 'learner';
