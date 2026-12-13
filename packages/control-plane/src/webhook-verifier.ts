@@ -13,7 +13,11 @@ export type WebhookRejectCode =
   | 'malformed_signature'
   | 'bad_signature'
   | 'stale_timestamp'
-  | 'future_timestamp';
+  | 'future_timestamp'
+  // Used by provider adapters with certificate-based schemes (paypal-billing-adapter.ts).
+  | 'unsupported_algorithm'
+  | 'certificate_url_not_allowed'
+  | 'certificate_unavailable';
 
 export type WebhookVerification = { ok: true; timestamp: number } | { ok: false; code: WebhookRejectCode };
 

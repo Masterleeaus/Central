@@ -1,7 +1,9 @@
 # Subscription lifecycle and entitlements
 
-Status: implemented as a provider-agnostic core in `packages/control-plane`. No real billing provider is connected,
-no webhook HTTP route exists in `apps/control-api`, and the plan catalogue holds placeholders. Items marked
+Status: implemented as a provider-agnostic core in `packages/control-plane`, with a PayPal adapter and webhook route that
+are off by default (`TITAN_BILLING_PROVIDER` unset). The plan catalogue still holds placeholders.
+
+Billing provider: PayPal (owner decision, 2026-12-13). Items marked
 **TO DECIDE** are open product, finance or security decisions. The code does not invent answers to them.
 
 ## Boundaries
@@ -24,6 +26,8 @@ no webhook HTTP route exists in `apps/control-api`, and the plan catalogue holds
 | `billing-adapter.ts` | The adapter interface a provider implements: `verify` and `parse`. |
 | `subscription-lifecycle.ts` | The service: verify, dedupe, order, check the transition, map, mutate through the provisioning port, record. |
 | `billing-ledger-pg.ts` | PostgreSQL ledger (migration 0015) and entitlement reader (through the organisation-scoped read snapshot). |
+| `paypal-billing-adapter.ts` | PayPal adapter: offline signature check, CRC32, and the PayPal subscription to snapshot mapping. |
+| `paypal-certificate-cache.ts` | Fetches and caches PayPal's signing certificate for an allowed URL, through an injected fetch. |
 | `provisioning.ts` | `entitlement_update` now also accepts `features` and `expiresAt`, and revokes sessions on any reduction. |
 
 ## State model
@@ -112,8 +116,8 @@ consent, and an audit row for every change. Cancelling, a grace period running o
 back to `free` and never stops the plugin itself.
 
 **Prices, approved by the owner on 2026-11-18:** Assistant A$29 a month and Agent Team A$99 a month, including GST.
-The website repository's upgrade catalogue holds them; Central stores no prices. **TO DECIDE** (owner): the billing
-provider. Checkout and the dashboard upgrade button are in the plugin and the website repos.
+The website repository's upgrade catalogue holds them; Central stores no prices. Billing provider: PayPal (owner decision,
+2026-12-13). Checkout and the dashboard upgrade button are in the plugin and the website repos.
 
 ## Webhook verification
 
@@ -127,6 +131,72 @@ A secret shorter than 32 characters is refused. Real providers have their own sc
 Rejected deliveries (`missing_signature`, `malformed_signature`, `bad_signature`, `stale_timestamp`, `future_timestamp`)
 return before any parsing or storage. They are not recorded in the database. **TO DECIDE**: whether to log them
 (and for how long, see `RETENTION.md`).
+
+## PayPal
+
+Code: `paypal-billing-adapter.ts`, `paypal-certificate-cache.ts`, and the route in `apps/control-api/src/paypal-billing-mount.mjs`.
+
+**Signature.** PayPal signs `<transmission id>|<transmission time>|<webhook id>|<CRC32 of the raw body, unsigned decimal>`
+with RSA-SHA256. Only `paypal-auth-algo: SHA256withRSA` is accepted. The certificate URL must be https, with no credentials,
+port, query or fragment, on `api.paypal.com`, `api-m.paypal.com`, `api.sandbox.paypal.com` or `api-m.sandbox.paypal.com`, under
+`/v1/notifications/certs/`. The route fetches it (redirects refused, 5 second timeout, at most 10 fetches a minute), keeps it
+only if it parses as an X.509 certificate with an RSA key that is valid now, and caches it for up to 24 hours. Signature
+first, then the transmission time (300 seconds either way). Extra reject codes: `unsupported_algorithm`,
+`certificate_url_not_allowed`, `certificate_unavailable`.
+
+**Mapping** (`snapshotFromSubscription`, also usable on a subscription fetched from PayPal's API). Only `BILLING.SUBSCRIPTION.*`
+events are read. `custom_id` must be our organisation id (a UUID). PayPal plan ids map to catalogue plan ids through
+`TITAN_PAYPAL_PLAN_MAP`; an unmapped plan is `invalid_payload`. The ordering time is the later of the subscription's
+`status_update_time` and the event's `create_time`, because PayPal does not move `status_update_time` for a failed payment
+or a plan change.
+
+| PayPal | Snapshot |
+| --- | --- |
+| ACTIVE, a TRIAL cycle and no REGULAR cycle completed | `trial` until `next_billing_time` |
+| ACTIVE | `active` until `next_billing_time` |
+| ACTIVE with `BILLING.SUBSCRIPTION.PAYMENT.FAILED`, or SUSPENDED | `grace` until the event time plus `TITAN_PAYPAL_GRACE_DAYS` (default 7) |
+| CANCELLED | `cancelled`, access to `next_billing_time` when PayPal still gives one, otherwise revoked now |
+| EXPIRED | `expired` |
+| APPROVAL_PENDING, APPROVED, any other status or event type | `invalid_payload` |
+
+**Responses.** 200 for applied, duplicate and ignored (out of order). 400 for `invalid_payload`, `transition_not_allowed`,
+`organisation_mismatch` and `mapping_invalid`. 401 for any signature or certificate failure. 413 over 64 KiB. 503 when the
+certificate cannot be fetched, and 500 when processing fails (the event stays pending). PayPal retries any non-2xx answer.
+Logs carry the outcome code only, never the body or headers.
+
+**Wiring.** `SubscriptionLifecycle` with `PostgresBillingLedger`, `PostgresEntitlementReader` and `CentralProvisioner` on the
+main Central pool, actor `billing:paypal`. Startup checks that the service login can read both billing tables as
+`titan_trusted_writer`. TO DECIDE item 9 (an authority policy around billing writes) still applies.
+
+### Turning on PayPal billing
+
+Settings (startup stops with a message naming any that are missing or invalid):
+
+- `TITAN_BILLING_PROVIDER=paypal`
+- `TITAN_PAYPAL_WEBHOOK_ID`: the webhook id from the PayPal dashboard.
+- `TITAN_PAYPAL_PLAN_MAP`: JSON object, PayPal plan id to catalogue plan id, e.g. `{"P-...": "example_field_plus"}`. Every
+  value must be a plan in `plan-catalogue.ts`, so the real plans must replace the placeholders first.
+- `TITAN_PAYPAL_GRACE_DAYS`: optional, 1 to 90, default 7.
+
+PayPal dashboard (developer.paypal.com, the live or sandbox app):
+
+1. Create the subscription plans, and put each plan id into `TITAN_PAYPAL_PLAN_MAP`.
+2. Make checkout set the subscription's `custom_id` to the organisation id.
+3. Add a webhook pointing at `https://titanzero.pro/billing/paypal/webhook` for `BILLING.SUBSCRIPTION.ACTIVATED`,
+   `BILLING.SUBSCRIPTION.UPDATED`, `BILLING.SUBSCRIPTION.RE-ACTIVATED`, `BILLING.SUBSCRIPTION.SUSPENDED`,
+   `BILLING.SUBSCRIPTION.CANCELLED`, `BILLING.SUBSCRIPTION.EXPIRED` and `BILLING.SUBSCRIPTION.PAYMENT.FAILED`. Leave out
+   `BILLING.SUBSCRIPTION.CREATED`: it carries APPROVAL_PENDING, which is answered 400 and retried.
+4. Copy the webhook id into `TITAN_PAYPAL_WEBHOOK_ID`, and restart the service.
+
+Notes:
+
+- A refund alone does not revoke access. Cancelling the subscription in PayPal does.
+- Renewals arrive as payment events (`PAYMENT.SALE.COMPLETED`), which this first version does not process. Until then a
+  renewal moves `next_billing_time` forward only when a later subscription event arrives.
+
+Follow-up (not built): on `PAYMENT.SALE.COMPLETED`, fetch the subscription from PayPal's API and apply it with
+`snapshotFromSubscription`, so each renewal moves `periodEndsAt` forward. This needs PayPal API credentials in the
+secret store.
 
 ## Processing one verified event
 
@@ -186,7 +256,11 @@ Migration numbers 0010 to 0014 are unused. The runner applies versions in ascend
 (signature failure, timestamp tolerance, malformed headers), `subscription-lifecycle.test.mjs` (replay, grace, cancellation,
 refund, out-of-order and tie ordering, organisation mismatch, pending recovery, stale revision, feature removal revoking
 sessions), `entitlement-reduction.test.mjs` (what counts as a reduction, atomic rollback, validation) and
-`billing-ledger-pg.test.mjs` (the ledger statements, lock, and transaction role).
+`billing-ledger-pg.test.mjs` (the ledger statements, lock, and transaction role). PayPal: `paypal-billing-adapter.test.mjs` (CRC32 vectors,
+certificate URL rules, valid, wrong key, tampered body, wrong webhook id, stale and future time, bad certificate host,
+missing certificate, each status mapping, unmapped plan, non-UUID `custom_id`, one run through the lifecycle),
+`paypal-certificate-cache.test.mjs`, and `apps/control-api/test/paypal-billing-mount.test.mjs` (off by default, startup
+checks, every response code, server wiring). Keys and certificates are generated inside the tests; none is committed.
 
 The lifecycle tests run the real `CentralProvisioner` and `PostgresEntitlementReader` against a fake database that routes
 their SQL (`test/helpers/fake-control-db.mjs`). The fake provider and the in-memory ledger are test-only.
@@ -197,7 +271,7 @@ The TypeScript ledger has not been run against a real database; it has only the 
 
 ## TO DECIDE
 
-1. Grace length, and whether the provider or this service sets `graceEndsAt`. Owner: product and finance.
+1. Grace length. For PayPal this service sets `graceEndsAt` from `TITAN_PAYPAL_GRACE_DAYS` (default 7). Owner: product and finance.
 2. Cancellation: access to the paid period end, or revoke at once. The code does the former when `accessEndsAt` is given.
 3. Reactivation: `cancelled` to `active` is allowed (before access ends). Confirm.
 4. Trial length, conversion, and whether a trial can be refunded.
@@ -215,4 +289,5 @@ The TypeScript ledger has not been run against a real database; it has only the 
     alerting.
 12. Partial refunds, disputes and chargebacks. Currently only a full refund (`refunded`) is modelled.
 13. Webhook secret rotation policy (which secret is current, and how long the old one stays valid).
-14. The HTTP route, the choice of provider, and its adapter. None exists yet.
+14. Provider: PayPal (owner decision, 2026-12-13). The adapter and route exist and are off by default. Renewal processing
+    (`PAYMENT.SALE.COMPLETED`) is the open follow-up, see "PayPal".
