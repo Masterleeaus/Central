@@ -86,7 +86,7 @@ Repository: [Titan-Zero-Trades-Front-Desk](https://github.com/Masterleeaus/Titan
 3. The site owner creates a pairing code in SuperchargedAt.Work, then enters it on the plugin's **AI Services** page and taps **Connect**.
 4. The status shows connected, the company and the expiry. Local bookings keep working if Central is offline.
 
-**Central side:** two open pull requests add `POST /api/tzfd/pair`. [#191](https://github.com/Masterleeaus/Central/pull/191) (`front-desk-pairing.mjs`) speaks `central-pairing/1` and never returns a secret, which matches the plugin. [#190](https://github.com/Masterleeaus/Central/pull/190) speaks a different contract, `tzfd-pair/1`, and returns the secret in the response body, which the plugin refuses. Only one should merge: #191's version is the one the plugin can use. Both also add a migration numbered `0031`.
+**Central side:** `POST /api/tzfd/pair` (`front-desk-pairing.mjs`, merged in [#191](https://github.com/Masterleeaus/Central/pull/191)) speaks `central-pairing/1` and never returns a secret, which matches the plugin. The other version, [#190](https://github.com/Masterleeaus/Central/pull/190), was closed. The route is built and tested but not yet switched on in `server.mjs`; issue #189 tracks that.
 
 **Optional, signing in to wp-admin with your Central login:** this is separate from pairing. Install a standard OpenID Connect client plugin on the WordPress site, create one more **Traditional web** application in the Logto console, and paste the redirect URI that the plugin shows on its settings page. Use issuer `https://auth.titanzero.io/oidc`, scopes `openid profile email`. Keep at least one local WordPress administrator so you can still sign in if Logto is down.
 
@@ -121,6 +121,6 @@ Each app clears its own session, then sends the browser to Logto's end-session e
 | --- | --- |
 | Which company a person is working in when they arrive at a product | Central #186, #32 |
 | Scheduled in the access check route | Central #100 |
-| One pairing route for Front Desk (#191 vs #190) | Central #189 |
+| Switch on the Front Desk pairing route | Central #189, #152 |
 | Each product's local account links | Sorted #38, Supercharged #193, Skilled #71 |
 | One real staging sign-in per app, then the go/no-go checklist | Central #141, #160 |

@@ -51,3 +51,10 @@ test('enabled gate with every origin mounts both routes, and the logout route st
 test('enabled gate with a missing application origin fails startup',()=>{
   assert.throws(()=>createGlobalLogoutMount({env:{...env,TITAN_ACADEMY_ORIGIN:undefined,TITAN_GLOBAL_LOGOUT_ENABLED:'1',TITAN_GLOBAL_LOGOUT_POST_URI:POST_URI},pool,authenticateSession,centralSessions}),/origins/);
 });
+
+test('a configured Scheduled origin is allowed and a malformed one fails startup',()=>{
+  const on={...env,TITAN_GLOBAL_LOGOUT_ENABLED:'1',TITAN_GLOBAL_LOGOUT_POST_URI:POST_URI};
+  assert.equal(typeof createGlobalLogoutMount({env:{...on,TITAN_SCHEDULED_ORIGIN:'https://scheduled.titan.example'},pool,authenticateSession,centralSessions}).logoutHandler,'function');
+  assert.equal(typeof createGlobalLogoutMount({env:{...on,TITAN_SCHEDULED_ORIGIN:''},pool,authenticateSession,centralSessions}).logoutHandler,'function');
+  assert.throws(()=>createGlobalLogoutMount({env:{...on,TITAN_SCHEDULED_ORIGIN:'https://scheduled.titan.example/path'},pool,authenticateSession,centralSessions}),/origins/);
+});
