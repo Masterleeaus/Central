@@ -31,6 +31,18 @@ a company.
 
 The UUID that comes out of step 2 is the value used from then on. It is not built from the claim text.
 
+### 3.1 Which company a sign-in lands in (owner decision 2026-12-13)
+
+- One company: Central signs the person in to it with no list.
+- Several companies: Central shows a list to pick from. The last choice is remembered and shown first, preselected;
+  the person still confirms, and live membership is rechecked. A company the person has left is never preselected.
+- Apps that sign in through Central get the company chosen in Central's list. They must not pick their own company,
+  and must not take one from a token claim, a query string or a form field.
+- Supercharged's current rule (use the linked company, error if more than one) is to be replaced: when the person has
+  more than one company, send them to Central's list instead of failing. That change is made in the Supercharged
+  repository, not here.
+- Front Desk sites are not affected: a site is bound to one company by pairing (section 4), not by a person's choice.
+
 ## 4. Site binding
 
 - Central holds one row per site (`titan.front_desk_sites`): `site_id` to `organisation_id` (UUID), with `status`

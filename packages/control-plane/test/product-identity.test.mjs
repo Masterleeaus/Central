@@ -12,7 +12,7 @@ import {
 } from '../dist/index.js';
 
 const now = '2026-11-02T12:00:00Z';
-const ORIGINS = { sorted: 'https://sorted.titanzero.io', supercharged: 'https://supercharged.titanzero.io', lms: 'https://lms.titanzero.io' };
+const ORIGINS = { sorted: 'https://sorted.titanzero.io', supercharged: 'https://supercharged.titanzero.io', lms: 'https://app.skilledat.work' };
 const registry = () => buildProductRegistry({ serviceOrigins: ORIGINS, trustedOrigins: Object.values(ORIGINS) });
 
 // Same shape as access.test.mjs, with a switchable entitlement so decisions can be compared.

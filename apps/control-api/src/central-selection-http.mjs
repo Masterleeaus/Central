@@ -5,6 +5,7 @@
  */
 import {createOrganisationSelection} from './organisation-selection.mjs';
 import {createConcurrencyLimiter} from './concurrency-limit.mjs';
+import {createLastCompanyChoice,orderByLastChoice,renderCompanyChoices} from './company-last-choice.mjs';
 const BINDING='__Host-titan-central-oidc';
 const TOKEN=/^[A-Za-z0-9_-]{43}$/;
 const HEADERS={'cache-control':'no-store','x-content-type-options':'nosniff','referrer-policy':'no-referrer','x-frame-options':'DENY','content-security-policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"};
@@ -39,7 +40,10 @@ async function readForm(req){
   return state&&organisationId?{state,organisationId}:null;
 }
 const error=(res,status,message)=>{res.writeHead(status,{...HEADERS,'content-type':'text/plain; charset=utf-8','set-cookie':clearBinding});res.end(message);};
-export function createCentralSelectionHttp({selectionStore,listOrganisations,recheckCompany,sessions,origin,concurrencyLimits={perKey:2,globalLimit:32},clientIp=req=>req.socket?.remoteAddress??'unknown'}={}){
+/** lastChoiceStore is optional ({read,record}, owner decision 2026-12-13): the company chosen last is listed first
+ * and preselected when it is still in the live list, and each confirmed choice is recorded after the session is
+ * issued. A failure of either only logs a code; it never blocks sign-in. */
+export function createCentralSelectionHttp({selectionStore,listOrganisations,recheckCompany,sessions,origin,lastChoiceStore=null,logger=()=>{},concurrencyLimits={perKey:2,globalLimit:32},clientIp=req=>req.socket?.remoteAddress??'unknown'}={}){
   let site;
   try{site=new URL(origin);}catch{throw new TypeError('trusted selection origin required');}
   if(site.protocol!=='https:'||site.href!==site.origin+'/'||site.username||site.password||
@@ -47,6 +51,7 @@ export function createCentralSelectionHttp({selectionStore,listOrganisations,rec
     typeof recheckCompany!=='function'||typeof sessions?.issue!=='function')
     throw new TypeError('trusted company selection dependencies required');
   const concurrent=createConcurrencyLimiter(concurrencyLimits);
+  const lastChoice=createLastCompanyChoice({store:lastChoiceStore,logger});
   const coordinator=issueSession=>createOrganisationSelection({
     selectionStore,listOrganisations,
     verifySelection:({issuer,subject,organisationId})=>recheckCompany({issuer,subject,companyId:organisationId}),
@@ -56,7 +61,10 @@ export function createCentralSelectionHttp({selectionStore,listOrganisations,rec
     async begin({issuer,subject,browserBinding,allowedCompanyIds,idToken},res){
       const result=await coordinator(async()=>false).begin({issuer,subject,browserBinding,allowedCompanyIds,...(idToken!==undefined?{idToken}:{})});
       if(result.status!=='selection_required'){error(res,result.status==='denied'?403:503,'Company selection unavailable');return;}
-      const choices=result.organisations.map(x=>'<label><input required type="radio" name="organisation_id" value="'+escape(x.id)+'"> '+escape(x.name)+'</label>').join('');
+      // The list was just built from live membership, so a remembered company that is no longer there is ignored.
+      const remembered=lastChoice?await lastChoice.read({issuer,subject}):null;
+      const ordered=orderByLastChoice(result.organisations,remembered);
+      const choices=renderCompanyChoices(ordered.organisations,ordered.preselectedId,escape);
       const html='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Choose company · Titan Central</title><style>body{font:16px system-ui,sans-serif;background:#17212b;color:#f0f5f9;max-width:640px;margin:6vh auto;padding:24px}fieldset{border:1px solid #607283;border-radius:12px;padding:20px}label{display:block;padding:12px;background:#253849;margin:8px 0;border-radius:8px}button{padding:12px 22px;background:#245f89;color:#fff;border:0;border-radius:8px;cursor:pointer}</style></head><body><main><h1>Choose your company</h1><p>Select the company you want to access.</p><form method="post" action="/auth/central/select"><input type="hidden" name="state" value="'+escape(result.state)+'"><fieldset><legend>Available companies</legend>'+choices+'</fieldset><p><button type="submit">Continue</button></p></form></main></body></html>';
       res.writeHead(200,{...HEADERS,'content-type':'text/html; charset=utf-8'});
       res.end(html);
@@ -73,15 +81,18 @@ export function createCentralSelectionHttp({selectionStore,listOrganisations,rec
       const browserBinding=binding(req),fields=await readForm(req);
       if(!browserBinding||!fields){error(res,400,'Invalid selection');return true;}
       let sessionCookie=null;
-      const selection=coordinator(async({subject,organisationId,idToken})=>{
+      let chosen=null;
+      const selection=coordinator(async({issuer,subject,organisationId,idToken})=>{
         const issued=await sessions.issue({identityId:subject,companyId:organisationId,...(typeof idToken==='string'?{idToken}:{})});
         if(typeof issued?.cookie!=='string'||!issued.cookie.startsWith('__Host-titan-central='))return false;
-        sessionCookie=issued.cookie;return true;
+        sessionCookie=issued.cookie;chosen={issuer,subject,organisationId};return true;
       });
       const result=await selection.complete({...fields,browserBinding});
       if(result.status!=='selected'||!sessionCookie){
         error(res,result.status==='denied'?403:503,'Selection rejected');return true;
       }
+      // Recorded only after the session is issued; a failure is logged as a code and never blocks sign-in.
+      if(lastChoice&&chosen)await lastChoice.record(chosen);
       res.writeHead(303,{...HEADERS,location:'/central','set-cookie':[clearBinding,sessionCookie]});
       res.end();
       return true;

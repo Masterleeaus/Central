@@ -1,11 +1,11 @@
 {
   "oidc_origin": "https://auth.titanzero.io",
-  "central_origin": "https://central.titanzero.io",
+  "central_origin": "https://titanzero.pro",
   "app_origins": {
-    "desk": "https://desk.titanzero.io",
-    "field": "https://field.titanzero.io",
-    "academy": "https://academy.titanzero.io",
-    "scheduled": "https://scheduled.titanzero.io"
+    "desk": "https://app.superchargedat.work",
+    "field": "https://app.sortedat.work",
+    "academy": "https://app.skilledat.work",
+    "scheduled": "https://app.scheduledat.work"
   },
   "callback_paths": {
     "desk": "/auth/titan/desk/callback",
@@ -22,9 +22,9 @@
   "deferred_apps": ["academy"],
   "provisioned_hostnames": [
     "auth.titanzero.io",
-    "central.titanzero.io",
-    "desk.titanzero.io",
-    "field.titanzero.io"
+    "titanzero.pro",
+    "app.superchargedat.work",
+    "app.sortedat.work"
   ],
   "live_app_dirs": {
     "desk": "desk",

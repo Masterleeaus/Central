@@ -11,7 +11,7 @@ from preflight import APPS, FLAG_KEYS, NEEDED, assess, validate_dirname, validat
 EXAMPLE=DEPLOY/'staging.example.json'
 PREFLIGHT=DEPLOY/'preflight.py'
 # Hosts that a ready staging configuration must provision. Scheduled is blocking, so its host is required.
-PROVISIONED=['auth.titanzero.io','central.titanzero.io','desk.titanzero.io','field.titanzero.io','scheduled.titanzero.io']
+PROVISIONED=['auth.titanzero.io','titanzero.pro','app.superchargedat.work','app.sortedat.work','app.scheduledat.work']
 # Live application directories a ready staging configuration must contain for blocking apps (academy is deferred).
 LIVE=['desk','ai-fsm','scheduled']
 
@@ -122,7 +122,7 @@ class GateTests(unittest.TestCase):
             self.assertTrue(assess(self.data,root=root,live=live,upstream=upstream)['ready'])
 
     def test_deferred_academy_host_need_not_be_provisioned(self):
-        self.ready(); self.data['provisioned_hostnames']=['auth.titanzero.io','central.titanzero.io','desk.titanzero.io','field.titanzero.io','scheduled.titanzero.io']
+        self.ready(); self.data['provisioned_hostnames']=['auth.titanzero.io','titanzero.pro','app.superchargedat.work','app.sortedat.work','app.scheduledat.work']
         self.assertTrue(assess(self.data)['ready'])
 
     # Scheduled product (always blocking, never deferrable)
@@ -160,7 +160,7 @@ class GateTests(unittest.TestCase):
         self.assertIn('unverified:app_adapter_implemented.scheduled',self.issues())
 
     def test_unprovisioned_scheduled_host_blocks(self):
-        self.ready(); self.data['provisioned_hostnames']=['auth.titanzero.io','central.titanzero.io','desk.titanzero.io','field.titanzero.io']
+        self.ready(); self.data['provisioned_hostnames']=['auth.titanzero.io','titanzero.pro','app.superchargedat.work','app.sortedat.work']
         self.assertIn('unprovisioned_host:app_origins.scheduled',self.issues())
 
     def test_missing_scheduled_live_dir_blocks(self):

@@ -64,7 +64,7 @@ Host services:
 - Mail (Dovecot, Exim), DNS (named), FTP (pure-ftpd), SSH on 22.
 
 Public hostnames (current, to verify):
-- `central.titanzero.io`: `/` returns 302. `/api/tzfd/pair` returns 404 (route not deployed). `/metrics` returns 404. **`/v1/admin` returns 200 publicly. This must be denied at the proxy.** The repo templates deny it (see section 7), but the live DirectAdmin config does not.
+- `titanzero.pro`: `/` returns 302. `/api/tzfd/pair` returns 404 (route not deployed). `/metrics` returns 404. **`/v1/admin` returns 200 publicly. This must be denied at the proxy.** The repo templates deny it (see section 7), but the live DirectAdmin config does not.
 - `desk.titanzero.io`: current Titan Desk address (to be retired).
 - `trade.titanzero.io`: current AI FSM address (to be retired).
 
@@ -131,7 +131,7 @@ Both deny `/metrics`, `/internal/` and `/v1/admin` (exact and sub-paths) with 40
 
 ## 8. Database (target)
 
-- One physical PostgreSQL database for all sites, with per-product schemas and one migration ledger (issue #140). Owner direction (2026-11-18, repeated 2026-12-10): all apps use the same database; no app gets a separate one. Still open: whether Logto keeps its own database.
+- One physical PostgreSQL database for all sites, with per-product schemas and one migration ledger (issue #140). Owner direction (2026-11-18, repeated 2026-12-10): all apps use the same database; no app gets a separate one. Logto keeps its own separate database on the same server (owner decision, 2026-12-13): it is an outside login service that changes its own tables on upgrade, and keeping it apart protects password hashes and lets the apps and the logins be backed up and restored separately. Logto needs PostgreSQL 14 or newer; the host PostgreSQL is 13, so whichever server holds the Logto database must be upgraded first (today it is the Docker PostgreSQL 17 container, which already qualifies).
 - Current state: Logto's data is in the Docker PostgreSQL 17 container. Titan Desk and AI FSM each have their own database on host PostgreSQL 13 (`titan_desk`, `ai_fsm`). OPEN: which instance hosts the single database, and how the Titan Desk and AI FSM data moves into it.
 - Migrations: apply in order, each in its own transaction. Current repo chain 0001–0036 (0029 retired).
 - Migration 0031 (front desk sites), 0032 (provisioned state), 0033 (session revocation scheduled), 0034 (privacy ledger), 0035 (central session sealed ID token), 0036 (purge of pre-seal login-state rows, issue #11).
@@ -179,7 +179,7 @@ Open security items (owner decisions):
 - Access-decision subject hash is unsalted by default. Set a salt in production.
 - Smart-task approver roles and duplicate-signal scope (`smart-task-orchestration.mjs`).
 - Pairing site-secret source.
-- Live `/v1/admin` is public on `central.titanzero.io`.
+- Live `/v1/admin` is public on `titanzero.pro`.
 
 ## 12. Current repo status
 

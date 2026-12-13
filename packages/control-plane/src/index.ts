@@ -26,6 +26,8 @@ export * from './webhook-verifier.js';
 export * from './billing-adapter.js';
 export * from './subscription-lifecycle.js';
 export * from './billing-ledger-pg.js';
+export * from './paypal-billing-adapter.js';
+export * from './paypal-certificate-cache.js';
 export * from './feature-flags.js';
 export * from './feature-flags-postgres.js';
 export * from './outbox.js';

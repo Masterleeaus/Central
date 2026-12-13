@@ -10,7 +10,7 @@ import {
 
 const SORTED = 'https://sorted.titanzero.io';
 const registry = (serviceOrigins = { sorted: SORTED }) =>
-  buildProductRegistry({ serviceOrigins, trustedOrigins: [SORTED, 'https://supercharged.titanzero.io', 'https://lms.titanzero.io'] });
+  buildProductRegistry({ serviceOrigins, trustedOrigins: [SORTED, 'https://supercharged.titanzero.io', 'https://app.skilledat.work'] });
 const sorted = () => resolveProduct(registry(), 'sorted');
 const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
 const GOOD_VERSION = { contractVersion: '0.1.0-draft', capabilities: ['health', 'version', 'tenant-link:verify', 'jobs:read', 'visits:read'] };
@@ -140,7 +140,7 @@ test('definitions used by the probe are still the canonical set', () => {
 });
 
 test('scheduled health and version are probed at its configured origin and accept its declared capabilities', async () => {
-  const SCHEDULED = 'https://scheduled.titanzero.io';
+  const SCHEDULED = 'https://app.scheduledat.work';
   const reg = buildProductRegistry({ serviceOrigins: { scheduled: SCHEDULED }, trustedOrigins: [SCHEDULED] });
   const scheduled = resolveProduct(reg, 'scheduled');
   const version = { contractVersion: '0.1.0-draft', capabilities: ['health', 'version', 'tenant-link:verify', 'bookings:read'] };
@@ -152,7 +152,7 @@ test('scheduled health and version are probed at its configured origin and accep
 });
 
 test('scheduled reporting another product capability is incompatible and unhealthy', async () => {
-  const SCHEDULED = 'https://scheduled.titanzero.io';
+  const SCHEDULED = 'https://app.scheduledat.work';
   const reg = buildProductRegistry({ serviceOrigins: { scheduled: SCHEDULED }, trustedOrigins: [SCHEDULED] });
   const version = { contractVersion: '0.1.0-draft', capabilities: ['health', 'version', 'tenant-link:verify', 'jobs:read'] };
   const { fetch } = fakeFetch({ [PROBE_PATHS.health]: json(200, { status: 'ok' }), [PROBE_PATHS.version]: json(200, version) });

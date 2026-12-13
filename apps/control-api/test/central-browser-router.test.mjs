@@ -19,7 +19,7 @@ const env={
 };
 const res=()=>({status:0,headers:{},body:'',writeHead(status,headers){this.status=status;this.headers=headers},end(body=''){this.body=body}});
 const req=(url,method='GET',headers={})=>({url,method,headers});
-function setup({concurrencyLimits,delaySave}={}){
+function setup({concurrencyLimits,delaySave,envExtra={},lastChoiceStore}={}){
   const sessions=new Map(),loginState=new Map(),selectionState=new Map(),calls=[];
   let nonce;
   const store={
@@ -40,7 +40,7 @@ function setup({concurrencyLimits,delaySave}={}){
     },release(){}
   }}};
   const router=createCentralBrowserRouter({
-    env,pool:db,getCompanyName:async()=> 'Verified & Co',launcherStore:store,
+    env:{...env,...envExtra},pool:db,...(lastChoiceStore?{lastChoiceStore}:{}),getCompanyName:async()=> 'Verified & Co',launcherStore:store,
     ...(concurrencyLimits?{concurrencyLimits}:{}),
     stateStore:{async save(key,value){if(delaySave)await delaySave();loginState.set(key,value);nonce=value.nonce},async consume(key){const found=loginState.get(key);loginState.delete(key);return found??null}},
     selectionStore:{async save(key,value){selectionState.set(key,value)},async consume(key){const found=selectionState.get(key);selectionState.delete(key);return found??null}},
@@ -125,4 +125,21 @@ test('Central browser origin with non-default port is rejected before registrati
    TITAN_CENTRAL_BROWSER_REDIRECT_URI:'https://central.example:8443/auth/central/callback'},
   pool:{connect:async()=>{}},getCompanyName:async()=> 'Company'
  }),/HTTPS origin/);
+});
+
+test('remember-last-company flag is off by default, strict, and leaves single-company sign-in unchanged',async()=>{
+  assert.throws(()=>createCentralBrowserRouter({env:{...env,TITAN_CENTRAL_REMEMBER_LAST_COMPANY:'yes'},pool:{connect:async()=>{}},getCompanyName:async()=> 'a'}),/remember-last-company flag/);
+  const used=[];
+  const memory={async read(x){used.push(['read',x]);return null},async record(x){used.push(['record',x])}};
+  for(const envExtra of [{},{TITAN_CENTRAL_REMEMBER_LAST_COMPANY:'0'},{TITAN_CENTRAL_REMEMBER_LAST_COMPANY:'1'}]){
+    const f=setup({envExtra,lastChoiceStore:memory});
+    const begin=res();await f.router.handler(req('/auth/central/start'),begin);
+    const params=new URL(begin.headers.location).searchParams;
+    const correlation=begin.headers['set-cookie'].split(';')[0];
+    const complete=res();await f.router.handler(req('/auth/central/callback?state='+params.get('state')+'&code=code','GET',{cookie:correlation}),complete);
+    // Exactly one company: no list, straight to the launcher, and the memory is never read or written.
+    assert.equal(complete.status,303);
+    assert.equal(complete.headers.location,'/central');
+  }
+  assert.deepEqual(used,[]);
 });

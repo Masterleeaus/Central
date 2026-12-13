@@ -22,7 +22,7 @@ import {
 
 const SORTED = 'https://sorted.titanzero.io';
 const SUPER = 'https://supercharged.titanzero.io';
-const LMS = 'https://lms.titanzero.io';
+const LMS = 'https://app.skilledat.work';
 const allowlist = [SORTED, SUPER, LMS];
 const fullConfig = { serviceOrigins: { sorted: SORTED, supercharged: SUPER, lms: LMS }, trustedOrigins: allowlist };
 const registry = () => buildProductRegistry(fullConfig);
@@ -270,7 +270,7 @@ test('inspection is pure: it does not mutate its inputs', () => {
 
 // Scheduled (no legacy id). Its origin stays optional, and it never appears in the legacy-keyed views.
 
-const SCHEDULED = 'https://scheduled.titanzero.io';
+const SCHEDULED = 'https://app.scheduledat.work';
 
 test('scheduled is a canonical product with the expected audience, repository and no legacy id', () => {
   const def = PRODUCT_DEFINITIONS.find((p) => p.id === 'scheduled');

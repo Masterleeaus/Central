@@ -6,6 +6,7 @@
  */
 import {createOrganisationSelection} from './organisation-selection.mjs';
 import {createConcurrencyLimiter} from './concurrency-limit.mjs';
+import {createLastCompanyChoice,orderByLastChoice,renderCompanyChoices} from './company-last-choice.mjs';
 const APPS=new Set(['field','desk','academy']);
 const TOKEN=/^[A-Za-z0-9_-]{43}$/;
 const BASE={'cache-control':'no-store','x-content-type-options':'nosniff',
@@ -47,9 +48,14 @@ async function form(req){
 /** Required: durable one-use state, trusted server-side product company
  * names, fresh product membership+entitlement+account resolver, and atomic
  * product-owned session rotation. This does not mint Central sessions.
+ * Optional lastChoiceStore ({read,record}, owner decision 2026-12-13): the
+ * product's own memory of the last chosen company. It only orders and
+ * preselects the live list; a failure logs a code and never blocks sign-in.
+ * Apps that sign in through Central's list do not need it.
  */
 export function createProductSelectionHttp({applicationId,origin,selectionStore,
  listOrganisations,resolveLocalIdentity,establishSession,afterLogin='/',
+ lastChoiceStore=null,logger=()=>{},
  concurrencyLimits={perKey:2,globalLimit:32},
  clientIp=req=>req.socket?.remoteAddress??'unknown'}={}){
  let site;
@@ -62,6 +68,7 @@ export function createProductSelectionHttp({applicationId,origin,selectionStore,
    !afterLogin.startsWith('/')||afterLogin.startsWith('//')||/[\r\n]/.test(afterLogin))
   throw TypeError('trusted product selection dependencies required');
  const concurrent=createConcurrencyLimiter(concurrencyLimits);
+ const lastChoice=createLastCompanyChoice({store:lastChoiceStore,logger});
  const clear=cookieName(applicationId)+'=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0';
  const endpoint='/auth/titan/'+applicationId+'/select';
  const coordinator=issueSession=>createOrganisationSelection({
@@ -80,7 +87,9 @@ export function createProductSelectionHttp({applicationId,origin,selectionStore,
     respond(res,result.status==='denied'?403:503,'Company selection unavailable',{'set-cookie':clear});
     return;
    }
-   const choices=result.organisations.map(x=>'<label><input required type="radio" name="organisation_id" value="'+escape(x.id)+'"> '+escape(x.name)+'</label>').join('');
+   const remembered=lastChoice?await lastChoice.read({issuer,subject}):null;
+   const ordered=orderByLastChoice(result.organisations,remembered);
+   const choices=renderCompanyChoices(ordered.organisations,ordered.preselectedId,escape);
    const html='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Choose company · Titan</title><style>body{background:#17212b;color:#f0f5f9;font:16px system-ui,sans-serif;max-width:640px;margin:6vh auto;padding:24px}label{display:block;padding:12px;background:#253849;margin:8px 0;border-radius:8px}button{padding:12px 22px;background:#245f89;color:white;border:0;border-radius:8px;cursor:pointer}</style></head><body><main><h1>Choose your company</h1><p>Select the company you want to access.</p><form method="post" action="'+endpoint+'"><input type="hidden" name="state" value="'+escape(result.state)+'"><fieldset><legend>Available companies</legend>'+choices+'</fieldset><button type="submit">Continue</button></form></main></body></html>';
    res.writeHead(200,{...BASE,'content-type':'text/html; charset=utf-8'});
    res.end(html);
@@ -99,7 +108,7 @@ export function createProductSelectionHttp({applicationId,origin,selectionStore,
     }
     const binding=cookie(req,cookieName(applicationId)),fields=await form(req);
     if(!binding||!fields){respond(res,400,'Invalid selection',{'set-cookie':clear});return true}
-    let sessionCookie=null;
+    let sessionCookie=null,chosen=null;
     const selection=coordinator(async({issuer,subject,organisationId})=>{
      // Rechecking here prevents an access reduction between the first
      // authority read and product session rotation.
@@ -113,13 +122,14 @@ export function createProductSelectionHttp({applicationId,origin,selectionStore,
      });
      if(typeof value!=='string'||!/^([A-Za-z0-9_-]+)=[A-Za-z0-9_-]+;.*Secure;.*HttpOnly;.*SameSite=/i.test(value)||
         /[\r\n]/.test(value))return false;
-     sessionCookie=value;
+     sessionCookie=value;chosen={issuer,subject,organisationId};
      return true;
     });
     const result=await selection.complete({...fields,browserBinding:binding});
     if(result.status!=='selected'||!sessionCookie){
      respond(res,result.status==='denied'?403:503,'Selection rejected',{'set-cookie':clear});return true;
     }
+    if(lastChoice&&chosen)await lastChoice.record(chosen);
     res.writeHead(303,{...BASE,location:afterLogin,'set-cookie':[clear,sessionCookie]});
     res.end();return true;
    }finally{release()}

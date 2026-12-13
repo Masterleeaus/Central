@@ -13,12 +13,12 @@ import { createFakeLogto } from './fake-logto.mjs';
 
 const EXAMPLE = fileURLToPath(new URL('../../../deploy/logto-provision.example.json', import.meta.url));
 const config = () => ({
-  centralOrigin: 'https://central.titanzero.io',
+  centralOrigin: 'https://titanzero.pro',
   products: {
     sorted: { origin: 'https://field.titanzero.io' },
     supercharged: { origin: 'https://desk.titanzero.io' },
     lms: { origin: 'https://academy.titanzero.io' },
-    scheduled: { origin: 'https://scheduled.titanzero.io' },
+    scheduled: { origin: 'https://app.scheduledat.work' },
   },
 });
 const adminFor = fake => new LogtoAdmin({ origin: fake.origin, accessToken: async () => 'management-token-value', fetcher: fake.fetcher });
@@ -26,13 +26,13 @@ const adminFor = fake => new LogtoAdmin({ origin: fake.origin, accessToken: asyn
 test('plan uses the Central callback contracts and one audience per product', () => {
   const plan = buildPlan(config());
   const central = plan.applications.find(a => a.key === 'central');
-  assert.deepEqual(central.redirectUris, ['https://central.titanzero.io/auth/central/callback']);
+  assert.deepEqual(central.redirectUris, ['https://titanzero.pro/auth/central/callback']);
   const supercharged = plan.applications.find(a => a.key === 'product:supercharged');
   assert.deepEqual(supercharged.redirectUris, ['https://desk.titanzero.io/auth/titan/desk/callback']);
   assert.deepEqual(supercharged.postLogoutRedirectUris, ['https://desk.titanzero.io/']);
   assert.equal(plan.applications.find(a => a.key === 'product:sorted').redirectUris[0], 'https://field.titanzero.io/auth/titan/field/callback');
   assert.equal(plan.applications.find(a => a.key === 'product:lms').redirectUris[0], 'https://academy.titanzero.io/auth/titan/academy/callback');
-  assert.equal(plan.applications.find(a => a.key === 'product:scheduled').redirectUris[0], 'https://scheduled.titanzero.io/auth/titan/scheduled/callback');
+  assert.equal(plan.applications.find(a => a.key === 'product:scheduled').redirectUris[0], 'https://app.scheduledat.work/auth/titan/scheduled/callback');
   const indicators = plan.resources.map(r => r.indicator);
   assert.equal(new Set(indicators).size, indicators.length);
   assert.ok(indicators.includes(serviceAudience('supercharged')) && serviceAudience('supercharged') === 'urn:titan-central:product:supercharged');
@@ -49,7 +49,7 @@ test('the example config builds a plan', async () => {
 test('plan refuses placeholders, non-HTTPS, paths, shared origins and a partial legacy trio', () => {
   const bad = [
     c => { c.centralOrigin = 'REPLACE_ME'; },
-    c => { c.centralOrigin = 'http://central.titanzero.io'; },
+    c => { c.centralOrigin = 'http://titanzero.pro'; },
     c => { c.products.sorted.origin = 'https://field.titanzero.io/app'; },
     c => { c.products.sorted.origin = 'https://127.0.0.1'; },
     c => { c.products.sorted.origin = 'https://x.github.io'; },
@@ -63,8 +63,8 @@ test('plan refuses placeholders, non-HTTPS, paths, shared origins and a partial 
 });
 
 test('Scheduled alone, or Central alone, is a valid plan', () => {
-  assert.equal(buildPlan({ centralOrigin: 'https://central.titanzero.io' }).applications.length, 1);
-  const plan = buildPlan({ centralOrigin: 'https://central.titanzero.io', products: { scheduled: { origin: 'https://scheduled.titanzero.io' } } });
+  assert.equal(buildPlan({ centralOrigin: 'https://titanzero.pro' }).applications.length, 1);
+  const plan = buildPlan({ centralOrigin: 'https://titanzero.pro', products: { scheduled: { origin: 'https://app.scheduledat.work' } } });
   assert.equal(plan.products.length, 1);
 });
 
@@ -116,13 +116,13 @@ test('apply corrects drifted redirect URIs and check reports them', async () => 
 
 test('a secret missing from the create response is requested separately', async () => {
   const fake = createFakeLogto({ omitSecretOnCreate: true });
-  const { credentials } = await reconcile({ plan: buildPlan({ centralOrigin: 'https://central.titanzero.io' }), admin: adminFor(fake), apply: true });
+  const { credentials } = await reconcile({ plan: buildPlan({ centralOrigin: 'https://titanzero.pro' }), admin: adminFor(fake), apply: true });
   assert.match(credentials.central.clientSecret, /^extra-secret-for-/);
 });
 
 test('duplicate markers and wrong types stop the run', async () => {
   const fake = createFakeLogto();
-  const plan = buildPlan({ centralOrigin: 'https://central.titanzero.io' });
+  const plan = buildPlan({ centralOrigin: 'https://titanzero.pro' });
   fake.state.applications.push({ id: 'appdup000001', type: 'Traditional', customData: { titanCentralKey: 'central' } }, { id: 'appdup000002', type: 'Traditional', customData: { titanCentralKey: 'central' } });
   await assert.rejects(reconcile({ plan, admin: adminFor(fake), apply: true }), ProvisionError);
   const other = createFakeLogto();
@@ -149,8 +149,8 @@ test('env files hold the right names, keep saved secrets and note unknown ones',
   assert.match(central, /^TITAN_OIDC_ISSUER=https:\/\/auth\.titanzero\.io\/oidc$/m);
   assert.match(central, /^TITAN_DESK_AUDIENCE=urn:titan-central:app:supercharged$/m);
   assert.match(central, /^TITAN_FIELD_ORIGIN=https:\/\/field\.titanzero\.io$/m);
-  assert.match(central, /^TITAN_PRODUCT_TRUSTED_ORIGINS=https:\/\/field\.titanzero\.io,https:\/\/desk\.titanzero\.io,https:\/\/academy\.titanzero\.io,https:\/\/scheduled\.titanzero\.io$/m);
-  assert.match(central, /^TITAN_CENTRAL_BROWSER_REDIRECT_URI=https:\/\/central\.titanzero\.io\/auth\/central\/callback$/m);
+  assert.match(central, /^TITAN_PRODUCT_TRUSTED_ORIGINS=https:\/\/field\.titanzero\.io,https:\/\/desk\.titanzero\.io,https:\/\/academy\.titanzero\.io,https:\/\/app\.scheduledat\.work$/m);
+  assert.match(central, /^TITAN_CENTRAL_BROWSER_REDIRECT_URI=https:\/\/titanzero\.pro\/auth\/central\/callback$/m);
   assert.match(central, /^TITAN_CENTRAL_BROWSER_CLIENT_SECRET=s-central$/m);
   assert.doesNotMatch(central, /^TITAN_CENTRAL_BROWSER_ENABLED=1/m);
 
