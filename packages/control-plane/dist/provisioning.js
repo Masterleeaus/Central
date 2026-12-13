@@ -30,15 +30,15 @@ const uuid = (v) => typeof v === 'string' && /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f
 const nonempty = (s, max = 256) => typeof s === 'string' && s.length > 0 && s.length <= max && s.trim() === s && !/[\x00-\x1f\x7f]/.test(s);
 const revision = (v) => Number.isSafeInteger(v) && v >= 1;
 const roles = new Set(['owner', 'admin', 'manager', 'member', 'learner']);
-const LEGACY_APPS = new Set(['field', 'desk', 'academy']);
-const WITH_SCHEDULED = new Set(['field', 'desk', 'academy', 'scheduled']);
+const LEGACY_APPS = ['field', 'desk', 'academy'];
 const memberStates = new Set(['active', 'invited', 'suspended', 'revoked']);
 const grantStates = new Set(['active', 'trialing', 'paused', 'expired', 'revoked']);
 /** Compact JWS shape only; the signature itself is verified by TrustedProvisioningService. */
 const assertionShape = (v) => typeof v === 'string' && v.length <= 4096 && /^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/.test(v);
 /** Role rank used only to detect demotion; higher is more privileged. */
 const ROLE_RANK = { learner: 0, member: 1, manager: 2, admin: 3, owner: 4 };
-/** Every application whose sessions must be revoked when a member's access is reduced. */
+/** Applications whose sessions are always revoked when a member's access is reduced. Synced and Solo are added only on
+ * a provisioner that accepts them, because their revocation rows need migration 0045. */
 const SESSION_APPS = ['desk', 'field', 'academy', 'scheduled'];
 const validDate = (d) => !d || (Number.isFinite(Date.parse(d)) && new Date(d).toISOString() === d);
 const validFeatures = (f) => Array.isArray(f) && f.length <= 100 && f.every(x => nonempty(x, 100)) && new Set(f).size === f.length;
@@ -114,10 +114,14 @@ function validate(c, context, apps) {
 export class CentralProvisioner {
     pool;
     apps;
-    /** options.scheduled accepts 'scheduled' entitlements and links (migration 0039). Default false. */
+    sessionApps;
+    /** options.scheduled accepts 'scheduled' entitlements and links (migration 0039); options.synced and options.solo accept
+     * theirs (migration 0045). Each defaults to false. */
     constructor(pool, options = {}) {
         this.pool = pool;
-        this.apps = options.scheduled === true ? WITH_SCHEDULED : LEGACY_APPS;
+        const extra = ['scheduled', 'synced', 'solo'].filter(id => options[id] === true);
+        this.apps = new Set([...LEGACY_APPS, ...extra]);
+        this.sessionApps = [...SESSION_APPS, ...extra.filter(id => !SESSION_APPS.includes(id))];
     }
     async apply(context, command) {
         validate(command, context, this.apps);
@@ -144,7 +148,7 @@ export class CentralProvisioner {
             try {
                 outcome = isCreate(command) ? (await insertProvisioning(conn, command), 'created')
                     : command.kind === 'link_review_resolve' ? await resolveLinkReview(conn, context, command)
-                        : (await applyUpdate(conn, command), 'updated');
+                        : (await applyUpdate(conn, command, this.sessionApps), 'updated');
             }
             catch (e) {
                 if (!(e instanceof LinkReviewSignal))
@@ -347,7 +351,7 @@ async function createLink(conn, c) {
 }
 /** Update and revoke commands. Each row is locked with FOR UPDATE, the expected revision is
  * compared, and the revision is advanced by the same statement that changes the state. */
-async function applyUpdate(conn, c) {
+async function applyUpdate(conn, c, sessionApps) {
     switch (c.kind) {
         case 'membership_update': {
             const locked = await conn.query('SELECT m.organisation_id, m.role, m.state, m.revision, i.logto_subject FROM titan.memberships m JOIN titan.identities i ON i.id=m.identity_id WHERE m.id=$1 FOR UPDATE OF m', [c.id]);
@@ -364,7 +368,7 @@ async function applyUpdate(conn, c) {
                 throw Error('revision conflict: membership changed');
             const reduced = nextState !== 'active' || ROLE_RANK[nextRole] < ROLE_RANK[currentRole];
             if (reduced)
-                for (const app of SESSION_APPS)
+                for (const app of sessionApps)
                     await bumpGeneration(conn, app, String(current.logto_subject), String(current.organisation_id));
             return;
         }

@@ -1,4 +1,4 @@
-/** Postgres adapter for the Front Desk pairing store (migrations 0031, 0032 and 0037). Same contract as
+/** Postgres adapter for the Front Desk pairing store (migrations 0031, 0032, 0037, and 0044 for plan_level_until). Same contract as
  * createMemoryFrontDeskStore. Every statement runs inside SET LOCAL ROLE titan_front_desk_pairing: the NOINHERIT service
  * login holds no privilege on these tables itself, and migration 0037 grants the role only what this file needs. */
 import { withRoleTransaction } from './role-transaction.mjs';
@@ -31,7 +31,8 @@ export function createFrontDeskPgStore(pool) {
     },
     async findSite(siteId) {
       const { rows } = await run((conn) => conn.query(
-        `SELECT site_id, organisation_id::text AS organisation_id, status, plan_level, secret_sha256
+        `SELECT site_id, organisation_id::text AS organisation_id, status, plan_level, secret_sha256,
+                (extract(epoch FROM plan_level_until) * 1000)::bigint AS plan_level_until_ms
            FROM titan.front_desk_sites WHERE site_id = $1`,
         [siteId],
       ));
@@ -40,6 +41,7 @@ export function createFrontDeskPgStore(pool) {
       return {
         siteId: row.site_id, organisationId: row.organisation_id, status: row.status,
         planLevel: row.plan_level, secretSha256: row.secret_sha256,
+        planLevelUntil: row.plan_level_until_ms === null || row.plan_level_until_ms === undefined ? null : Number(row.plan_level_until_ms),
       };
     },
     async provisionSite({ siteId, organisationId, secretSha256 }) {
@@ -115,7 +117,7 @@ export function createFrontDeskPgStore(pool) {
     /** Startup check: the role exists, the service login may switch to it, and the three tables are reachable. */
     async verifyReady() {
       await run(async (conn) => {
-        await conn.query('SELECT 1 FROM titan.front_desk_sites LIMIT 0');
+        await conn.query('SELECT plan_level_until FROM titan.front_desk_sites LIMIT 0');
         await conn.query('SELECT 1 FROM titan.front_desk_pairing_codes LIMIT 0');
         await conn.query('SELECT 1 FROM titan.front_desk_request_nonces LIMIT 0');
       });

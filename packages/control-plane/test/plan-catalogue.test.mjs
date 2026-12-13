@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import {
-  PLAN_CATALOGUE, validateCatalogue, CatalogueError, coveredApplications, smartTaskAllowance, frontDeskPlanLevel, knownFeatures,
+  PLAN_CATALOGUE, validateCatalogue, CatalogueError, coveredApplications, resolveGrants, smartTaskAllowance, frontDeskPlanLevel, knownFeatures,
   STANDARD_AI_SMART_TASKS_PER_DAY, UNLIMITED_AI_FAIR_USE_SMART_TASKS_PER_MONTH, UNLIMITED_AI_FAIR_USE_SCOPE,
 } from '../dist/plan-catalogue.js';
 import { frontDeskPlanLevelForSnapshot, SubscriptionMappingError } from '../dist/subscription-model.js';
@@ -43,13 +43,26 @@ test('every grant is a feature the application registry declares', () => {
   }
 });
 
-test('plans for products with no application id grant nothing and say why', () => {
+test('only Front Desk plans grant nothing and say why; every app plan grants its own application', () => {
+  const app = { sorted: 'field', supercharged: 'desk', skilled: 'academy', scheduled: 'scheduled', synced: 'synced', solo: 'solo' };
   for (const [id, plan] of Object.entries(plans)) {
-    const pending = /^(frontdesk|scheduled|synced|solo)_/.test(id);
+    const pending = /^frontdesk_/.test(id);
     assert.equal(Object.keys(plan.products).length === 0, pending, id);
     assert.equal(typeof plan.offer.pendingGrants === 'string', pending, id);
-    assert.deepEqual([...coveredApplications(PLAN_CATALOGUE, id, [])], pending ? [] : [{ sorted: 'field', supercharged: 'desk', skilled: 'academy' }[plan.offer.product]], id);
+    assert.deepEqual([...coveredApplications(PLAN_CATALOGUE, id, [])], pending ? [] : [app[plan.offer.product]], id);
   }
+});
+
+test('Scheduled, Synced and Solo plans grant session:open plus the keys their registry entry declares', () => {
+  for (const suffix of ['byo_keys', 'standard_ai', 'unlimited_ai']) {
+    assert.deepEqual([...resolveGrants(PLAN_CATALOGUE, `scheduled_${suffix}`, [])], [['scheduled', ['bookings:read', 'session:open']]]);
+    assert.deepEqual([...resolveGrants(PLAN_CATALOGUE, `synced_${suffix}`, [])], [['synced', ['session:open']]]);
+    assert.deepEqual([...resolveGrants(PLAN_CATALOGUE, `solo_${suffix}`, [])], [['solo', ['session:open']]]);
+  }
+  // A key the registry does not declare for the application is still refused.
+  assert.throws(() => validateCatalogue({ plans: { x: { products: { synced: ['bookings:read'] } } }, addOns: {} }), /not declared for product "synced"/);
+  assert.throws(() => validateCatalogue({ plans: { x: { products: { scheduled: ['jobs:read'] } } }, addOns: {} }), /not declared for product "scheduled"/);
+  assert.throws(() => validateCatalogue({ plans: { x: { products: { frontdesk: ['session:open'] } } }, addOns: {} }), /unknown product "frontdesk"/);
 });
 
 test('the three AI options carry the owner Smart Task allowances; the fair-use scope is one named setting', () => {
@@ -96,7 +109,17 @@ test('a Front Desk subscription maps to the site plan level, and back to free wh
 test('the entitlement map lists, for each mapped key, exactly the plans that grant it, and names every pending plan', () => {
   const map = JSON.parse(readFileSync(new URL('../product-entitlement-map.json', import.meta.url), 'utf8'));
   assert.doesNotMatch(JSON.stringify(map), /example_|placeholderPlans/);
-  for (const product of ['scheduled', 'synced', 'solo', 'frontdesk']) {
+  for (const product of ['scheduled', 'synced', 'solo']) {
+    assert.equal(map.products[product].status, undefined, product);
+    assert.equal(map.products[product].applicationId, product);
+    for (const [key, entry] of Object.entries(map.products[product].keys)) {
+      if (entry.status !== 'mapped') continue;
+      const granting = Object.keys(plans).filter(id => (plans[id].products[product] ?? []).includes(key)).sort();
+      assert.deepEqual([...entry.plans].sort(), granting, `${product} ${key}`);
+      assert.ok(granting.length >= 3, `${product} ${key}`);
+    }
+  }
+  for (const product of ['frontdesk']) {
     assert.equal(map.products[product].status, 'pending', product);
     const ids = Object.keys(plans).filter(id => id.startsWith(`${product}_`));
     assert.ok(ids.length >= 3, product);

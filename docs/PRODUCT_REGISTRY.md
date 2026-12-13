@@ -22,7 +22,7 @@ Status: **partial**. The registry is validated at Titan Central API startup and 
 
 The LMS repository is named `Skilled`. The repository name is identity only. Scheduled has no legacy application id, so its `legacyId` is `null`. It owns bookings.
 
-Synced (SyncedAt.Work) and Solo (SoloAt.Work) were added on 2026-12-13 with the owner's plans (issue #35, `docs/SUBSCRIPTIONS.md`). Like Scheduled they have no legacy id. **ASSUMED**, not verified: the repository names `Masterleeaus/Synced` and `Masterleeaus/Solo`, and the tenant key `account_id`. They declare only the three required capabilities. They have no operator origin variable, no OIDC client, no Logto application, no deploy hostname (status `pending` in `deploy/hostnames.json`) and no entitlement application id yet; each of these is added when the product is connected.
+Synced (SyncedAt.Work) and Solo (SoloAt.Work) were added on 2026-12-13 with the owner's plans (issue #35, `docs/SUBSCRIPTIONS.md`). Like Scheduled they have no legacy id. **ASSUMED**, not verified: the repository names `Masterleeaus/Synced` and `Masterleeaus/Solo`, and the tenant key `account_id`. They declare only the three required capabilities. Before go-live (2026-12-13) both were given the same Central treatment as Scheduled: optional origin variables (`TITAN_SYNCED_ORIGIN`, `TITAN_SOLO_ORIGIN`), a reversible default host (`app.syncedat.work`, `app.soloat.work`, marked `decided_by: worker` in `deploy/hostnames.json`), a Logto sign-in application and M2M client from `tools/logto-provision`, the entitlement application ids `synced` and `solo` (migration 0045; granted only when `TITAN_BILLING_CANONICAL_GRANTS` lists them), a launcher entry and a session revocation receiver. `tests/product-integration-consistency.test.mjs` fails if any registry product is missing from any of these places.
 
 The two tables above are checked against the code by `packages/control-plane/test/product-registry-doc.test.mjs`.
 
@@ -38,11 +38,13 @@ Read by `loadProductRegistry` in `apps/control-api/src/operator-config.mjs`. It 
 | `TITAN_DESK_ORIGIN` | Service origin for `supercharged` (legacy variable name) |
 | `TITAN_ACADEMY_ORIGIN` | Service origin for `lms` (legacy variable name) |
 | `TITAN_SCHEDULED_ORIGIN` | Optional Scheduled service origin; must pass the shared allowlist and Scheduled settings validation |
+| `TITAN_SYNCED_ORIGIN` | Optional Synced service origin; must pass the shared allowlist |
+| `TITAN_SOLO_ORIGIN` | Optional Solo service origin; must pass the shared allowlist |
 | `TITAN_PRODUCT_TRUSTED_ORIGINS` | Comma-separated operator allowlist. Required whenever any origin above is set |
 
 Scheduled has an optional `TITAN_SCHEDULED_ORIGIN` variable. It may be configured alone or alongside the three legacy origins, but must be included in `TITAN_PRODUCT_TRUSTED_ORIGINS`. `TITAN_SCHEDULED_AUDIENCE` is validated separately by `readScheduledSettings` at API startup; the origin and audience must be configured together. This registry change does not enable Scheduled OIDC sign-in, probes or service calls.
 
-Rules: the three legacy origins are set together or not at all; Scheduled is independently optional. Each origin must be HTTPS on a public DNS name, with the default port, and with no credentials, path, query or fragment. IP literals, `localhost`, and GitHub hosts (`github.com`, `github.io`, `githubusercontent.com`) are rejected. Each origin must appear on the allowlist, and no two products may share one. Template: `deploy/env.example`.
+Rules: the three legacy origins are set together or not at all; Scheduled, Synced and Solo are each independently optional. Each origin must be HTTPS on a public DNS name, with the default port, and with no credentials, path, query or fragment. IP literals, `localhost`, and GitHub hosts (`github.com`, `github.io`, `githubusercontent.com`) are rejected. Each origin must appear on the allowlist, and no two products may share one. Template: `deploy/env.example`.
 
 ## Rules enforced by the code
 

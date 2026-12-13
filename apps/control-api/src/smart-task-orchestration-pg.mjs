@@ -13,9 +13,16 @@
  * invalid_request. Replay keys are stored as SHA-256 digests (they contain NUL separators, which text cannot hold).
  * Not mounted on any route: a caller must pass this store to createSmartTaskOrchestrator, which stays behind the
  * central.smart_task_orchestration flag (default off).
+ *
+ * Limits (migration 0044): putWithEvent for a new task with usage counters increments titan.smart_task_usage in the same
+ * transaction, each with one conditional upsert (INSERT ... ON CONFLICT DO UPDATE ... WHERE used < limit). Concurrent
+ * creates for one counter wait on its row lock and see the committed count, so none is lost and none passes the limit.
+ * createPostgresSmartTaskLimits reads the organisation's current plans through titan.smart_task_current_plans.
  */
 import { createHash } from 'node:crypto';
 import { SmartTaskError, SMART_TASK_STATES } from './smart-task-orchestration.mjs';
+import { SMART_TASK_LIMIT_CODES, createCatalogueSmartTaskLimits } from './smart-task-limits.mjs';
+import { PLAN_CATALOGUE } from '../../../packages/control-plane/dist/index.js';
 
 export const SMART_TASK_DATABASE_ROLE = 'titan_smart_tasks';
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -75,10 +82,10 @@ async function writeTask(conn, organisationId, task, expectedVersion) {
   const body = JSON.stringify(task);
   if (expectedVersion === 0) {
     const inserted = await conn.query(
-      `INSERT INTO titan.smart_tasks (task_id, organisation_id, state, version, task, created_at, updated_at)
-       VALUES ($1::text, $2::uuid, $3::text, $4::integer, $5::jsonb, $6::timestamptz, $7::timestamptz)
+      `INSERT INTO titan.smart_tasks (task_id, organisation_id, state, version, task, created_at, updated_at, product_id)
+       VALUES ($1::text, $2::uuid, $3::text, $4::integer, $5::jsonb, $6::timestamptz, $7::timestamptz, $8::text)
        ON CONFLICT (task_id) DO NOTHING`,
-      [task.taskId, organisationId, task.state, task.version, body, task.createdAt, task.updatedAt],
+      [task.taskId, organisationId, task.state, task.version, body, task.createdAt, task.updatedAt, task.productId ?? null],
     );
     // The id is taken, possibly by another organisation whose row this transaction cannot see.
     if (inserted.rowCount !== 1) throw new SmartTaskError('duplicate_task');
@@ -102,6 +109,33 @@ async function writeEvent(conn, organisationId, event) {
     [event.eventId, organisationId, event.taskId, event.type, event.from ?? null, event.to,
       event.contractVersion, JSON.stringify(event), event.at],
   );
+}
+
+/** Adds one to each counter, refusing (and so rolling back the whole create) when a limited counter is full. */
+async function countUsage(conn, organisationId, counters) {
+  for (const c of counters) {
+    const counted = await conn.query(
+      `INSERT INTO titan.smart_task_usage (organisation_id, product_id, period, period_start, used)
+       VALUES ($1::uuid, $2::text, $3::text, $4::date, 1)
+       ON CONFLICT (organisation_id, product_id, period, period_start)
+       DO UPDATE SET used = titan.smart_task_usage.used + 1, updated_at = now()
+       WHERE $5::integer IS NULL OR titan.smart_task_usage.used < $5::integer
+       RETURNING used`,
+      [organisationId, c.productId, c.period, c.periodStart, c.limit],
+    );
+    if (counted.rowCount !== 1) {
+      throw new SmartTaskError(SMART_TASK_LIMIT_CODES[c.period], SMART_TASK_LIMIT_CODES[c.period],
+        { productId: c.productId, period: c.period, periodStart: c.periodStart, limit: c.limit });
+    }
+  }
+}
+
+const COUNTER_PRODUCT = /^(?:[a-z]{1,32}|_account)$/;
+function checkCounters(counters) {
+  if (!Array.isArray(counters) || counters.length > 8 || !counters.every((c) => c && COUNTER_PRODUCT.test(c.productId ?? '')
+    && (c.period === 'day' || c.period === 'month') && /^\d{4}-\d{2}-\d{2}$/.test(c.periodStart ?? '')
+    && (c.limit === null || (Number.isSafeInteger(c.limit) && c.limit >= 1)))) throw new SmartTaskError('invalid_request');
+  return counters;
 }
 
 export function createPostgresSmartTaskStore({ pool } = {}) {
@@ -130,13 +164,27 @@ export function createPostgresSmartTaskStore({ pool } = {}) {
       const scope = checkEvent(event);
       await scoped(pool, scope, (conn) => writeEvent(conn, scope, event));
     },
-    async putWithEvent(task, expectedVersion, event) {
+    async putWithEvent(task, expectedVersion, event, { usage } = {}) {
       const scope = checkTask(task);
       if (checkEvent(event) !== scope || event.taskId !== task.taskId) throw new SmartTaskError('invalid_request');
+      const counters = expectedVersion === 0 && usage !== undefined ? checkCounters(usage) : [];
       await scoped(pool, scope, async (conn) => {
         await writeTask(conn, scope, task, expectedVersion);
         await writeEvent(conn, scope, event);
+        await countUsage(conn, scope, counters);
       });
+    },
+    /** Usage counters of one organisation: [{ productId, period, periodStart, used }], oldest period first. */
+    async listUsage(organisationId) {
+      if (!isUuid(organisationId)) return [];
+      const scope = organisationId.toLowerCase();
+      const { rows } = await scoped(pool, scope, (conn) => conn.query(
+        `SELECT organisation_id::text AS organisation_id, product_id, period, to_char(period_start, 'YYYY-MM-DD') AS period_start, used
+           FROM titan.smart_task_usage WHERE organisation_id = $1::uuid ORDER BY period_start, period, product_id`,
+        [scope],
+      ));
+      if (rows.some((r) => r.organisation_id !== scope)) throw new Error('smart task usage outside the requested scope');
+      return rows.map((r) => ({ productId: r.product_id, period: r.period, periodStart: r.period_start, used: Number(r.used) }));
     },
     async recall(taskId, key, organisationId) {
       if (!ID.test(taskId ?? '') || !isUuid(organisationId)) return null;
@@ -171,6 +219,21 @@ export function createPostgresSmartTaskStore({ pool } = {}) {
       ));
       if (rows.some((r) => r.organisation_id !== scope)) throw new Error('smart task event outside the requested scope');
       return rows.map((r) => r.event);
+    },
+  });
+}
+
+/** Limits for createSmartTaskOrchestrator from the organisation's current plans (titan.smart_task_current_plans, run as
+ * titan_smart_tasks in the organisation's scope) and the plan catalogue's Smart Task allowances. */
+export function createPostgresSmartTaskLimits({ pool, catalogue = PLAN_CATALOGUE } = {}) {
+  if (typeof pool?.connect !== 'function') throw new TypeError('PostgreSQL connection pool required');
+  return createCatalogueSmartTaskLimits({
+    catalogue,
+    async currentPlanIds(organisationId) {
+      const scope = requireScope(organisationId);
+      const { rows } = await scoped(pool, scope, (conn) => conn.query(
+        'SELECT plan_id FROM titan.smart_task_current_plans($1::uuid)', [scope]));
+      return rows.map((r) => r.plan_id);
     },
   });
 }

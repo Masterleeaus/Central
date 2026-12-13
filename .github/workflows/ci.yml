@@ -77,6 +77,9 @@ jobs:
       # The Logto setup tool that the go-live runbook uses (deploy/GO_LIVE.md).
       - name: Logto provisioning tool tests
         run: npm run test:logto-provision
+      # Every registry product is in every place Central needs it before go-live, and Front Desk pairing is set up.
+      - name: Product integration consistency
+        run: npm run test:products
 
       - name: Python tests (deploy)
         run: python3 -m unittest discover -s deploy/tests -p 'test_*.py' -v
@@ -180,6 +183,7 @@ jobs:
         env:
           TITAN_FLAG_TEST_DATABASE_URL: postgresql://titan_central_app:${{ env.CI_DB_PASSWORD }}@localhost:5432/titan_flags_ci
           FRONT_DESK_TEST_DATABASE_URL: postgresql://titan_central_app:${{ env.CI_DB_PASSWORD }}@localhost:5432/titan_stores_ci
+          SMART_TASK_TEST_DATABASE_URL: postgresql://titan_central_app:${{ env.CI_DB_PASSWORD }}@localhost:5432/titan_stores_ci
           PRIVACY_LEDGER_TEST_DATABASE_URL: postgresql://postgres:${{ env.CI_DB_PASSWORD }}@localhost:5432/titan_stores_ci
           TITAN_REQUIRE_DB_TESTS: '1'
         run: node --test test/*.test.mjs
@@ -238,6 +242,20 @@ jobs:
       # One transaction that rolls back.
       - name: Invited membership lookup grants and scope (SQL, migration 0043)
         run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/central_invited_memberships_0043.sql "$TITAN_CI_DATABASE_URL"
+
+      # Front Desk plan level writer (migration 0044). Only titan_front_desk_billing writes plan_level; the pairing
+      # role still cannot. One transaction that rolls back.
+      - name: Front Desk plan level writer grants and scope (SQL, migration 0044)
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/front_desk_plan_levels_0044.sql "$TITAN_CI_DATABASE_URL"
+
+      # Smart Task limits (migration 0044). Usage counters and the plan lookup for titan_smart_tasks only.
+      # One transaction that rolls back.
+      - name: Smart Task usage counters and plan lookup (SQL, migration 0044)
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/smart_task_limits_0044.sql "$TITAN_CI_DATABASE_URL"
+
+      # Synced and Solo ids (migration 0045). Widening only; onboarding stays as it was. One transaction that rolls back.
+      - name: Synced and Solo entitlements, links, revocations and activity (SQL, migration 0045)
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/canonical_products_0045.sql "$TITAN_CI_DATABASE_URL"
 
       - name: Central browser session access-reduction revocation
         run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/central_session_access_revocation.sql "$TITAN_CI_DATABASE_URL"

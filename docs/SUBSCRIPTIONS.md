@@ -128,15 +128,20 @@ Skilled (SkilledAt.Work, the LMS): `skilled_course`, A$59 per course.
 | `sorted_*` | `field` | `session:open`, `clients:read`, `jobs:read`, `visits:read`, `team:read` |
 | `supercharged_*` | `desk` | `session:open`, `communications:read`, `agents:read` |
 | `skilled_course` | `academy` | `session:open`, `courses:read`, `learners:read`, `certificates:read` |
-| `scheduled_*`, `synced_*`, `solo_*` | none yet | nothing (pending) |
+| `scheduled_*` | `scheduled` | `session:open`, `bookings:read` (only when `TITAN_BILLING_CANONICAL_GRANTS` lists `scheduled`) |
+| `synced_*` | `synced` | `session:open` (only when `TITAN_BILLING_CANONICAL_GRANTS` lists `synced`) |
+| `solo_*` | `solo` | `session:open` (only when `TITAN_BILLING_CANONICAL_GRANTS` lists `solo`) |
 | `frontdesk_*` | not an application | nothing (pending, see Front Desk below) |
 
 The three AI options of an app grant the same features; they differ in price and Smart Task allowance only. The
 granted features are `session:open` plus every key `product-entitlement-map.json` maps for that application. Scheduled,
-Synced and Solo have no application id in `applications.ts`, so Central has no entitlement row for them; their keys and
-application ids are an owner decision, and none are invented. Adding one needs an `ApplicationId`, the registry's
-features, and a migration widening the `application_id` CHECK on `titan.entitlements` (as migration 0039 did for
-Scheduled). Until then their subscriptions are recorded and grant nothing.
+Synced and Solo use their product id as application id (`canonicalRegistry` in `applications.ts`, integration before
+go-live, 2026-12-13) and grant `session:open` plus the keys the product registry declares for them (Scheduled:
+`bookings:read`). Their rows need migrations 0039 (`scheduled`) and 0045 (`synced`, `solo`). They are written only for
+the ids in `TITAN_BILLING_CANONICAL_GRANTS` (comma list from `scheduled`, `synced`, `solo`; unset is off). With the
+setting on, Central checks at startup that the database allows each listed id and refuses to start otherwise, and an
+access reduction bumps that app's session generation and emits `session_revoked`, as for the other apps. Unset, their
+subscriptions are recorded and grant nothing, as before.
 
 **OPEN:** Skilled is priced per course. A PayPal subscription plan is monthly; whether a course is sold as a PayPal
 plan, a one-off order, or something else, and how a course reaches Central, is not decided. `skilled_course` grants
@@ -184,12 +189,19 @@ Synced and Solo. Price ids map to catalogue ids in the adapter, never the other 
 The allowance of each plan is data: `smartTaskAllowance(PLAN_CATALOGUE, planId)` returns `{ kind: 'own_keys' }`,
 `{ kind: 'daily_limit', perDay: 200, scope: 'per_app' }` or `{ kind: 'monthly_fair_use', perMonth: 150000, scope }`.
 
-**Not enforced yet.** Smart task orchestration ([SMART_TASKS.md](SMART_TASKS.md)) is off by default, has no route, and
-counts only completed tasks per organisation: a task carries no app id, and nothing counts per day or per month.
-Enforcement needs: the app id on each task, a count of completed tasks per organisation, app and day (Standard) or
-month (Unlimited, per app or per account by `UNLIMITED_AI_FAIR_USE_SCOPE`), a lookup from organisation and app to the
-active plan, and the answer when a limit is reached (refuse, queue, or warn under fair use), which is an owner decision.
-Own-keys plans are never limited by Central.
+**Enforced where Smart Tasks are created** (`apps/control-api/src/smart-task-limits.mjs`, migration 0044; details in
+[SMART_TASKS.md](SMART_TASKS.md#limits)). Smart task orchestration is still off by default and has no route, so no
+customer is limited until a route mounts it with a limits source.
+
+- Each task carries the app it runs for (`productId`, `titan.smart_tasks.product_id`).
+- Tasks are counted when created, per organisation, app and Australia/Melbourne day (Standard AI) or calendar month
+  (Unlimited AI, per app; per account if `UNLIMITED_AI_FAIR_USE_SCOPE` changes). Own-keys plans are never limited.
+- The plan comes from the organisation's subscriptions whose access has not ended: the PayPal route now records each
+  subscription's `plan_id` and `access_until` in `titan.billing_subscriptions`. No current plan: no limit, as before.
+  Subscriptions last changed before migration 0044 have no plan id until their next event.
+- Over the limit, a new task is refused with `daily_limit_reached` or `monthly_limit_reached`. Counting is a conditional
+  upsert in the same transaction as the task, so concurrent creates cannot exceed the limit.
+- Open (owner): whether Unlimited AI fair use should refuse, as built, or warn or slow down instead.
 
 ## Front Desk hosted plans and retired Pro controls (issue #153)
 
@@ -213,23 +225,36 @@ single prices of 2026-11-18 (Assistant A$29, Agent Team A$99; the same amounts a
 as display data only. Billing provider: PayPal (owner decision, 2026-12-13). Checkout and the dashboard upgrade button are
 in the plugin and the website repos.
 
-**Wired:** each `frontdesk_*` plan names the `plan_level` it stands for, and `frontDeskPlanLevelForSnapshot` gives the
-level a site should report for a subscription snapshot (`assistant` or `agent_team` while trial, active, grace or
-cancelled with a paid end; `free` after a refund, expiry or cancellation without one). A test checks that every level it
-gives is one `GET /api/tzfd/entitlements` returns (contract `tzfd-entitlements/1`, unchanged).
+**Wired** (off unless `TITAN_FRONT_DESK_BILLING_ENABLED=1`, which needs `TITAN_BILLING_PROVIDER=paypal`):
 
-**Left** before a PayPal Front Desk subscription changes what the site sees:
+- Each `frontdesk_*` plan names its `plan_level`; `frontDeskPlanLevelForSnapshot` gives the level for a subscription
+  snapshot (`assistant` or `agent_team` while trial, active, grace or cancelled with a paid end; `free` after a refund,
+  expiry or cancellation without one).
+- The PayPal route, after the lifecycle has applied an event for a `frontdesk_*` plan and in the same transaction, sets
+  `plan_level` and `plan_level_until` on the organisation's paired sites (`apps/control-api/src/front-desk-plan-levels*.mjs`).
+  Other plans never touch `plan_level`. Each subscription keeps one grant with its billing position
+  (`titan.front_desk_plan_grants`), so a duplicate or older event changes nothing; a failed write leaves the event
+  `pending` for redelivery. Several Front Desk subscriptions: the highest level still running wins.
+- Every site level change is audited in `titan.front_desk_plan_level_audit` (from, to, until, the subscription and a
+  digest of the event id).
+- Lapse with no event: `GET /api/tzfd/entitlements` recomputes the level from the grants and writes `free` back (audited
+  as `read_check`). Even without that step the route reports `free` once `plan_level_until` has passed.
+- Database: migration 0044 adds the role `titan_front_desk_billing` (UPDATE of `plan_level` and `plan_level_until`
+  only, the scoped organisation's live sites only, no secret hashes). The pairing role still cannot change the level.
+- Response contract `tzfd-entitlements/1` is unchanged.
 
-1. Which site a subscription is for. PayPal's `custom_id` is the organisation id, and an organisation can have several
-   sites. Owner decision: one subscription per site (and how checkout names the site), or one per organisation for all
-   its sites.
-2. A writer for `titan.front_desk_sites.plan_level`. The pairing role cannot change it (migration 0037), so this needs a
-   migration that grants a billing role UPDATE of `plan_level` only, with an audit row.
-3. A step in the PayPal route that, for a `frontdesk_*` plan, writes the level from `frontDeskPlanLevelForSnapshot`
-   after the lifecycle has applied the event (same ordering and replay rules), and a sweep that sets `free` when `until`
-   has passed with no event.
-4. The usage level (Light, Standard, Heavy) is not in `tzfd-entitlements/1`, which returns `plan_level` only. Telling the
+**Binding (default, reversible):** one Front Desk subscription covers every site paired to the organisation in its
+PayPal `custom_id`, including sites paired later. Chosen for the build on 2026-12-13, not an owner decision. Changing to
+one subscription per site needs checkout to name the site and a site column on the grant; nothing else moves.
+
+**Left:**
+
+1. Owner question: one subscription per site, or one per organisation for all its sites (built as the latter).
+2. The usage level (Light, Standard, Heavy) is not in `tzfd-entitlements/1`, which returns `plan_level` only. Telling the
    plugin or the hosted AI service the usage level needs a contract change agreed with the Front Desk repository.
+3. A subscription that changes from a Front Desk plan to a non-Front-Desk plan keeps its last Front Desk grant until
+   that grant's end. PayPal plan changes within one subscription are not expected.
+4. Not yet run against PayPal sandbox or staging.
 
 ## Webhook verification
 
@@ -329,7 +354,8 @@ Notes:
 - A refund alone does not revoke access. Cancelling the subscription in PayPal does.
 - Each paid renewal (`PAYMENT.SALE.COMPLETED`) moves access to the subscription's new `next_billing_time`, see "Renewals" above.
 - The six `frontdesk_*` plans are in the catalogue. Front Desk's `plan_level` is not an entitlement, so they grant no
-  entitlement, and their subscriptions do not change `plan_level` yet ("Front Desk hosted plans" above, items left).
+  entitlement. With `TITAN_FRONT_DESK_BILLING_ENABLED=1` their subscriptions set `plan_level` ("Front Desk hosted plans" above).
+- Each applied event records the subscription's `plan_id` and `access_until` (migration 0044), which Smart Task limits read.
 
 ## Processing one verified event
 
@@ -383,6 +409,10 @@ because `provisioning_audit` records only applied commands and keys on request i
 Nothing else stores the last applied position per subscription, and without it the ordering rule cannot be enforced.
 Migration numbers 0010 to 0014 are unused. The runner applies versions in ascending order and does not need them to be contiguous.
 
+Migration `0044_front_desk_plan_levels_and_smart_task_limits.sql` adds `plan_id` and `access_until` to
+`titan.billing_subscriptions` (nullable), the Front Desk billing role, grant and audit tables, `plan_level_until` on
+`titan.front_desk_sites`, and the Smart Task usage table and plan lookup. Its header gives the rollback.
+
 ## Testing
 
 `packages/control-plane/test`: `plan-catalogue.test.mjs` (the owner plans and prices, grants, Smart Task allowances, Front
@@ -390,7 +420,11 @@ Desk plan levels, and every offer validation refusal), `subscription-model.test.
 (signature failure, timestamp tolerance, malformed headers), `subscription-lifecycle.test.mjs` (replay, grace, cancellation,
 refund, out-of-order and tie ordering, organisation mismatch, pending recovery, stale revision, feature removal revoking
 sessions, per-app subscriptions not revoking each other, plans with pending grants writing nothing), `entitlement-reduction.test.mjs` (what counts as a reduction, atomic rollback, validation) and
-`billing-ledger-pg.test.mjs` (the ledger statements, lock, and transaction role). PayPal: `paypal-billing-adapter.test.mjs` (CRC32 vectors,
+`billing-ledger-pg.test.mjs` (the ledger statements, lock, and transaction role). Front Desk levels:
+`apps/control-api/test/front-desk-plan-levels.test.mjs` and `front-desk-plan-levels-pg.test.mjs` (non-Front-Desk plans,
+replay, two organisations, lapse at read, real PostgreSQL), `tests/sql/front_desk_plan_levels_0044.sql` (grants, scope,
+the pairing role still cannot write the level). Smart Task limits: `smart-task-limits.test.mjs`,
+`smart-task-limits-pg.test.mjs` and `tests/sql/smart_task_limits_0044.sql`. PayPal: `paypal-billing-adapter.test.mjs` (CRC32 vectors,
 certificate URL rules, valid, wrong key, tampered body, wrong webhook id, stale and future time, bad certificate host,
 missing certificate, each status mapping, unmapped plan, non-UUID `custom_id`, one run through the lifecycle),
 `paypal-certificate-cache.test.mjs`, `paypal-api-client.test.mjs` (api base and id checks, token caching and expiry, 401
@@ -413,8 +447,8 @@ The TypeScript ledger has not been run against a real database; it has only the 
 3. Reactivation: `cancelled` to `active` is allowed (before access ends). Confirm.
 4. Trial length, conversion, and whether a trial can be refunded.
 5. Plans and prices: decided 2026-12-13 ("Plans and prices"). Still open: the entitlement keys and application ids for
-   Scheduled, Synced and Solo; how Skilled's per-course price is sold; whether Unlimited AI fair use counts per app or per
-   account; add-ons (none decided).
+   Scheduled, Synced and Solo beyond `session:open` (and `bookings:read`); how Skilled's per-course price is sold; add-ons (none decided). Unlimited AI fair use is
+   counted per app (owner decision 2026-12-13); what happens at the line (refuse, as built, or warn) is open.
 6. More than one subscription in one organisation covering the same application. The model has one entitlement row per
    organisation and application, so the last applied subscription wins for that application. Decide whether this is allowed.
 7. Ordering key. Current rule: provider `occurredAt`, then event id. Prefer a provider sequence number if one exists.
@@ -429,5 +463,5 @@ The TypeScript ledger has not been run against a real database; it has only the 
 12. Partial refunds, disputes and chargebacks. Currently only a full refund (`refunded`) is modelled.
 13. Webhook secret rotation policy (which secret is current, and how long the old one stays valid).
 14. Provider: PayPal (owner decision, 2026-12-13). The adapter and route exist and are off by default, renewals included.
-    The plan map can name every catalogue plan. Open: Front Desk site binding and the `plan_level` writer ("Front Desk
-    hosted plans", items left).
+    The plan map can name every catalogue plan. The `plan_level` writer is built, off by default. Open: Front Desk site
+    binding (built as one subscription for all the organisation's sites; "Front Desk hosted plans").

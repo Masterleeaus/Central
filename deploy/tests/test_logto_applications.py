@@ -9,7 +9,7 @@ PLAN = json.loads((DEPLOY / 'logto-applications.json').read_text())
 STAGING = json.loads((DEPLOY / 'staging.example.json').read_text())
 
 # product id -> legacy application id, as in packages/control-plane/src/product-registry.ts
-EXPECTED = {'sorted': 'field', 'supercharged': 'desk', 'lms': 'academy', 'scheduled': None}
+EXPECTED = {'sorted': 'field', 'supercharged': 'desk', 'lms': 'academy', 'scheduled': None, 'synced': None, 'solo': None}
 REF = re.compile(r'^TITAN_[A-Z]+_OIDC_CLIENT_(ID|SECRET)$')
 
 
@@ -55,6 +55,16 @@ class LogtoApplicationPlan(unittest.TestCase):
         text = (DEPLOY / 'logto-applications.json').read_text()
         self.assertIsNone(re.search(r'"client_secret"\s*:', text))
         self.assertIsNone(re.search(r'"client_id"\s*:', text))
+
+
+    def test_hosts_match_the_hostname_manifest(self):
+        hosts = {p['product']: p['host'] for p in json.loads((DEPLOY / 'hostnames.json').read_text())['products']}
+        for product, entry in self.entries().items():
+            self.assertEqual(entry['host'], hosts[product], product)
+
+    def test_front_desk_is_not_a_logto_application(self):
+        self.assertNotIn('frontdesk', self.entries())
+        self.assertNotIn('front_desk', self.entries())
 
 
 if __name__ == '__main__':

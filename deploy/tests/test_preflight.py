@@ -126,6 +126,23 @@ class GateTests(unittest.TestCase):
         self.assertTrue(assess(self.data)['ready'])
 
     # Scheduled product (always blocking, never deferrable)
+    def test_synced_and_solo_are_checked_and_deferrable(self):
+        for app in ('synced','solo'):
+            self.assertIn(app,APPS)
+            self.ready(); self.data['deferred_apps']=['academy']; self.data['app_adapter_implemented'][app]=False
+            self.assertIn('unverified:app_adapter_implemented.'+app,self.issues())
+            self.assertIn('unprovisioned_host:app_origins.'+app,self.issues())
+        self.setUp(); self.ready(); self.data['app_adapter_implemented']['synced']=False
+        self.assertNotIn('unverified:app_adapter_implemented.synced',self.issues())
+        self.assertNotIn('unprovisioned_host:app_origins.synced',self.issues())
+
+    def test_missing_synced_or_solo_routes_block(self):
+        for app in ('synced','solo'):
+            self.setUp(); self.ready(); del self.data['logout_paths'][app]
+            self.assertIn('invalid_routes:logout_paths',self.issues())
+            self.setUp(); self.ready(); del self.data['app_origins'][app]
+            self.assertIn('invalid_app_origins',self.issues())
+
     def test_scheduled_is_a_checked_app(self):
         self.assertIn('scheduled',APPS)
 

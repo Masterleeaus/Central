@@ -1,4 +1,4 @@
-import type { ApplicationId } from './contracts.js';
+import type { ApplicationId, CanonicalApplicationId } from './contracts.js';
 /**
  * Canonical product registry (issue #29).
  *
@@ -17,12 +17,13 @@ export type TenantKeyKind = 'sorted.account_id' | 'supercharged.company_account'
 /** Legacy application id -> canonical product id. The issue's ordering is field/desk/academy -> Sorted/Supercharged/LMS. */
 export declare const LEGACY_TO_PRODUCT: Readonly<Record<ApplicationId, ProductId>>;
 /**
- * Application id -> product for link assertions only (docs/LINKING.md). Same rules as LEGACY_TO_PRODUCT, plus
- * scheduled, which has no legacy application id. LEGACY_TO_PRODUCT stays unchanged: it types ApplicationId, drives
- * the OIDC plan and planLookup (which needs a validated origin per entry), so adding scheduled there would change
- * those contracts too.
+ * Application id -> product for link assertions only (docs/LINKING.md). Same rules as LEGACY_TO_PRODUCT, plus the
+ * products with no legacy application id (scheduled, synced, solo), which use their canonical id. LEGACY_TO_PRODUCT
+ * stays unchanged: it types ApplicationId, drives the OIDC plan and planLookup (which needs a validated origin per
+ * entry), so adding them there would change those contracts too. Synced and Solo joined on 2026-12-13 (integration
+ * before go-live); the provisioner still refuses their links unless it is built with { synced: true } or { solo: true }.
  */
-export declare const LINK_APPLICATION_TO_PRODUCT: Readonly<Record<ApplicationId | 'scheduled', ProductId>>;
+export declare const LINK_APPLICATION_TO_PRODUCT: Readonly<Record<ApplicationId | CanonicalApplicationId, ProductId>>;
 /** Canonical products that never had a legacy application id. They must declare legacyId null. */
 export declare const LEGACY_FREE_PRODUCTS: readonly ProductId[];
 /** Canonical products that have a legacy application id (the products in LEGACY_TO_PRODUCT). */

@@ -1,12 +1,22 @@
 /** Builds and writes the settings files the provisioning run hands to Central and to each product.
  *
- * Files are written root-only (directory 0700, files 0600). A secret is only known when this run created
+ * Files are written root-only (directory 0700, files 0600). A Logto secret is only known when this run created
  * the application. When an application already existed, the secret line keeps the value from the previous
  * file, or is left empty with a note to create a new secret in the Logto console.
+ *
+ * The session revocation route secret for each product is generated here, at run time, on the server
+ * (32 random bytes, hex). It is written to the product's file and to outbox-worker.env under one variable
+ * name each, and a later run keeps the saved value. No secret is ever read from or written to the repository.
  */
 import { mkdir, readFile, writeFile, chmod, rename } from 'node:fs/promises';
+import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
 import { PRODUCTS, LEGACY_TRIO, CENTRAL_CALLBACK_PATH, CENTRAL_SIGNED_OUT_PATH, userAudience, serviceAudience } from './plan.mjs';
+
+/** Name of the outbox worker variable holding a product's session_revoked route secret. */
+export const revocationSecretVar = product => `TITAN_OUTBOX_SECRET_SESSION_REVOKED_${product.toUpperCase()}`;
+/** A fresh run-time secret: 32 random bytes as 64 hex characters. */
+export const generateSecret = () => randomBytes(32).toString('hex');
 
 const SECRET_NOTE = 'secret not available: the application already existed. Keep your saved value, or create a new secret in the Logto console';
 
@@ -29,9 +39,9 @@ export function buildEnvFiles({ plan, credentials, logtoOrigin }) {
     { name: 'TITAN_OIDC_ISSUER', value: issuer },
     { name: 'TITAN_OIDC_JWKS_URI', value: jwks },
   ];
-  for (const p of plan.products) c.push({ name: PRODUCTS[p.product].audienceVar, value: userAudience(p.product) });
+  for (const p of plan.products) if (PRODUCTS[p.product].audienceVar) c.push({ name: PRODUCTS[p.product].audienceVar, value: userAudience(p.product) });
   if (trioOn) for (const p of LEGACY_TRIO) c.push({ name: PRODUCTS[p].originVar, value: has(p).origin });
-  if (has('scheduled')) c.push({ name: 'TITAN_SCHEDULED_ORIGIN', value: has('scheduled').origin });
+  for (const p of plan.products) if (!LEGACY_TRIO.includes(p.product)) c.push({ name: PRODUCTS[p.product].originVar, value: p.origin });
   if (plan.products.length) c.push({ name: 'TITAN_PRODUCT_TRUSTED_ORIGINS', value: plan.products.map(p => p.origin).join(',') });
   c.push(
     { comment: 'Central sign-in and launcher. Turn on with TITAN_CENTRAL_BROWSER_ENABLED=1 only after deploy/GO_LIVE.md step 5.' },
@@ -41,21 +51,43 @@ export function buildEnvFiles({ plan, credentials, logtoOrigin }) {
     { name: 'TITAN_CENTRAL_BROWSER_CLIENT_SECRET', value: central.clientSecret, secret: true },
   );
   for (const p of plan.products) if (PRODUCTS[p.product].launcherVar) c.push({ name: PRODUCTS[p.product].launcherVar, value: p.origin });
+  const canonical = plan.products.filter(p => ['scheduled', 'synced', 'solo'].includes(p.product)).map(p => p.product);
+  if (canonical.length) {
+    c.push(
+      { comment: 'Scheduled, Synced and Solo plans write entitlements only when listed here, after migrations 0039 and 0045.' },
+      { comment: `TITAN_BILLING_CANONICAL_GRANTS=${canonical.join(',')}` },
+    );
+  }
   c.push({ comment: `Global logout stays off until each product has a session loader. Registered landing: ${plan.centralOrigin}${CENTRAL_SIGNED_OUT_PATH}` });
   const files = [{ file: 'central.env', lines: c }];
+
+  const outbox = [
+    { comment: 'Titan Central outbox worker: add these to /etc/titan-central/outbox-worker.env.' },
+    { comment: 'One session_revoked route secret per product, generated on this server. The same value is in that product\'s file.' },
+  ];
+  for (const p of plan.products) outbox.push({ name: revocationSecretVar(p.product), generateKey: `revocation:${p.product}`, secret: true });
+  outbox.push({ comment: 'Add one route per company to TITAN_OUTBOX_ROUTES for each product, for example:' });
+  for (const p of plan.products) {
+    outbox.push({ comment: `{"consumer":"session-revoked:${p.product}","organisationId":"<company id>","eventTypes":["session_revoked"],"url":"${p.origin}/<inbound outbox path>","secretEnv":"${revocationSecretVar(p.product)}"}` });
+  }
+  if (plan.products.length) files.push({ file: 'outbox-worker.env', lines: outbox });
 
   for (const p of plan.products) {
     const app = credentials[`product:${p.product}`] ?? {};
     const svc = credentials[`service:${p.product}`] ?? {};
     const lines = [
       { comment: `${p.label}: Titan Central sign-in settings. Put these in the ${p.label} server's secret store, never in Git.` },
+      { name: 'TITAN_PRODUCT_ID', value: p.product },
       { name: 'TITAN_CENTRAL_ORIGIN', value: plan.centralOrigin },
+      { name: 'TITAN_CENTRAL_API_BASE', value: plan.centralOrigin },
       { name: 'TITAN_OIDC_ISSUER', value: issuer },
       { name: 'TITAN_OIDC_JWKS_URI', value: jwks },
+      { name: 'TITAN_OIDC_AUDIENCE', value: userAudience(p.product) },
       { name: 'TITAN_OIDC_CLIENT_ID', value: app.clientId },
       { name: 'TITAN_OIDC_CLIENT_SECRET', value: app.clientSecret, secret: true },
       { name: 'TITAN_OIDC_REDIRECT_URI', value: p.redirectUris[0] },
       { name: 'TITAN_OIDC_POST_LOGOUT_REDIRECT_URI', value: p.postLogoutRedirectUris[0] },
+      { comment: `Also registered after logout: ${p.postLogoutRedirectUris.slice(1).join(', ')}` },
       { name: 'TITAN_OIDC_RESOURCE', value: userAudience(p.product) },
       { name: 'TITAN_OIDC_SCOPES', value: 'openid profile email' },
       { comment: 'Server-to-server calls to Central (client credentials grant).' },
@@ -63,6 +95,14 @@ export function buildEnvFiles({ plan, credentials, logtoOrigin }) {
       { name: 'TITAN_SERVICE_CLIENT_ID', value: svc.clientId },
       { name: 'TITAN_SERVICE_CLIENT_SECRET', value: svc.clientSecret, secret: true },
       { name: 'TITAN_SERVICE_RESOURCE', value: serviceAudience(p.product) },
+      { comment: 'Session revocation (docs/EVENTS.md): signed session_revoked events from Central for this application id.' },
+      { name: 'TITAN_SESSION_REVOCATION_APPLICATION_ID', value: p.appId },
+      { name: 'TITAN_SESSION_REVOCATION_SECRET', generateKey: `revocation:${p.product}`, secret: true },
+      { comment: `Central's outbox worker holds the same value as ${revocationSecretVar(p.product)}.` },
+      { comment: 'Account links (docs/LINKING.md): generate an Ed25519 key pair on this server and keep the private key here.' },
+      { comment: `Give Central only the public key, in TITAN_LINK_KEYS_FILE under "${p.appId}". Central never holds the private key.` },
+      { name: 'TITAN_LINK_ASSERTION_APPLICATION_ID', value: p.appId },
+      { comment: 'TITAN_LINK_ASSERTION_PRIVATE_KEY_FILE=<path to the private key file on this server, chmod 600>' },
     ];
     if (p.product === 'supercharged') {
       lines.push(
@@ -98,12 +138,13 @@ function parseExisting(text) {
   return out;
 }
 
-export function renderEnvFile(lines, previous = new Map()) {
+/** generated: generateKey -> value, resolved by writeEnvFiles so one secret has one value in every file. */
+export function renderEnvFile(lines, previous = new Map(), generated = new Map()) {
   const out = [];
   const missing = [];
   for (const l of lines) {
     if (l.comment) { out.push(`# ${l.comment}`); continue; }
-    let value = l.value;
+    let value = l.generateKey ? (previous.get(l.name) || generated.get(l.generateKey) || generateSecret()) : l.value;
     if (value === undefined && previous.get(l.name)) value = previous.get(l.name);
     if (value === undefined) {
       if (l.secret) { out.push(`# ${SECRET_NOTE}`); missing.push(l.name); }
@@ -119,12 +160,24 @@ export function renderEnvFile(lines, previous = new Map()) {
 export async function writeEnvFiles(outDir, files) {
   await mkdir(outDir, { recursive: true, mode: 0o700 });
   await chmod(outDir, 0o700);
+  const previousByFile = new Map();
+  for (const f of files) {
+    let previous = new Map();
+    try { previous = parseExisting(await readFile(join(outDir, f.file), 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
+    previousByFile.set(f.file, previous);
+  }
+  // A generated secret keeps any value already saved in one of the files, so a re-run changes nothing.
+  const generated = new Map();
+  for (const f of files) for (const l of f.lines) {
+    const saved = l.generateKey && previousByFile.get(f.file).get(l.name);
+    if (saved && !generated.has(l.generateKey)) generated.set(l.generateKey, saved);
+  }
+  for (const f of files) for (const l of f.lines) if (l.generateKey && !generated.has(l.generateKey)) generated.set(l.generateKey, generateSecret());
   const written = [];
   for (const f of files) {
     const path = join(outDir, f.file);
-    let previous = new Map();
-    try { previous = parseExisting(await readFile(path, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
-    const { text, missing } = renderEnvFile(f.lines, previous);
+    const previous = previousByFile.get(f.file);
+    const { text, missing } = renderEnvFile(f.lines, previous, generated);
     const tmp = `${path}.tmp-${process.pid}`;
     await writeFile(tmp, text, { mode: 0o600 });
     await chmod(tmp, 0o600);

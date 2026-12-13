@@ -4,6 +4,8 @@
     "sorted": { "origin": "https://app.sortedat.work" },
     "supercharged": { "origin": "https://app.superchargedat.work" },
     "lms": { "origin": "https://app.skilledat.work" },
-    "scheduled": { "origin": "https://app.scheduledat.work" }
+    "scheduled": { "origin": "https://app.scheduledat.work" },
+    "synced": { "origin": "https://app.syncedat.work" },
+    "solo": { "origin": "https://app.soloat.work" }
   }
 }

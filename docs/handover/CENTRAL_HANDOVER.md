@@ -22,7 +22,9 @@ Products that connect to Central:
 | Sorted (field) | `field` | sortedat.work | Field service |
 | Supercharged (desk) | `desk` | superchargedat.work | Front Desk WordPress plugin is the pairing client |
 | LMS / Skilled (academy) | `academy` | OPEN: confirm host | Other repo |
-| Scheduled | `scheduled` | OPEN: no application id yet | Other repo |
+| Scheduled | `scheduled` | app.scheduledat.work | Other repo |
+| Synced | `synced` | app.syncedat.work (reversible default) | Not built yet |
+| Solo | `solo` | app.soloat.work (reversible default) | Not built yet |
 | Titan Desk | (desk runtime) | app.superchargedat.work | Node app on this server |
 | AI FSM / Trade | (ai-fsm runtime) | app.sortedat.work | Node app on this server |
 
@@ -148,7 +150,8 @@ Mapped (in `packages/control-plane/product-entitlement-map.json`):
 
 Gaps (must be decided before go-live):
 - `session:continue` is checked on every session for all apps, but no registry entry or plan grants it. Central would deny it. OPEN.
-- Scheduled, Synced and Solo have no application id, so no keys; their plans grant nothing yet. OPEN, and needs a migration.
+- Scheduled, Synced and Solo use their product id as application id and grant `session:open` (Scheduled also `bookings:read`)
+  when `TITAN_BILLING_CANONICAL_GRANTS` lists them (migrations 0039 and 0045). OPEN: any further keys.
 - Plans and prices: decided 2026-12-13 (`docs/SUBSCRIPTIONS.md`, 22 plans in `plan-catalogue.ts`). OPEN: Front Desk plan
   level writer and site binding, Skilled per-course sales, Unlimited AI fair-use scope, Smart Task limit enforcement.
 - Subscription states: trial, active, past_due (named `grace` in code), cancelled, expired. OPEN: grace length and owner, cancel now or at period end, reactivation, trial length, refunds and chargebacks, expiry sweep.

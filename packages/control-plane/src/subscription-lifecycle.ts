@@ -15,21 +15,28 @@
  * - Only the applications the event's plan and add-ons cover are written. Plans are sold per app (owner decision
  *   2026-12-13), so one subscription must not revoke an application another subscription of the same organisation
  *   pays for. A plan with pending grants (no application id yet) records the subscription state and writes nothing.
+ * - A Front Desk plan (frontdesk_*) also hands its plan level (frontDeskPlanLevelForSnapshot) to the optional Front Desk
+ *   port, after the entitlement writes and before the position advances, so a failure leaves the event pending and a
+ *   replay writes the same level again. No other plan ever calls the port.
  */
 import { createHash } from 'node:crypto';
-import type { ApplicationId } from './contracts.js';
+import type { CanonicalApplicationId, GrantApplicationId } from './contracts.js';
 import type { GrantState } from './postgres.js';
 import type { ProvisioningCommand, ProvisioningContext } from './provisioning.js';
-import { CatalogueError, coveredApplications, type PlanCatalogue } from './plan-catalogue.js';
+import { CatalogueError, coveredApplications, frontDeskPlanLevel, type FrontDeskPlanLevel, type PlanCatalogue } from './plan-catalogue.js';
 import {
-  isAccessGrantState, isAllowedTransition, mapSubscriptionToEntitlements, SubscriptionMappingError,
-  type EntitlementChange, type SubscriptionState,
+  frontDeskPlanLevelForSnapshot, isAccessGrantState, isAllowedTransition, mapSubscriptionToEntitlements, subscriptionAccessUntil,
+  SubscriptionMappingError, type EntitlementChange, type SubscriptionState,
 } from './subscription-model.js';
 import { ProviderUnavailableError, type BillingProviderAdapter, type ProviderEvent, type ProviderRequest } from './billing-adapter.js';
 import type { WebhookRejectCode } from './webhook-verifier.js';
 
 export type LedgerDisposition = 'pending' | 'applied' | 'ignored_out_of_order' | 'rejected_transition' | 'rejected_invalid' | 'rejected_organisation';
-export interface SubscriptionRecord { organisationId: string; state: SubscriptionState; positionAt: string; positionEventId: string; }
+export interface SubscriptionRecord {
+  organisationId: string; state: SubscriptionState; positionAt: string; positionEventId: string;
+  /** Catalogue plan id of the applied event, and when its access ends (null: no access). Migration 0044. */
+  planId?: string; accessUntil?: string | null;
+}
 export interface LedgerEventKey { provider: string; providerEventId: string; subscriptionId: string; occurredAt: string; }
 export interface LedgerTx {
   /** Records the event as pending unless it already exists. */
@@ -44,11 +51,28 @@ export interface BillingLedger {
 }
 export interface EntitlementRow { id: string; revision: number; state: GrantState; features: readonly string[]; expiresAt: string | null; }
 export interface EntitlementReader {
-  entitlement(organisationId: string, applicationId: ApplicationId): Promise<EntitlementRow | undefined>;
+  entitlement(organisationId: string, applicationId: GrantApplicationId): Promise<EntitlementRow | undefined>;
 }
 /** The trusted provisioning mutation path. CentralProvisioner satisfies this; the caller may wrap it in an authority gate. */
 export interface ProvisioningPort {
   apply(context: ProvisioningContext, command: ProvisioningCommand): Promise<unknown>;
+}
+
+/** One Front Desk plan level for the sites of an organisation, from one applied billing event. */
+export interface FrontDeskPlanLevelChange {
+  readonly provider: string;
+  readonly subscriptionId: string;
+  readonly organisationId: string;
+  readonly providerEventId: string;
+  readonly occurredAt: string;
+  readonly planId: string;
+  readonly planLevel: 'free' | FrontDeskPlanLevel;
+  readonly until: string | null;
+}
+/** Writes titan.front_desk_sites.plan_level (apps/control-api/src/front-desk-plan-levels-pg.mjs). Must be idempotent
+ * for a replayed event and must ignore a change older than the one it already holds for the subscription. */
+export interface FrontDeskPlanLevelPort {
+  apply(change: FrontDeskPlanLevelChange): Promise<unknown>;
 }
 
 export type LifecycleRejectCode = WebhookRejectCode | 'invalid_payload' | 'transition_not_allowed' | 'organisation_mismatch' | 'mapping_invalid';
@@ -67,7 +91,15 @@ export interface LifecycleOptions {
   provisioning: ProvisioningPort;
   catalogue: PlanCatalogue;
   clock?: () => Date;
+  /** Optional. When given, Front Desk plans set the plan level of the organisation's Front Desk sites. */
+  frontDeskPlanLevels?: FrontDeskPlanLevelPort;
+  /** Scheduled, Synced or Solo grants to write (TITAN_BILLING_CANONICAL_GRANTS). Default none: their plans then change
+   * no entitlement, as before migration 0045. Each one listed needs a provisioning port that accepts it. */
+  canonicalGrants?: readonly CanonicalApplicationId[];
 }
+
+const CANONICAL_GRANTS: ReadonlySet<string> = new Set(['scheduled', 'synced', 'solo']);
+const LEGACY_GRANTS: ReadonlySet<string> = new Set(['field', 'desk', 'academy']);
 
 const sha256Hex = (value: string): string => createHash('sha256').update(value, 'utf8').digest('hex');
 
@@ -98,7 +130,15 @@ export class SubscriptionLifecycle {
   constructor(private readonly options: LifecycleOptions) {
     if (!options.catalogue || options.catalogue.validated !== true) throw new Error('a validated plan catalogue is required');
     if (typeof options.secret !== 'string' || options.secret.length === 0) throw new Error('webhook secret is required');
+    const extra = options.canonicalGrants ?? [];
+    if (!Array.isArray(extra) || extra.some(id => !CANONICAL_GRANTS.has(id)) || new Set(extra).size !== extra.length) {
+      throw new Error('canonicalGrants must list distinct ids from scheduled, synced and solo');
+    }
+    this.writable = new Set([...LEGACY_GRANTS, ...extra]);
   }
+
+  /** Applications whose entitlement changes this lifecycle writes. */
+  private readonly writable: ReadonlySet<string>;
 
   async handle(request: ProviderRequest): Promise<LifecycleOutcome> {
     const now = this.options.clock?.() ?? new Date();
@@ -134,9 +174,16 @@ export class SubscriptionLifecycle {
     }
 
     let changes: readonly EntitlementChange[];
+    let accessUntil: string | null;
+    let frontDesk: { planLevel: 'free' | FrontDeskPlanLevel; until: string | null } | null = null;
     try {
       const covered = coveredApplications(this.options.catalogue, event.snapshot.planId, event.snapshot.addOnIds);
-      changes = mapSubscriptionToEntitlements(event.snapshot, this.options.catalogue).filter(change => covered.has(change.applicationId));
+      changes = mapSubscriptionToEntitlements(event.snapshot, this.options.catalogue)
+        .filter(change => covered.has(change.applicationId) && this.writable.has(change.applicationId));
+      accessUntil = subscriptionAccessUntil(event.snapshot);
+      if (frontDeskPlanLevel(this.options.catalogue, event.snapshot.planId) !== null) {
+        frontDesk = frontDeskPlanLevelForSnapshot(event.snapshot, this.options.catalogue);
+      }
     } catch (error) {
       if (error instanceof SubscriptionMappingError || error instanceof CatalogueError) {
         return this.finish(tx, event, 'rejected_invalid', { code: 'mapping_invalid', reason: error.message });
@@ -146,8 +193,16 @@ export class SubscriptionLifecycle {
 
     const requestIds: string[] = [];
     for (const change of changes) requestIds.push(...await this.applyChange(event, change));
+    if (frontDesk && this.options.frontDeskPlanLevels) {
+      await this.options.frontDeskPlanLevels.apply({
+        provider: event.provider, subscriptionId: event.subscriptionId, organisationId: event.organisationId,
+        providerEventId: event.providerEventId, occurredAt: event.occurredAt, planId: event.snapshot.planId,
+        planLevel: frontDesk.planLevel, until: frontDesk.until,
+      });
+    }
     await tx.advance(event.provider, event.subscriptionId, {
       organisationId: event.organisationId, state: event.snapshot.state, positionAt: event.occurredAt, positionEventId: event.providerEventId,
+      planId: event.snapshot.planId, accessUntil,
     });
     await tx.finish(event.provider, event.providerEventId, 'applied', { reason: '', requestIds });
     return { status: 'applied', mutations: requestIds.length };

@@ -1,6 +1,6 @@
-import type { ApplicationId, MembershipRole } from './contracts.js';
-export interface ApplicationRegistration {
-  id: ApplicationId;
+import type { ApplicationId, CanonicalApplicationId, GrantApplicationId, MembershipRole } from './contracts.js';
+export interface ApplicationRegistration<Id extends GrantApplicationId = ApplicationId> {
+  id: Id;
   label: string;
   /** Issued by identity provider per app, never reused between applications. */
   oidcClientIdEnv: string;
@@ -15,8 +15,8 @@ export interface ApplicationRegistration {
  * The Logto registration plan, the login redirect_uri and the control-api adapter mount all
  * derive from these two functions. Do not hand-write these paths anywhere else.
  */
-export function oidcStartPath(id: ApplicationId): string { return `/auth/titan/${id}/start`; }
-export function oidcCallbackPath(id: ApplicationId): string { return `/auth/titan/${id}/callback`; }
+export function oidcStartPath(id: GrantApplicationId): string { return `/auth/titan/${id}/start`; }
+export function oidcCallbackPath(id: GrantApplicationId): string { return `/auth/titan/${id}/callback`; }
 const common = ['openid', 'profile', 'email'] as const;
 const registry: Record<ApplicationId, ApplicationRegistration> = {
   field: { id: 'field', label: 'Titan Field', oidcClientIdEnv: 'TITAN_FIELD_OIDC_CLIENT_ID', callbackPath: oidcCallbackPath('field'), requiredScopes: common, defaultActions: { owner: ['session:open','clients:read','jobs:read','visits:read','team:read'], admin: ['session:open','clients:read','jobs:read','visits:read','team:read'], manager: ['session:open','clients:read','jobs:read','visits:read'], member: ['session:open','jobs:read','visits:read'], learner: [] } },
@@ -25,6 +25,25 @@ const registry: Record<ApplicationId, ApplicationRegistration> = {
 };
 export function getApplication(id: ApplicationId): ApplicationRegistration { return registry[id]; }
 export function allApplications(): readonly ApplicationRegistration[] { return Object.values(registry); }
+/** Post-sign-out landing a product registers next to its callback (deploy/logto-applications.json). */
+export function oidcLogoutPath(id: GrantApplicationId): string { return `/auth/titan/${id}/logout`; }
+/**
+ * Products with no legacy application id (integration before go-live, 2026-12-13). They are granted by plans and carry
+ * entitlements, links and session revocations under their canonical id, but the access check route and the legacy
+ * OIDC plan stay limited to field, desk and academy (allApplications). Actions: session:open plus the domain
+ * capabilities the product registry declares (Scheduled declares bookings:read; Synced and Solo declare none yet).
+ */
+const canonicalRegistry: Record<CanonicalApplicationId, ApplicationRegistration<CanonicalApplicationId>> = {
+  scheduled: { id: 'scheduled', label: 'Titan Scheduled', oidcClientIdEnv: 'TITAN_SCHEDULED_OIDC_CLIENT_ID', callbackPath: oidcCallbackPath('scheduled'), requiredScopes: common, defaultActions: { owner: ['session:open','bookings:read'], admin: ['session:open','bookings:read'], manager: ['session:open','bookings:read'], member: ['session:open','bookings:read'], learner: [] } },
+  synced: { id: 'synced', label: 'Titan Synced', oidcClientIdEnv: 'TITAN_SYNCED_OIDC_CLIENT_ID', callbackPath: oidcCallbackPath('synced'), requiredScopes: common, defaultActions: { owner: ['session:open'], admin: ['session:open'], manager: ['session:open'], member: ['session:open'], learner: [] } },
+  solo: { id: 'solo', label: 'Titan Solo', oidcClientIdEnv: 'TITAN_SOLO_OIDC_CLIENT_ID', callbackPath: oidcCallbackPath('solo'), requiredScopes: common, defaultActions: { owner: ['session:open'], admin: ['session:open'], manager: ['session:open'], member: ['session:open'], learner: [] } },
+};
+export const CANONICAL_APPLICATION_IDS: readonly CanonicalApplicationId[] = Object.freeze(['scheduled', 'synced', 'solo'] as CanonicalApplicationId[]);
+/** Every application a plan may grant: the three legacy applications, then scheduled, synced and solo. */
+export function allGrantApplications(): readonly ApplicationRegistration<GrantApplicationId>[] { return [...Object.values(registry), ...Object.values(canonicalRegistry)]; }
+export function getGrantApplication(id: GrantApplicationId): ApplicationRegistration<GrantApplicationId> | undefined {
+  return Object.hasOwn(registry, id) ? registry[id as ApplicationId] : Object.hasOwn(canonicalRegistry, id) ? canonicalRegistry[id as CanonicalApplicationId] : undefined;
+}
 export function makeOidcRedirect(baseUrl: string, appId: ApplicationId): string {
   const url = new URL(baseUrl);
   if (url.protocol !== 'https:' || url.username || url.password || url.search || url.hash || url.pathname !== '/') throw new Error('baseUrl must be a HTTPS origin');

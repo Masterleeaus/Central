@@ -26,14 +26,17 @@ export const LEGACY_TO_PRODUCT = {
     academy: 'lms',
 };
 /**
- * Application id -> product for link assertions only (docs/LINKING.md). Same rules as LEGACY_TO_PRODUCT, plus
- * scheduled, which has no legacy application id. LEGACY_TO_PRODUCT stays unchanged: it types ApplicationId, drives
- * the OIDC plan and planLookup (which needs a validated origin per entry), so adding scheduled there would change
- * those contracts too.
+ * Application id -> product for link assertions only (docs/LINKING.md). Same rules as LEGACY_TO_PRODUCT, plus the
+ * products with no legacy application id (scheduled, synced, solo), which use their canonical id. LEGACY_TO_PRODUCT
+ * stays unchanged: it types ApplicationId, drives the OIDC plan and planLookup (which needs a validated origin per
+ * entry), so adding them there would change those contracts too. Synced and Solo joined on 2026-12-13 (integration
+ * before go-live); the provisioner still refuses their links unless it is built with { synced: true } or { solo: true }.
  */
 export const LINK_APPLICATION_TO_PRODUCT = {
     ...LEGACY_TO_PRODUCT,
     scheduled: 'scheduled',
+    synced: 'synced',
+    solo: 'solo',
 };
 /** Canonical products that never had a legacy application id. They must declare legacyId null. */
 export const LEGACY_FREE_PRODUCTS = ['scheduled', 'synced', 'solo'];

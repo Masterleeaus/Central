@@ -50,12 +50,15 @@ class PostgresLedgerTx {
     advance(provider, subscriptionId, record) {
         return inWriterTransaction(this.conn, async () => {
             // Insert, or move forward only. A write that would move the position backwards affects no row and fails.
-            const r = await this.conn.query(`INSERT INTO titan.billing_subscriptions (provider, subscription_id, organisation_id, state, position_at, position_event_id)
-         VALUES ($1,$2,$3,$4,$5,$6)
+            // plan_id and access_until (migration 0044) let Smart Task limits find the organisation's current plan.
+            const r = await this.conn.query(`INSERT INTO titan.billing_subscriptions (provider, subscription_id, organisation_id, state, position_at, position_event_id, plan_id, access_until)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
          ON CONFLICT (provider, subscription_id) DO UPDATE SET organisation_id=EXCLUDED.organisation_id, state=EXCLUDED.state,
-           position_at=EXCLUDED.position_at, position_event_id=EXCLUDED.position_event_id, updated_at=now()
+           position_at=EXCLUDED.position_at, position_event_id=EXCLUDED.position_event_id, plan_id=EXCLUDED.plan_id,
+           access_until=EXCLUDED.access_until, updated_at=now()
          WHERE (titan.billing_subscriptions.position_at, titan.billing_subscriptions.position_event_id) <= (EXCLUDED.position_at, EXCLUDED.position_event_id)
-         RETURNING state`, [provider, subscriptionId, record.organisationId, record.state, record.positionAt, record.positionEventId]);
+         RETURNING state`, [provider, subscriptionId, record.organisationId, record.state, record.positionAt, record.positionEventId,
+                record.planId ?? null, record.accessUntil ?? null]);
             if (r.rowCount !== 1)
                 throw Error('subscription position regressed: event is older than the last applied one');
         });

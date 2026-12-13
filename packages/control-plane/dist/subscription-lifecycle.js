@@ -15,11 +15,16 @@
  * - Only the applications the event's plan and add-ons cover are written. Plans are sold per app (owner decision
  *   2026-12-13), so one subscription must not revoke an application another subscription of the same organisation
  *   pays for. A plan with pending grants (no application id yet) records the subscription state and writes nothing.
+ * - A Front Desk plan (frontdesk_*) also hands its plan level (frontDeskPlanLevelForSnapshot) to the optional Front Desk
+ *   port, after the entitlement writes and before the position advances, so a failure leaves the event pending and a
+ *   replay writes the same level again. No other plan ever calls the port.
  */
 import { createHash } from 'node:crypto';
-import { CatalogueError, coveredApplications } from './plan-catalogue.js';
-import { isAccessGrantState, isAllowedTransition, mapSubscriptionToEntitlements, SubscriptionMappingError, } from './subscription-model.js';
+import { CatalogueError, coveredApplications, frontDeskPlanLevel } from './plan-catalogue.js';
+import { frontDeskPlanLevelForSnapshot, isAccessGrantState, isAllowedTransition, mapSubscriptionToEntitlements, subscriptionAccessUntil, SubscriptionMappingError, } from './subscription-model.js';
 import { ProviderUnavailableError } from './billing-adapter.js';
+const CANONICAL_GRANTS = new Set(['scheduled', 'synced', 'solo']);
+const LEGACY_GRANTS = new Set(['field', 'desk', 'academy']);
 const sha256Hex = (value) => createHash('sha256').update(value, 'utf8').digest('hex');
 /** Deterministic UUID (version 5 layout) from the given parts. Used for request ids and entitlement ids, so a
  * replayed event produces the same request id and is recognised by the provisioning audit table. */
@@ -51,7 +56,14 @@ export class SubscriptionLifecycle {
             throw new Error('a validated plan catalogue is required');
         if (typeof options.secret !== 'string' || options.secret.length === 0)
             throw new Error('webhook secret is required');
+        const extra = options.canonicalGrants ?? [];
+        if (!Array.isArray(extra) || extra.some(id => !CANONICAL_GRANTS.has(id)) || new Set(extra).size !== extra.length) {
+            throw new Error('canonicalGrants must list distinct ids from scheduled, synced and solo');
+        }
+        this.writable = new Set([...LEGACY_GRANTS, ...extra]);
     }
+    /** Applications whose entitlement changes this lifecycle writes. */
+    writable;
     async handle(request) {
         const now = this.options.clock?.() ?? new Date();
         const verification = this.options.adapter.verify(request, this.options.secret, now);
@@ -88,9 +100,16 @@ export class SubscriptionLifecycle {
             return this.finish(tx, event, 'rejected_transition', { code: 'transition_not_allowed', reason: `${current?.state ?? 'none'}->${event.snapshot.state}` });
         }
         let changes;
+        let accessUntil;
+        let frontDesk = null;
         try {
             const covered = coveredApplications(this.options.catalogue, event.snapshot.planId, event.snapshot.addOnIds);
-            changes = mapSubscriptionToEntitlements(event.snapshot, this.options.catalogue).filter(change => covered.has(change.applicationId));
+            changes = mapSubscriptionToEntitlements(event.snapshot, this.options.catalogue)
+                .filter(change => covered.has(change.applicationId) && this.writable.has(change.applicationId));
+            accessUntil = subscriptionAccessUntil(event.snapshot);
+            if (frontDeskPlanLevel(this.options.catalogue, event.snapshot.planId) !== null) {
+                frontDesk = frontDeskPlanLevelForSnapshot(event.snapshot, this.options.catalogue);
+            }
         }
         catch (error) {
             if (error instanceof SubscriptionMappingError || error instanceof CatalogueError) {
@@ -101,8 +120,16 @@ export class SubscriptionLifecycle {
         const requestIds = [];
         for (const change of changes)
             requestIds.push(...await this.applyChange(event, change));
+        if (frontDesk && this.options.frontDeskPlanLevels) {
+            await this.options.frontDeskPlanLevels.apply({
+                provider: event.provider, subscriptionId: event.subscriptionId, organisationId: event.organisationId,
+                providerEventId: event.providerEventId, occurredAt: event.occurredAt, planId: event.snapshot.planId,
+                planLevel: frontDesk.planLevel, until: frontDesk.until,
+            });
+        }
         await tx.advance(event.provider, event.subscriptionId, {
             organisationId: event.organisationId, state: event.snapshot.state, positionAt: event.occurredAt, positionEventId: event.providerEventId,
+            planId: event.snapshot.planId, accessUntil,
         });
         await tx.finish(event.provider, event.providerEventId, 'applied', { reason: '', requestIds });
         return { status: 'applied', mutations: requestIds.length };

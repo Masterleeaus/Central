@@ -34,7 +34,7 @@ test('all three origins with an allowlist attach to the canonical products', () 
   const reg = loadProductRegistry(FULL);
   const byId = Object.fromEntries(reg.map(p => [p.id, p.serviceOrigin]));
   // Scheduled remains optional and does not enter legacy-keyed OIDC plans.
-  // Synced and Solo have no origin variable yet (added 2026-12-13, issue #35), so they stay without an origin.
+  // Synced and Solo are optional (TITAN_SYNCED_ORIGIN, TITAN_SOLO_ORIGIN) and unset here, so they stay without an origin.
   assert.deepEqual(byId, { sorted: SORTED, supercharged: SUPER, lms: LMS, scheduled: null, synced: null, solo: null });
   assert.deepEqual({ ...originsForLegacyIds(reg) }, { field: SORTED, desk: SUPER, academy: LMS });
 });
@@ -201,4 +201,16 @@ test('plans view labels each legacy application with its canonical product and r
     assert.equal(byLegacy.field.redirectUris[0], `${SORTED}/auth/titan/field/callback`);
     assert.equal(byLegacy.academy.displayName, 'LMS');
   } finally { server.close(); await once(server, 'close'); }
+});
+
+test('Synced and Solo origins attach when set and listed, and are validated like Scheduled', () => {
+  const SYNCED = 'https://app.syncedat.work';
+  const SOLO = 'https://app.soloat.work';
+  const reg = loadProductRegistry({ ...FULL, TITAN_SYNCED_ORIGIN: SYNCED, TITAN_SOLO_ORIGIN: SOLO, TITAN_PRODUCT_TRUSTED_ORIGINS: `${SORTED},${SUPER},${LMS},${SYNCED},${SOLO}` });
+  assert.equal(reg.find(p => p.id === 'synced').serviceOrigin, SYNCED);
+  assert.equal(reg.find(p => p.id === 'solo').serviceOrigin, SOLO);
+  assert.deepEqual({ ...originsForLegacyIds(reg) }, { field: SORTED, desk: SUPER, academy: LMS });
+  assert.match(codeOf(() => loadProductRegistry({ ...FULL, TITAN_SYNCED_ORIGIN: SYNCED })).message, /untrusted_origin/);
+  assert.match(codeOf(() => loadProductRegistry({ ...FULL, TITAN_SOLO_ORIGIN: SORTED })).message, /duplicate_origin/);
+  assert.ok(codeOf(() => loadProductRegistry({ TITAN_SOLO_ORIGIN: 'http://app.soloat.work', TITAN_PRODUCT_TRUSTED_ORIGINS: 'http://app.soloat.work' })));
 });

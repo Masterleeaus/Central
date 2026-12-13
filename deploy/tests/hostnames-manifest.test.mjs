@@ -52,7 +52,19 @@ test('pending products have status pending and no invented host', () => {
     assert.equal(p.status, 'pending', `${p.product} status`);
     assert.equal(Object.hasOwn(p, 'host'), false, `${p.product} must not carry a host until the owner decides one`);
   }
-  assert.deepEqual(pending.map((p) => p.product).sort(), ['solo', 'synced']);
+  assert.deepEqual(pending.map((p) => p.product).sort(), []);
+});
+
+test('Synced and Solo hosts are reversible worker defaults, and only they are', () => {
+  const byId = Object.fromEntries(products.map((p) => [p.product, p]));
+  assert.equal(byId.synced.host, 'app.syncedat.work');
+  assert.equal(byId.solo.host, 'app.soloat.work');
+  for (const p of products) {
+    if (p.decided_by === undefined) continue;
+    assert.equal(p.decided_by, 'worker', p.product);
+    assert.equal(p.reversible, true, `${p.product} must be marked reversible`);
+  }
+  assert.deepEqual(products.filter((p) => p.decided_by === 'worker').map((p) => p.product).sort(), ['solo', 'synced']);
 });
 
 test('product ids are unique', () => {
