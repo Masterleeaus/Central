@@ -1,7 +1,12 @@
 {
   "contract": "titan-deployment-contract",
   "version": "0.2.0-draft",
-  "issue_refs": [83, 179, 181, 182],
+  "issue_refs": [
+    83,
+    179,
+    181,
+    182
+  ],
   "status": "draft; owner review of the dual-mode decision is still required",
   "products": {
     "central": {
@@ -41,7 +46,11 @@
     },
     "note": "Legacy keys are assumptions until the owning product verifies them.",
     "mapping_table": "titan.application_company_links (company_id, application_id, local_company_id, status)",
-    "allowed_application_ids_in_0001": ["sorted", "lms", "supercharged"],
+    "allowed_application_ids_in_0001": [
+      "sorted",
+      "lms",
+      "supercharged"
+    ],
     "scheduled_mapping_status": "0001 does not list scheduled; 0013 adds it. Not yet run against native PostgreSQL in CI (see open_blockers).",
     "transition_rule": "company_id is generated once per company and never reused. A legacy key maps to one company only, enforced by UNIQUE (application_id, local_company_id). Revoked links stay as rows with status revoked so a legacy key is never silently re-bound."
   },
@@ -76,12 +85,19 @@
     "entitlement_removed": "titan.application_entitlements.status is reduced. The product denies company-scoped access on its next access check. A product must not cache an allow decision longer than the owner-approved access-check lifetime (value not yet set).",
     "company_link_revoked": "titan.application_company_links.status becomes revoked. The row is kept, so the legacy key cannot be re-bound to another company.",
     "user_link_removed": "titan.application_user_links row is revoked or removed. The product treats the local account as unlinked and denies company-scoped access.",
-    "evidence": ["migrations/0023_central_session_access_revocation.sql", "database/migrations/0001_shared_company_core.sql"],
+    "evidence": [
+      "migrations/0023_central_session_access_revocation.sql",
+      "database/migrations/0001_shared_company_core.sql"
+    ],
     "status": "Central side has SQL evidence. Product-side enforcement is not verified in this repository."
   },
   "feature_negotiation": {
     "source": "health and version probe plus capabilities each product declares (docs/PRODUCT_REGISTRY.md)",
-    "baseline_capabilities": ["health", "version", "tenant-link:verify"],
+    "baseline_capabilities": [
+      "health",
+      "version",
+      "tenant-link:verify"
+    ],
     "unknown_capability": "Treated as absent. The caller takes its degraded path and does not fail startup.",
     "version_rule": "Major versions must match for a capability to be used. Minor and patch differences are allowed. Callers must ignore unknown additive fields.",
     "status": "contract only; owner review required"
@@ -139,9 +155,22 @@
   "packaging": {
     "secrets": "Environment files are templates only (deploy/env.example and deploy/templates/*.env.example). Real values stay in the server secret store.",
     "templates_manifest": "deploy/templates/manifest.json",
-    "per_product_templates_present": ["central", "sorted", "scheduled", "lms", "supercharged"],
+    "per_product_templates_present": [
+      "central",
+      "sorted",
+      "scheduled",
+      "lms",
+      "supercharged"
+    ],
     "per_product_templates_missing": [],
-    "template_status": "Templates are placeholders only and unverified. Each owning product must confirm its variable names, health paths and runtime start command."
+    "template_status": "Templates are placeholders only and unverified. Each owning product must confirm its variable names, health paths and runtime start command.",
+    "per_product_template_files": {
+      "central": "deploy/env.example",
+      "sorted": "deploy/sorted.env.example",
+      "scheduled": "deploy/scheduled.env.example",
+      "lms": "deploy/lms.env.example",
+      "supercharged": "deploy/supercharged.env.example"
+    }
   },
   "open_blockers": [
     {
