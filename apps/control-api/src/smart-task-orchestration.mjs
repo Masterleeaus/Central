@@ -9,7 +9,15 @@
  * Every command is tenant scoped (organisationId must match the task), idempotent by idempotencyKey, and
  * emits one outbox event per state change. The whole module is behind an injected gate (isEnabled), which
  * the caller should wire to a declared config flag. The default gate is closed.
+ *
+ * Contract: SMART_TASK_CONTRACT_VERSION, carried on every event. Documented in docs/SMART_TASKS.md, which a test keeps
+ * in step with this file. Stores: createMemorySmartTaskStore (here) and createPostgresSmartTaskStore
+ * (smart-task-orchestration-pg.mjs, migration 0040). Store methods receive the organisation id as a last argument so a
+ * database store can scope every read and write to that organisation.
  */
+
+/** Version of the task, event and receipt shapes in this file. Bump it when any of them changes. */
+export const SMART_TASK_CONTRACT_VERSION = '0.1.0';
 
 export const DEFAULT_APPROVAL_TTL_MS = 15 * 60 * 1000;
 export const DEFAULT_MAX_ATTEMPTS = 3;
@@ -30,7 +38,17 @@ const TRANSITIONS = Object.freeze({
 });
 const PAUSABLE = new Set(['validated', 'approved']);
 
-class SmartTaskError extends Error {
+export const SMART_TASK_STATES = Object.freeze(Object.keys(TRANSITIONS));
+/** Every move a task can make, pause and resume included, as [from, to] pairs. Migration 0040 refuses any other. */
+export const SMART_TASK_EDGES = Object.freeze([
+ ...Object.entries(TRANSITIONS).flatMap(([from, tos]) => tos.map((to) => [from, to])),
+ ...[...PAUSABLE].map((from) => [from, 'paused']),
+ ...[...PAUSABLE].map((to) => ['paused', to]),
+ ['paused', 'failed'], // resume after the approval window has passed
+].map((edge) => Object.freeze(edge)));
+
+/** Refusal with a stable code. Stores throw it for stale_version, duplicate_task and invalid_request. */
+export class SmartTaskError extends Error {
  constructor(code, message = code) {
   super(message);
   this.name = 'SmartTaskError';
@@ -41,7 +59,8 @@ class SmartTaskError extends Error {
 const clip = (value) => String(value ?? '').slice(0, MAX_REASON_CHARS);
 const isId = (value) => typeof value === 'string' && ID_RE.test(value);
 
-/** In-memory store with optimistic versions. A real deployment supplies a PostgreSQL store with the same methods. */
+/** In-memory store with optimistic versions. createPostgresSmartTaskStore has the same methods. The organisation id
+ * passed as a last argument is ignored here; the orchestrator checks it on every command. */
 export function createMemorySmartTaskStore() {
  const tasks = new Map();
  const events = new Map();
@@ -59,6 +78,11 @@ export function createMemorySmartTaskStore() {
   async appendEvent(event) {
    // Keyed by eventId, so a replayed write does not create a second event.
    if (!events.has(event.eventId)) events.set(event.eventId, structuredClone(event));
+  },
+  /** put and appendEvent together. A database store does both in one transaction. */
+  async putWithEvent(task, expectedVersion, event) {
+   await this.put(task, expectedVersion);
+   await this.appendEvent(event);
   },
   async recall(taskId, key) {
    return results.get(`${taskId}\u0000${key}`) ?? null;
@@ -92,20 +116,20 @@ export function createSmartTaskOrchestrator({ store = createMemorySmartTaskStore
   if (idempotencyKey !== undefined && !isId(idempotencyKey)) return { ok: false, code: 'invalid_request' };
   // The replay key is scoped to the organisation, so another tenant's stored result is never returned.
   const replayKey = `${organisationId}\u0000${command}\u0000${idempotencyKey}`;
-  if (idempotencyKey) {
-   const seen = await store.recall(taskId, replayKey);
-   if (seen) return { ...seen, replayed: true };
-  }
-  const task = command === 'create' ? null : await store.get(taskId);
-  if (command !== 'create' && (!task || task.organisationId !== organisationId)) return { ok: false, code: 'not_found' };
   let result;
   try {
+   if (idempotencyKey) {
+    const seen = await store.recall(taskId, replayKey, organisationId);
+    if (seen) return { ...seen, replayed: true };
+   }
+   const task = command === 'create' ? null : await store.get(taskId, organisationId);
+   if (command !== 'create' && (!task || task.organisationId !== organisationId)) return { ok: false, code: 'not_found' };
    result = await work(task);
   } catch (err) {
    if (err instanceof SmartTaskError) return { ok: false, code: err.code };
    throw err;
   }
-  if (idempotencyKey) await store.remember(taskId, replayKey, result);
+  if (idempotencyKey) await store.remember(taskId, replayKey, result, organisationId);
   return result;
  }
 
@@ -119,14 +143,20 @@ export function createSmartTaskOrchestrator({ store = createMemorySmartTaskStore
  async function move(task, to, patch = {}) {
   const from = task.state;
   const next = { ...task, ...patch, state: to, version: task.version + 1, updatedAt: new Date(now()).toISOString() };
-  await store.put(next, task.version);
   const event = {
    eventId: `${task.taskId}:${next.version}`, type: `smart_task.${to}`, organisationId: task.organisationId,
-   taskId: task.taskId, from, to, at: next.updatedAt,
+   taskId: task.taskId, from, to, at: next.updatedAt, contractVersion: SMART_TASK_CONTRACT_VERSION,
   };
-  await store.appendEvent(event);
+  await save(next, task.version, event);
   try { onEvent(event); } catch { /* observability failure must not change the task */ }
   return { ok: true, task: next };
+ }
+
+ /** Task and event in one write when the store supports it (PostgreSQL: one transaction). */
+ async function save(task, expectedVersion, event) {
+  if (typeof store.putWithEvent === 'function') return store.putWithEvent(task, expectedVersion, event);
+  await store.put(task, expectedVersion);
+  await store.appendEvent(event);
  }
 
  function assertCan(task, to) {
@@ -137,7 +167,7 @@ export function createSmartTaskOrchestrator({ store = createMemorySmartTaskStore
   /** Create a task in requested. Policy is copied from Front Desk: scope, attempts, approval window, compensation. */
   async create({ organisationId, taskId, actorId, policy = {}, idempotencyKey }) {
    return run('create', { organisationId, taskId, actorId, idempotencyKey }, async () => {
-    const existing = await store.get(taskId);
+    const existing = await store.get(taskId, organisationId);
     if (existing) throw new SmartTaskError('duplicate_task');
     if (!isId(policy.scope)) throw new SmartTaskError('invalid_policy');
     const maxAttempts = policy.maxAttempts ?? DEFAULT_MAX_ATTEMPTS;
@@ -152,11 +182,13 @@ export function createSmartTaskOrchestrator({ store = createMemorySmartTaskStore
      approval: null, receipt: null, pausedFrom: null, reason: null,
      createdAt: new Date(now()).toISOString(), updatedAt: new Date(now()).toISOString(),
     };
-    await store.put(task, 0);
-    const event = { eventId: `${taskId}:1`, type: 'smart_task.requested', organisationId, taskId, from: null, to: 'requested', at: task.createdAt };
-    await store.appendEvent(event);
+    const event = {
+     eventId: `${taskId}:1`, type: 'smart_task.requested', organisationId, taskId, from: null, to: 'requested',
+     at: task.createdAt, contractVersion: SMART_TASK_CONTRACT_VERSION,
+    };
+    await save(task, 0, event);
     try { onEvent(event); } catch { /* ignored */ }
-    return { ok: true, task: await store.get(taskId) };
+    return { ok: true, task: await store.get(taskId, organisationId) };
    });
   },
 
@@ -259,7 +291,8 @@ export function createSmartTaskOrchestrator({ store = createMemorySmartTaskStore
 
   /** Read one task for its own organisation only. */
   async read({ organisationId, taskId }) {
-   const task = await store.get(taskId);
+   if (!isId(organisationId) || !isId(taskId)) return null;
+   const task = await store.get(taskId, organisationId);
    return task && task.organisationId === organisationId ? task : null;
   },
  };

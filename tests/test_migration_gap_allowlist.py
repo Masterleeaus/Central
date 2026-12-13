@@ -21,7 +21,9 @@ NAME_RE = re.compile(r'^(\d{4})_[A-Za-z0-9_-]+\.sql$')
 
 # OWNER DECISION NEEDED: whether 0029 is filled or stays retired. Do not add a file at 0029 or
 # renumber any migration until the migration ledger has been checked (see the audit document).
-KNOWN_GAPS = frozenset({29})
+# 37, 38 and 39 are reserved for work on parallel branches; this branch adds 0040 (issue #159). Remove each number
+# from this set when its migration file lands on main.
+KNOWN_GAPS = frozenset({29, 37, 38, 39})
 
 
 def read_versions():

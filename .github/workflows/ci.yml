@@ -181,6 +181,8 @@ jobs:
         run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/activity_events.sql "$TITAN_CI_DATABASE_URL"
       - name: Session revocation RLS tests (two organisations)
         run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/session_revocation_rls.sql "$TITAN_CI_DATABASE_URL"
+      - name: Smart task store RLS, guard trigger and idempotent writes (migration 0040)
+        run: psql -X -v ON_ERROR_STOP=1 -f tests/sql/smart_tasks.sql "$TITAN_CI_DATABASE_URL"
 
 
       # The draft shared-schema chain is a separate clean-install path until #43 reconciles it.
