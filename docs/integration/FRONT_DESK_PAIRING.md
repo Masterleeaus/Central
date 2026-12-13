@@ -113,7 +113,7 @@ filtered by company. The company check is in the queries: every update matches t
 | --- | --- | --- |
 | `TITAN_FRONT_DESK_PAIRING_ENABLED` | | `1` mounts both routes. Unset or `0` is off. Anything else fails startup. |
 | `TITAN_FRONT_DESK_FEATURE_ENDPOINT` | yes | https URL returned to the plugin. No credentials, port, query or fragment. |
-| `TITAN_FRONT_DESK_OPERATIONS` | yes | Comma-separated operations signed into the pairing reply, for example `chat,bookings`. |
+| `TITAN_FRONT_DESK_OPERATIONS` | yes | Comma-separated operations signed into the pairing reply. Use `hosted.request`: the plugin needs it for hosted AI (its `OPERATION_HOSTED`), and without it hosted AI stays off on every paired site. |
 | `TITAN_FRONT_DESK_SITE_SECRETS_FILE` | yes | Path to a JSON file `{"<site id>": "<64 hex secret>"}`, owned by the service user, `chmod 600`. Read on each pairing, so a rotation needs no restart. |
 | `TITAN_FRONT_DESK_RESPONSE_LIFETIME_SECONDS` | no | Lifetime of the signed reply, 1 to 3600, default 600. |
 

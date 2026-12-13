@@ -67,13 +67,18 @@ function eligibleCompanyIds(entries){
  * records, not browser claims or cached profile metadata. Multi-company users
  * fail closed until issue #32's explicit selection handshake is implemented.
  */
-export function createCentralOidcBrowserHandler({oidcLogin,sessions,listEligibleCompanies,recheckCompany,selectionFlow,
+/** handback (optional, company-handback.mjs): when given, /auth/central/start also takes return_to and state, and a
+ * finished sign-in returns to that product with a signed company choice instead of /central. Without it, any query on
+ * /auth/central/start is refused, as before. */
+export function createCentralOidcBrowserHandler({oidcLogin,sessions,listEligibleCompanies,recheckCompany,selectionFlow,handback=null,
   allowInsecureLocalhost=insecureLocalhostAllowed(),clientIp=req=>req.socket?.remoteAddress??'unknown',
   logger=()=>{},activityRecorder=null,acceptInvitations=null,concurrencyLimits={perKey:3,globalLimit:48},rateLimits={ip:{limit:30,windowMs:60000},subject:{limit:10,windowMs:60000}}}={}){
   if(typeof oidcLogin?.begin!=='function'||typeof oidcLogin?.complete!=='function'||
     typeof sessions?.issue!=='function'||typeof listEligibleCompanies!=='function'||typeof recheckCompany!=='function')
     throw new TypeError('trusted central OIDC dependencies required');
   if(acceptInvitations!==null&&typeof acceptInvitations!=='function')throw new TypeError('invalid invitation acceptance');
+  if(handback!==null&&(typeof handback?.parseStart!=='function'||typeof handback?.startCookie!=='function'||
+    typeof handback?.location!=='function'||typeof handback?.clearCookie!=='function'))throw new TypeError('invalid company hand-back');
   const ipLimiter=createRateLimiter(rateLimits.ip);
   const subjectLimiter=createRateLimiter(rateLimits.subject);
   const concurrent=createConcurrencyLimiter(concurrencyLimits);
@@ -94,18 +99,28 @@ export function createCentralOidcBrowserHandler({oidcLogin,sessions,listEligible
     if(req.method!=='GET'){respond(res,405,'method_not_allowed');return true;}
     if(!ipLimiter.take(clientIp(req)).allowed){respond(res,429,'rate_limited');return true;}
     if(start){
-      if(url.search){respond(res,400,'unexpected_login_parameters');return true;}
+      let returnRequest=null;
+      if(url.search){
+        // Only a company hand-back request (return_to of a registered product, optional state) is accepted.
+        const parsed=handback?handback.parseStart(url.searchParams):null;
+        if(!parsed?.request){respond(res,400,'unexpected_login_parameters');return true;}
+        returnRequest=parsed.request;
+      }
       try{
         const binding=randomBytes(32).toString('base64url');
         const result=await oidcLogin.begin({browserBinding:binding});
         const auth=new URL(result.authorizationUrl);
         if(!isSecureEndpoint(auth.href,allowInsecureLocalhost))throw Error('invalid_authorization_url');
-        res.writeHead(303,{...headers,location:auth.href,'set-cookie':cookie(binding,600)});
+        const cookies=[cookie(binding,600)];
+        // A plain start clears any earlier hand-back request, so an old one is never answered by a new sign-in.
+        if(handback)cookies.push(returnRequest?handback.startCookie(returnRequest,binding):handback.clearCookie());
+        res.writeHead(303,{...headers,location:auth.href,'set-cookie':cookies.length===1?cookies[0]:cookies});
         res.end();
+        if(returnRequest)audit('central_handback_requested',{product:returnRequest.product});
       }catch{audit('central_login_start_failed');respond(res,503,'login_unavailable');}
       return true;
     }
-    const cleared=[clearBinding(),clearSessionCookie()];
+    const cleared=[clearBinding(),clearSessionCookie(),...(handback?[handback.clearCookie()]:[])];
     const fail=(status,reason)=>{audit('central_login_denied',{reason});respond(res,status,reason,cleared);};
     const params=url.searchParams;
     if([...params.keys()].some(k=>!['state','code','error','error_description'].includes(k)||params.getAll(k).length!==1)){
@@ -145,9 +160,11 @@ export function createCentralOidcBrowserHandler({oidcLogin,sessions,listEligible
       const issued=await sessions.issue({identityId:verified.subject,companyId,idToken:verified.idToken});
       if(typeof issued?.cookie!=='string'||!issued.cookie.startsWith('__Host-titan-central='))throw Error('invalid_session');
       await recordLogin(centralLoginActivityInput({companyId,outcome:'success'}));
-      res.writeHead(303,{...headers,location:'/central','set-cookie':[clearBinding(),issued.cookie]});
+      // Company hand-back: back to the product that asked, with a signed company choice. Otherwise the launcher.
+      const back=handback?handback.location(req,{browserBinding,subject:verified.subject,organisationId:companyId}):null;
+      res.writeHead(303,{...headers,location:back??'/central','set-cookie':[clearBinding(),issued.cookie,...(handback?[handback.clearCookie()]:[])]});
       res.end();
-      audit('central_login_succeeded',{outcome:'allow'});
+      audit('central_login_succeeded',{outcome:'allow',...(back?{handback:true}:{})});
     }catch{fail(401,'login_failed');}
     return true;
   };

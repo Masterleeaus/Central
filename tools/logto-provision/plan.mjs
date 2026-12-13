@@ -17,9 +17,10 @@ export const PRODUCTS = Object.freeze({
   supercharged: Object.freeze({ appId: 'desk', label: 'SuperchargedAt.Work', audienceVar: 'TITAN_DESK_AUDIENCE', originVar: 'TITAN_DESK_ORIGIN', launcherVar: 'TITAN_CENTRAL_SUPERCHARGED_ORIGIN' }),
   lms: Object.freeze({ appId: 'academy', label: 'SkilledAt.Work', audienceVar: 'TITAN_ACADEMY_AUDIENCE', originVar: 'TITAN_ACADEMY_ORIGIN', launcherVar: 'TITAN_CENTRAL_LMS_ORIGIN' }),
   scheduled: Object.freeze({ appId: 'scheduled', label: 'ScheduledAt.Work', audienceVar: 'TITAN_SCHEDULED_AUDIENCE', originVar: 'TITAN_SCHEDULED_ORIGIN', launcherVar: 'TITAN_CENTRAL_SCHEDULED_ORIGIN' }),
-  // Synced and Solo have no legacy id and Central reads no audience variable for them.
-  synced: Object.freeze({ appId: 'synced', label: 'SyncedAt.Work', audienceVar: null, originVar: 'TITAN_SYNCED_ORIGIN', launcherVar: 'TITAN_CENTRAL_SYNCED_ORIGIN' }),
-  solo: Object.freeze({ appId: 'solo', label: 'SoloAt.Work', audienceVar: null, originVar: 'TITAN_SOLO_ORIGIN', launcherVar: 'TITAN_CENTRAL_SOLO_ORIGIN' }),
+  // Synced and Solo have no legacy id. Central's access check reads their audience only when the product is also listed
+  // in TITAN_BILLING_CANONICAL_GRANTS (apps/control-api/src/access-check-applications.mjs).
+  synced: Object.freeze({ appId: 'synced', label: 'SyncedAt.Work', audienceVar: 'TITAN_SYNCED_AUDIENCE', originVar: 'TITAN_SYNCED_ORIGIN', launcherVar: 'TITAN_CENTRAL_SYNCED_ORIGIN' }),
+  solo: Object.freeze({ appId: 'solo', label: 'SoloAt.Work', audienceVar: 'TITAN_SOLO_AUDIENCE', originVar: 'TITAN_SOLO_ORIGIN', launcherVar: 'TITAN_CENTRAL_SOLO_ORIGIN' }),
 });
 /** The three legacy origins must be set together or not at all (docs/PRODUCT_REGISTRY.md). */
 export const LEGACY_TRIO = Object.freeze(['sorted', 'supercharged', 'lms']);

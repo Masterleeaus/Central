@@ -237,13 +237,25 @@ test('cli: check then apply end to end against the fake, with root-only files an
     const desk = await readFile(join(outDir, 'supercharged.env'), 'utf8');
     assert.match(desk, /^TITAN_OIDC_CLIENT_SECRET=secret-for-app/m);
     const outbox = await readFile(join(outDir, 'outbox-worker.env'), 'utf8');
+    const centralFile = await readFile(join(outDir, 'central.env'), 'utf8');
     for (const product of Object.keys(PRODUCTS)) {
       const own = await readFile(join(outDir, `${product}.env`), 'utf8');
       const secret = /^TITAN_SESSION_REVOCATION_SECRET=([0-9a-f]{64})$/m.exec(own)?.[1];
       assert.ok(secret, product);
       assert.match(outbox, new RegExp(`^${revocationSecretVar(product)}=${secret}$`, 'm'));
       assert.doesNotMatch(printed, new RegExp(secret));
+      // The company hand-back key: one value in central.env and in the product's file, different from the route secret.
+      const handback = /^TITAN_CENTRAL_HANDBACK_SECRET=([0-9a-f]{64})$/m.exec(own)?.[1];
+      assert.ok(handback, product);
+      assert.notEqual(handback, secret);
+      assert.match(centralFile, new RegExp(`^TITAN_CENTRAL_HANDBACK_SECRET_${product.toUpperCase()}=${handback}$`, 'm'));
+      assert.doesNotMatch(printed, new RegExp(handback));
     }
+    // Real inbound paths for the products that published one, with worker-valid consumer names.
+    assert.match(outbox, /"consumer":"session-revoked-scheduled-<company id>".*"url":"https:\/\/[^"]+\/api\/central\/events"/);
+    assert.match(outbox, /"url":"https:\/\/[^"]+\/api\/integrations\/central\/session-revoked"/);
+    assert.match(outbox, /"url":"https:\/\/[^"]+\/api\/titan\/central\/outbox"/);
+    assert.match(outbox, /^# SuperchargedAt\.Work: no inbound session revocation path published yet, so no route\.$/m);
     // Re-running keeps the saved secrets even though Logto no longer returns them.
     const again = await main(['--config', EXAMPLE, '--env-file', envFile, '--apply', '--out-dir', outDir], { env: {}, out: () => {}, fetcher: fake.fetcher });
     assert.equal(again, 0);
@@ -262,7 +274,14 @@ test('generated route secrets are random, shared between files, and kept from a 
   const central = renderEnvFile(files[0].lines).text;
   assert.match(central, /^TITAN_SYNCED_ORIGIN=https:\/\/app\.syncedat\.work$/m);
   assert.match(central, /^TITAN_CENTRAL_SYNCED_ORIGIN=https:\/\/app\.syncedat\.work$/m);
-  assert.doesNotMatch(central, /AUDIENCE=urn:titan-central:app:synced/);
+  // Central reads the Synced audience only when Synced is also listed in TITAN_BILLING_CANONICAL_GRANTS.
+  assert.match(central, /^TITAN_SYNCED_AUDIENCE=urn:titan-central:app:synced$/m);
+  assert.match(central, /^# TITAN_BILLING_CANONICAL_GRANTS=synced$/m);
+  assert.match(central, /^# TITAN_CENTRAL_HANDBACK_ENABLED=1$/m);
+  // Synced has no inbound revocation path yet, so the outbox file shows no route for it.
+  const outboxText = renderEnvFile(files[1].lines).text;
+  assert.match(outboxText, /^# SyncedAt\.Work: no inbound session revocation path published yet, so no route\.$/m);
+  assert.doesNotMatch(outboxText, /session-revoked:/);
   const dir = await mkdtemp(join(tmpdir(), 'logto-env-'));
   try {
     // A secret saved only in the product file is reused for the outbox file too.

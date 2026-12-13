@@ -14,6 +14,8 @@ import {createPostgresCompanySelectionStore} from './central-selection-pg.mjs';
 import {createCentralCompanySwitch} from './central-company-switch.mjs';
 import {createPostgresLastCompanyChoiceStore} from './company-last-choice.mjs';
 import {createCentralAdminPage,readCentralAdminGate} from './central-admin.mjs';
+import {validateLauncherDestinations} from './central-launcher.mjs';
+import {createCompanyHandback,readCompanyHandbackSettings} from './company-handback.mjs';
 
 function secureOrigin(value){
   if(typeof value!=='string')throw new TypeError('secure Central origin required');
@@ -46,8 +48,10 @@ function config(env){
   for(const [product,name] of [['scheduled','TITAN_CENTRAL_SCHEDULED_ORIGIN'],['synced','TITAN_CENTRAL_SYNCED_ORIGIN'],['solo','TITAN_CENTRAL_SOLO_ORIGIN']]){
     if(env[name]!==undefined&&env[name]!=='')destinations[product]=env[name];
   }
+  // Company hand-back to the product a person came from (company-handback.mjs). Off unless TITAN_CENTRAL_HANDBACK_ENABLED=1.
+  const handback=readCompanyHandbackSettings(env,validateLauncherDestinations(destinations));
   // Company admin page (issue #34, owner decision 2026-12-13). Off unless TITAN_CENTRAL_ADMIN_ENABLED=1.
-  return {origin,redirectUri,destinations,rememberLastCompany:remember==='1',adminEnabled:readCentralAdminGate(env)};
+  return {origin,redirectUri,destinations,handback,rememberLastCompany:remember==='1',adminEnabled:readCentralAdminGate(env)};
 }
 export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,fetcher,
   verifyIdToken,launcherStore,stateStore,selectionStore,lastChoiceStore,logger,activityRecorder,idTokenVault=null,centralAdmin=null,concurrencyLimits={perKey:5,globalLimit:72},clientIp=req=>req.socket?.remoteAddress??'unknown'}={}){
@@ -71,6 +75,7 @@ export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,
   const selections=selectionStore??createPostgresCompanySelectionStore({pool,sealer});
   // One last-choice memory for sign-in and company switch, only when the flag is on.
   const lastChoices=settings.rememberLastCompany?(lastChoiceStore??createPostgresLastCompanyChoiceStore({pool})):null;
+  const handback=settings.handback?createCompanyHandback({settings:settings.handback,sealer,issuer:settings.origin}):null;
   const signIn=createCentralSignInService({
     pool,sessions:launcher.sessions,issuer:env.TITAN_OIDC_ISSUER,
     clientId:env.TITAN_CENTRAL_BROWSER_CLIENT_ID,
@@ -81,6 +86,7 @@ export function createCentralBrowserRouter({env=process.env,pool,getCompanyName,
     verifyIdToken:verifier,getCompanyName,enableCompanySelection:true,sealer,
     ...(fetcher?{fetcher}:{}),...(stateStore?{stateStore}:{}),
     selectionStore:selections,...(lastChoices?{lastChoiceStore:lastChoices}:{}),...(logger?{logger}:{}),
+    ...(handback?{handback}:{}),
     // Login outcomes go to the activity history (issue #16). Tests may inject a recorder.
     activityRecorder:activityRecorder??((input)=>recordActivityInOwnTransaction(pool,input)),
     // First sign-in accepts the person's own invitations (issue #34), only when the admin page is on.

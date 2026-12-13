@@ -9,6 +9,9 @@
  * Optional:  TITAN_OUTBOX_POLL_INTERVAL_MS (1000), TITAN_OUTBOX_BATCH_SIZE (20), TITAN_OUTBOX_MAX_ATTEMPTS (8),
  *            TITAN_OUTBOX_REQUEST_TIMEOUT_MS (10000), TITAN_OUTBOX_SHUTDOWN_TIMEOUT_MS (30000),
  *            TITAN_ALLOW_INSECURE_LOCALHOST (set to 1 only for development; allows http://localhost consumers)
+ *            TITAN_OUTBOX_FAN_OUT (1 or 0, default 0): 1 lets one company have a route per product for the same event
+ *            type (session_revoked to each product it uses) and sends each event to all of them; 0 refuses that
+ *            at startup, as before. tools/outbox-routes prints the routes and says when this is needed.
  *
  * Logs are JSON lines with an event name and counts. They never carry payloads, signatures, secrets, URLs or
  * database connection strings. Error logs carry the error code only. */
@@ -89,9 +92,18 @@ export function readOutboxWorkerConfig(env = process.env) {
   const settings = Object.fromEntries(Object.keys(DEFAULTS).map((key) => [key, intSetting(env, key)]));
   const allowInsecureLocalhost = insecureLocalhostAllowed(env);
   const routes = readRouteConfig(env);
+  const fanOut = readFanOut(env);
   // Refuses an insecure endpoint now, at startup, rather than on the first event.
   createHttpPublishTransport({ endpoints: routes.map((r) => ({ consumer: r.consumer, url: r.url })), allowInsecureLocalhost, timeoutMs: settings.requestTimeoutMs });
-  return { databaseUrl: env.TITAN_OUTBOX_DATABASE_URL, routes, allowInsecureLocalhost, ...settings };
+  return { databaseUrl: env.TITAN_OUTBOX_DATABASE_URL, routes, allowInsecureLocalhost, fanOut, ...settings };
+}
+
+/** TITAN_OUTBOX_FAN_OUT: unset, empty or 0 is off; 1 is on; anything else fails startup. */
+export function readFanOut(env) {
+  const value = env.TITAN_OUTBOX_FAN_OUT;
+  if (value === undefined || value === '' || value === '0') return false;
+  if (value === '1') return true;
+  throw new Error('TITAN_OUTBOX_FAN_OUT must be 1 or 0');
 }
 
 /** Runs publisher cycles until the signal aborts. A cycle that claims nothing waits pollIntervalMs. A failing cycle
@@ -150,6 +162,7 @@ async function buildOutboxWorker({ env = process.env, loadPg = () => import('pg'
     maxAttempts: config.maxAttempts,
     batchSize: config.batchSize,
     actor: 'outbox-worker',
+    fanOut: config.fanOut,
   });
   log('outbox.started', { routes: config.routes.length, batchSize: config.batchSize, maxAttempts: config.maxAttempts });
   return { publisher, pool, config };
