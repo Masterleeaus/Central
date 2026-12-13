@@ -1,9 +1,10 @@
-import type { ApplicationId } from './contracts.js';
 import type { ProvisioningCommand, ProvisioningContext } from './provisioning.js';
 import type { TrustedActor } from './trusted-provisioning.js';
 export declare const ONBOARDING_STATES: readonly ["pending", "verified", "provisioned", "failed"];
 export type OnboardingState = (typeof ONBOARDING_STATES)[number];
-export declare const ONBOARDING_APPLICATIONS: readonly ["desk", "field", "academy"];
+/** Products an onboarding can select. 'scheduled' is accepted only when the service enables Scheduled. */
+export declare const ONBOARDING_APPLICATIONS: readonly ["desk", "field", "academy", "scheduled"];
+export type OnboardingApplication = (typeof ONBOARDING_APPLICATIONS)[number];
 export type CoreFailureCode = 'core_provisioning_failed' | 'product_provisioning_failed';
 /** Structured per-product failure. Free text is never stored. `retryable` is true for every code except not_authorised. */
 export type ProductFailureCode = 'not_authorised' | 'conflict' | 'account_link_review' | 'provisioning_unavailable';
@@ -23,8 +24,8 @@ export interface OnboardingRequest {
     idempotencyKey: string;
     logtoOrganisationId: string;
     organisationName: string;
-    products: readonly ApplicationId[];
-    existingAccounts?: Partial<Record<ApplicationId, ExistingAccount>>;
+    products: readonly OnboardingApplication[];
+    existingAccounts?: Partial<Record<OnboardingApplication, ExistingAccount>>;
 }
 export interface OnboardingRow {
     id: string;
@@ -33,7 +34,7 @@ export interface OnboardingRow {
     logtoOrganisationId: string;
     ownerLogtoSubject: string;
     organisationName: string;
-    products: readonly ApplicationId[];
+    products: readonly OnboardingApplication[];
     requestDigest: string;
     state: OnboardingState;
     ownerProofDigest?: string;
@@ -44,7 +45,7 @@ export interface OnboardingRow {
 export interface ProductRow {
     onboardingId: string;
     organisationId: string;
-    application: ApplicationId;
+    application: OnboardingApplication;
     accountLinkRequired: boolean;
     outcome: 'succeeded' | 'failed';
     failureCode?: ProductFailureCode;
@@ -75,6 +76,7 @@ export interface OwnerProofVerifier {
     verify(input: {
         onboardingId: string;
         logtoSubject: string;
+        logtoOrganisationId: string;
         evidence: string;
     }): Promise<string | undefined>;
 }
@@ -128,6 +130,8 @@ export interface OnboardingDeps {
     store: OnboardingStore;
     provisioner: TrustedProvisioningPort;
     ownerProof: OwnerProofVerifier;
+    /** Accept 'scheduled' as a product. Default false. */
+    scheduledEnabled?: boolean;
 }
 export interface OnboardingView extends OnboardingRow {
     productResults: ProductRow[];
@@ -136,6 +140,7 @@ export interface OnboardingView extends OnboardingRow {
 export declare function derivedUuid(...parts: string[]): string;
 export declare class OnboardingService {
     private readonly deps;
+    private readonly allowed;
     constructor(deps: OnboardingDeps);
     /** Starts an onboarding. Calling it again with the same key and request returns the same record and writes nothing. */
     start(owner: OwnerPrincipal, input: unknown): Promise<OnboardingRow>;

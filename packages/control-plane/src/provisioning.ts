@@ -11,13 +11,16 @@ import { recordActivity } from './activity-events.js';
 import { enqueueSessionRevoked } from './session-revocation-event.js';
 import type { ActivityEventInput } from './activity-events.js';
 
+/** Application of an entitlement or link. 'scheduled' passes validation only on a provisioner built with
+ * { scheduled: true }; by default it is refused, as before. */
+export type ProvisionedApplicationId = ApplicationId | 'scheduled';
 export type ProvisioningCommand =
  | { kind:'identity'; id:string; logtoSubject:string }
  | { kind:'organisation'; id:string; logtoOrganisationId:string }
  | { kind:'membership'; id:string; identityId:string; organisationId:string; role:MembershipRole }
- | { kind:'entitlement'; id:string; organisationId:string; applicationId:ApplicationId; features:readonly string[]; expiresAt?:string }
- | { kind:'link'; id:string; identityId:string; organisationId:string; applicationId:ApplicationId; localUserId:string; localAccountId:string; assertion:string }
- | { kind:'link_relink'; id:string; identityId:string; organisationId:string; applicationId:ApplicationId; expectedRevision:number; localUserId:string; localAccountId:string; assertion:string }
+ | { kind:'entitlement'; id:string; organisationId:string; applicationId:ProvisionedApplicationId; features:readonly string[]; expiresAt?:string }
+ | { kind:'link'; id:string; identityId:string; organisationId:string; applicationId:ProvisionedApplicationId; localUserId:string; localAccountId:string; assertion:string }
+ | { kind:'link_relink'; id:string; identityId:string; organisationId:string; applicationId:ProvisionedApplicationId; expectedRevision:number; localUserId:string; localAccountId:string; assertion:string }
  | { kind:'membership_update'; id:string; organisationId:string; expectedRevision:number; role?:MembershipRole; state?:MemberState }
  | { kind:'entitlement_update'; id:string; organisationId:string; expectedRevision:number; state:GrantState; features?:readonly string[]; expiresAt?:string|null }
  | { kind:'link_revoke'; id:string; organisationId:string; expectedRevision:number }
@@ -28,7 +31,7 @@ export type ProvisioningCommand =
  * approved: creates the link, or relinks the existing row for the identity, organisation and application
  * (expectedRevision required for a relink). The review's local account must be the one supplied.
  * rejected: records the decision only; no link is written. Both need a reason. */
-export type LinkReviewResolveCommand = { kind:'link_review_resolve'; id:string; identityId:string; organisationId:string; applicationId:ApplicationId; reason:string } & (
+export type LinkReviewResolveCommand = { kind:'link_review_resolve'; id:string; identityId:string; organisationId:string; applicationId:ProvisionedApplicationId; reason:string } & (
  | { decision:'approved'; expectedRevision?:number; localUserId:string; localAccountId:string; assertion:string }
  | { decision:'rejected' }
 );
@@ -62,7 +65,8 @@ const uuid = (v:unknown):v is string=>typeof v==='string' && /^[a-f\d]{8}-(?:[a-
 const nonempty=(s:unknown,max=256):s is string=>typeof s==='string' && s.length>0 && s.length<=max && s.trim()===s && !/[\x00-\x1f\x7f]/.test(s);
 const revision=(v:unknown):v is number=>Number.isSafeInteger(v) && (v as number)>=1;
 const roles=new Set(['owner','admin','manager','member','learner']);
-const apps=new Set(['field','desk','academy']);
+const LEGACY_APPS:ReadonlySet<string>=new Set(['field','desk','academy']);
+const WITH_SCHEDULED:ReadonlySet<string>=new Set(['field','desk','academy','scheduled']);
 const memberStates=new Set<MemberState>(['active','invited','suspended','revoked']);
 const grantStates=new Set<GrantState>(['active','trialing','paused','expired','revoked']);
 /** Compact JWS shape only; the signature itself is verified by TrustedProvisioningService. */
@@ -77,7 +81,7 @@ const isoOrNull=(v:unknown):string|null=>{if(v===null||v===undefined) return nul
 const isCreate=(c:ProvisioningCommand):c is CreateCommand=>c.kind==='identity'||c.kind==='organisation'||c.kind==='membership'||c.kind==='entitlement'||c.kind==='link';
 const sameUuid=(a:unknown,b:string)=>String(a).toLowerCase()===b.toLowerCase();
 const isUniqueViolation=(e:unknown)=>(e as {code?:unknown})?.code==='23505';
-function validate(c:ProvisioningCommand, context:ProvisioningContext):void {
+function validate(c:ProvisioningCommand, context:ProvisioningContext, apps:ReadonlySet<string>):void {
   if(!uuid(context.requestId)||!nonempty(context.actorSubject)||!nonempty(context.authorityReference,500)) throw Error('invalid provisioning authority context');
   if (!uuid(c.id)) throw Error('invalid provisioning identifier');
   switch(c.kind){
@@ -116,9 +120,11 @@ function validate(c:ProvisioningCommand, context:ProvisioningContext):void {
  * Ambiguous account-link cases commit a review row and an audit row, change no link, and throw LinkReviewRequired.
  */
 export class CentralProvisioner {
- constructor(private readonly pool:SqlPool){}
+ private readonly apps:ReadonlySet<string>;
+ /** options.scheduled accepts 'scheduled' entitlements and links (migration 0039). Default false. */
+ constructor(private readonly pool:SqlPool, options:{scheduled?:boolean}={}){ this.apps=options.scheduled===true?WITH_SCHEDULED:LEGACY_APPS; }
  async apply(context:ProvisioningContext, command:ProvisioningCommand):Promise<'created'|'updated'|'replayed'> {
-  validate(command,context);
+  validate(command,context,this.apps);
   const conn=await this.pool.connect(); let begun=false;
   try {
    await conn.query('BEGIN'); begun=true;
@@ -162,7 +168,7 @@ export class CentralProvisioner {
  * writes nothing. TrustedProvisioningService calls it before assertion verification, so an identical retry of an
  * applied resolution is answered 'replayed' without spending a second nonce. A reused ID with another payload throws. */
  async wasApplied(context:ProvisioningContext, command:ProvisioningCommand):Promise<boolean> {
-  validate(command,context);
+  validate(command,context,this.apps);
   const conn=await this.pool.connect(); let begun=false;
   try {
    await conn.query('BEGIN'); begun=true;

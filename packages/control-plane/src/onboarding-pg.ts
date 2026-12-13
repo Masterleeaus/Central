@@ -3,10 +3,9 @@
  * audit trigger requires, with set_config(..., true) so they end with the transaction. The application must not
  * connect as a superuser or BYPASSRLS role. */
 import type { SqlClient, SqlPool } from './postgres.js';
-import type { ApplicationId } from './contracts.js';
 import {
   OnboardingStaleRevision, OnboardingUniqueViolation,
-  type CoreFailureCode, type OnboardingRow, type OnboardingState, type OnboardingStore, type ProductFailureCode,
+  type CoreFailureCode, type OnboardingApplication, type OnboardingRow, type OnboardingState, type OnboardingStore, type ProductFailureCode,
   type ProductRow, type TransitionChange, type WriteContext,
 } from './onboarding.js';
 
@@ -24,7 +23,7 @@ function onboarding(r: Record<string, unknown>): OnboardingRow {
     logtoOrganisationId: String(r.logto_organisation_id),
     ownerLogtoSubject: String(r.owner_logto_subject),
     organisationName: String(r.organisation_name),
-    products: (r.products as unknown[]).map(String) as ApplicationId[],
+    products: (r.products as unknown[]).map(String) as OnboardingApplication[],
     requestDigest: String(r.request_digest),
     state: String(r.state) as OnboardingState,
     ownerProofDigest: opt(r.owner_proof_digest),
@@ -38,7 +37,7 @@ function product(r: Record<string, unknown>): ProductRow {
   return {
     onboardingId: String(r.onboarding_id),
     organisationId: String(r.organisation_id),
-    application: String(r.application_id) as ApplicationId,
+    application: String(r.application_id) as OnboardingApplication,
     accountLinkRequired: r.account_link_required === true,
     outcome: String(r.outcome) as ProductRow['outcome'],
     failureCode: opt(r.failure_code) as ProductFailureCode | undefined,
