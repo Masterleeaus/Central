@@ -37,11 +37,12 @@
     },
     {
       "product": "lms",
-      "title": "LMS (legacy id academy)",
+      "title": "SkilledAt.Work (LMS, legacy id academy)",
       "host": "lms.titanzero.io",
       "port": 443,
       "status": "OWNER",
-      "note": "Host taken from apps/launcher/config/launcher.json. Owner to confirm the public host."
+      "note": "The owner named the product SkilledAt.Work at skilledat.work. lms.titanzero.io is the current placeholder from apps/launcher/config/launcher.json. Still to confirm: whether the app runs on skilledat.work itself or on a subdomain such as app.skilledat.work, as Supercharged does.",
+      "domain": "skilledat.work"
     }
   ],
   "retired": [
@@ -58,13 +59,6 @@
       "redirect": false,
       "status": "decided",
       "decided_on": "2026-12-11"
-    }
-  ],
-  "unassigned": [
-    {
-      "product": "skilled",
-      "status": "OWNER",
-      "note": "Named in README.md as a product but has no hostname in issue #106. Owner to assign one."
     }
   ]
 }

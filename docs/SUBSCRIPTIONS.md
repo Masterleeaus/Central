@@ -111,8 +111,9 @@ Still required for the two hosted plans: signed billing events (the webhook rule
 consent, and an audit row for every change. Cancelling, a grace period running out or a refund changes `plan_level`
 back to `free` and never stops the plugin itself.
 
-**TO DECIDE** (owner): the prices. No amounts are approved; the A$29 and A$99 figures in the issue are for discussion
-only and are not in any file here. Checkout and the dashboard upgrade button are in the plugin and the website repos.
+**Prices, approved by the owner on 2026-11-18:** Assistant A$29 a month and Agent Team A$99 a month, including GST.
+The website repository's upgrade catalogue holds them; Central stores no prices. **TO DECIDE** (owner): the billing
+provider. Checkout and the dashboard upgrade button are in the plugin and the website repos.
 
 ## Webhook verification
 
