@@ -1,7 +1,7 @@
 // Cross-check between Skilled's link-assertion fixtures (LA-01..LA-26, copied verbatim into
 // test/fixtures/skilled-link-assertions/) and Central's LinkAssertionVerifier (docs/LINKING.md).
 //
-// Skilled's signer (lms-main/apps/backend/src/modules/auth/central-link-assertion.ts) makes authority decisions
+// Skilled's signer (apps/backend/src/modules/auth/central-link-assertion.ts in the Skilled repository) makes authority decisions
 // before signing. Central cannot see those decisions, so for each fixture this test puts the wire-level claims
 // Skilled would produce into a token signed by a fixed test key, and asserts what Central's verifier does with it.
 // Central's own truth is the base request below. A fixture that changes only Skilled-side authority yields a token
