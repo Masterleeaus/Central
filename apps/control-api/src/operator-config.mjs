@@ -12,6 +12,7 @@ import { readScheduledSettings } from './scheduled-settings.mjs';
 import { randomUUID } from 'node:crypto';
 import { createAdminHandler, createLogtoOperatorAuthoriser, OPERATOR_COMMAND_KINDS } from './admin.mjs';
 import { createSupportHandler, createPostgresSupportStore } from './support.mjs';
+import { createProbeProductStatus } from './support-product-status.mjs';
 import { findOrganisationById, recordActivityInOwnTransaction } from '../../../packages/control-plane/dist/index.js';
 import { readOrganisationAccess, createTenantAdministrationAuthorizer, createPostgresTenantAdministrationStore } from '../../../packages/control-plane/dist/administration.js';
 import { timedFetch } from './metrics.mjs';
@@ -67,16 +68,31 @@ export function readTenantAdminConfig(env) {
 
 export const SUPPORT_ROLE_IDS_VARIABLE = 'TITAN_SUPPORT_ROLE_IDS';
 export const SUPPORT_GRANT_KEY_VARIABLE = 'TITAN_SUPPORT_GRANT_KEY';
+export const SUPPORT_PRODUCT_PROBES_VARIABLE = 'TITAN_SUPPORT_PRODUCT_PROBES';
 const SUPPORT_GRANT_KEY_MIN_BYTES = 32;
+
+/** TITAN_SUPPORT_PRODUCT_PROBES=1 lets the support overview probe each registered product's health and version
+ * endpoints (issues #29 and #39). Unset or 0 keeps product health reported as not_integrated. Any other value throws. */
+function readSupportProbeSetting(env) {
+  const raw = env[SUPPORT_PRODUCT_PROBES_VARIABLE];
+  if (raw === undefined || raw === '' || raw === '0') return false;
+  if (raw === '1') return true;
+  throw new Error(`invalid ${SUPPORT_PRODUCT_PROBES_VARIABLE}`);
+}
 
 /** Support console configuration (issue #39). Off unless both variables are set; setting one alone throws.
  * TITAN_SUPPORT_ROLE_IDS: Logto organisation role IDs in the operator organisation, checked on every support request.
  * TITAN_SUPPORT_GRANT_KEY: server secret, at least 32 bytes, that signs short-lived grants. Never logged or returned.
+ * TITAN_SUPPORT_PRODUCT_PROBES: optional, 1 to probe product health in the overview. Needs the two variables above.
  * Error messages name variables only, never values. */
 export function readSupportConfig(env) {
   const rolesRaw = env[SUPPORT_ROLE_IDS_VARIABLE];
   const keyRaw = env[SUPPORT_GRANT_KEY_VARIABLE];
-  if (!present(rolesRaw) && !present(keyRaw)) return null;
+  const productProbes = readSupportProbeSetting(env);
+  if (!present(rolesRaw) && !present(keyRaw)) {
+    if (productProbes) throw new Error(`${SUPPORT_PRODUCT_PROBES_VARIABLE} requires ${SUPPORT_ROLE_IDS_VARIABLE} and ${SUPPORT_GRANT_KEY_VARIABLE}`);
+    return null;
+  }
   if (!present(rolesRaw) || !present(keyRaw)) throw new Error(`${SUPPORT_ROLE_IDS_VARIABLE} and ${SUPPORT_GRANT_KEY_VARIABLE} must be set together`);
   if (typeof rolesRaw !== 'string' || rolesRaw === PLACEHOLDER) throw new Error(`invalid ${SUPPORT_ROLE_IDS_VARIABLE}`);
   const roleIds = rolesRaw.split(',').map(s => s.trim());
@@ -84,7 +100,7 @@ export function readSupportConfig(env) {
     throw new Error(`invalid ${SUPPORT_ROLE_IDS_VARIABLE}`);
   if (typeof keyRaw !== 'string' || keyRaw === PLACEHOLDER || Buffer.byteLength(keyRaw, 'utf8') < SUPPORT_GRANT_KEY_MIN_BYTES)
     throw new Error(`invalid ${SUPPORT_GRANT_KEY_VARIABLE}`);
-  return Object.freeze({ roleIds: Object.freeze(roleIds), grantKey: keyRaw });
+  return Object.freeze({ roleIds: Object.freeze(roleIds), grantKey: keyRaw, productProbes });
 }
 
 /** Audit recorder for operator organisation reads (issue #34). Writes one activity record in its own transaction,
@@ -252,6 +268,9 @@ export function createOperatorPlane({ env, verifyToken, metrics, logger = () => 
     store: createPostgresSupportStore(pool),
     grantKey: support.grantKey,
     logger,
+    // Off unless TITAN_SUPPORT_PRODUCT_PROBES=1. Probes go only to origins in the validated registry. They use plain
+    // fetch, not timedFetch, so they are not counted as Logto calls.
+    productStatus: support.productProbes ? createProbeProductStatus({ registry: productRegistry, fetch: fetcher ?? fetch }) : undefined,
   }) : null;
   const adminHandler = createAdminHandler({
     verifyToken, authoriseOperator, provision, provisionTenant, readOrganisation,

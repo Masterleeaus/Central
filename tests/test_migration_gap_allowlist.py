@@ -21,7 +21,9 @@ NAME_RE = re.compile(r'^(\d{4})_[A-Za-z0-9_-]+\.sql$')
 
 # OWNER DECISION NEEDED: whether 0029 is filled or stays retired. Do not add a file at 0029 or
 # renumber any migration until the migration ledger has been checked (see the audit document).
-KNOWN_GAPS = frozenset({29})
+# 0038 was reserved for the company identity work (#186), which needed no migration; retired, never used
+# (database/README.md).
+KNOWN_GAPS = frozenset({29, 38})
 
 
 def read_versions():

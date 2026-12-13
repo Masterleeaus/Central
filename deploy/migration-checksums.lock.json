@@ -51,6 +51,7 @@
     "database/migrations/0013_scheduled_product_registration.sql": "5f97a22909c026402adeb0b7688459d8092fd0b3ce1307d824f2a6e198ad8a1e",
     "migrations/0036_oidc_login_state_legacy_purge.sql": "58250d6b507c398aa338025d123bd52ab2b20037c410b878babfefac9c00af9a",
     "migrations/0037_front_desk_pairing_grants.sql": "a474bf89a3afbf7f1b071525b45d45a39c62d0f19be21852426bd1434a01da65",
-    "migrations/0039_onboarding_scheduled_product.sql": "c704d15fa0dfeacc5e3c0a531f51824861726ad7c8f3318ae915196d7140e006"
+    "migrations/0039_onboarding_scheduled_product.sql": "c704d15fa0dfeacc5e3c0a531f51824861726ad7c8f3318ae915196d7140e006",
+    "migrations/0040_smart_tasks.sql": "a0c421569bd7b64f2376f5944c4b556ac51b6bc1867a208c4f16f271a6c322a9"
   }
 }

@@ -518,3 +518,9 @@ Issue #188 asked whether 0029 was reserved, retired or lost. Findings from git h
 Decision: 0029 is retired and stays unused. Applied migrations are not renumbered. `tests/test_migrate.py` fails on any gap or duplicate in `migrations/` other than the retired 0029.
 
 Owner check still needed: any shared environment where a 0029 row was written to `public.schema_migrations` from the `950d558` file. The runner refuses such a ledger (applied version without a file), so that environment needs a reviewed ledger repair. This repository cannot see those databases.
+
+## Migration number 0038 (retired, 2026-12-13)
+
+0038 was set aside for the Front Desk company identity work (issue #186) while four branches were built side by side.
+That work needed no migration, and 0039 to 0041 were already written against their numbers, so 0038 is retired and
+stays unused, like 0029. No file for 0038 was ever committed or applied.
