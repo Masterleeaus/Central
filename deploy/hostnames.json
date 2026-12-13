@@ -6,10 +6,11 @@
     {
       "product": "central",
       "title": "Central sign-in",
-      "host": "central.titanzero.io",
+      "host": "titanzero.pro",
       "port": 443,
-      "status": "OWNER",
-      "note": "Central sign-in host. Owner to confirm."
+      "status": "decided",
+      "decided_on": "2026-12-13",
+      "note": "Central sign-in host. Logto stays at auth.titanzero.io."
     },
     {
       "product": "supercharged",
@@ -25,24 +26,26 @@
       "host": "app.sortedat.work",
       "port": 443,
       "status": "decided",
-      "decided_on": "2026-12-11"
+      "decided_on": "2026-12-13"
     },
     {
       "product": "scheduled",
       "title": "Scheduled",
-      "host": "scheduled.titanzero.io",
+      "host": "app.scheduledat.work",
       "port": 443,
-      "status": "OWNER",
-      "note": "Host taken from deploy/staging.example.json. Owner to confirm the public host."
+      "status": "decided",
+      "decided_on": "2026-12-13",
+      "note": "scheduledat.work stays the landing page."
     },
     {
       "product": "lms",
       "title": "SkilledAt.Work (LMS, legacy id academy)",
-      "host": "lms.titanzero.io",
+      "host": "app.skilledat.work",
       "port": 443,
-      "status": "OWNER",
-      "note": "The owner named the product SkilledAt.Work at skilledat.work. lms.titanzero.io is the current placeholder from apps/launcher/config/launcher.json. Still to confirm: whether the app runs on skilledat.work itself or on a subdomain such as app.skilledat.work, as Supercharged does.",
-      "domain": "skilledat.work"
+      "status": "decided",
+      "domain": "skilledat.work",
+      "decided_on": "2026-12-13",
+      "note": "skilledat.work stays the landing page."
     }
   ],
   "retired": [

@@ -9,7 +9,7 @@
 3. They sign in once. Logto keeps its own session cookie.
 4. Logto sends them back to the app's callback, `https://<app origin>/auth/titan/<app id>/callback`, with a one-time code.
 5. The app swaps the code for tokens on its server, then asks Central whether this person may use this app for this company:
-   `GET https://central.titanzero.io/v1/access/check`.
+   `GET https://titanzero.pro/v1/access/check`.
 6. When they open a second app, Logto already knows them, so step 3 is skipped. That is the single login.
 
 Central decides **who belongs to which company and which apps they may open**. Each app still keeps its own session and checks Central at its own server. No app trusts a company ID sent by the browser, and none uses an email address as proof of company.
@@ -20,7 +20,7 @@ Central decides **who belongs to which company and which apps they may open**. E
 
 | App | Logto application | Callback (exact) | User audience | Service audience | Settings file |
 | --- | --- | --- | --- | --- | --- |
-| Central (launcher) | Titan Central | `https://central.titanzero.io/auth/central/callback` | — | — | `central.env` |
+| Central (launcher) | Titan Central | `https://titanzero.pro/auth/central/callback` | — | — | `central.env` |
 | SortedAt.Work | SortedAt.Work | `<sorted origin>/auth/titan/field/callback` | `urn:titan-central:app:sorted` | `urn:titan-central:product:sorted` | `sorted.env` |
 | SuperchargedAt.Work | SuperchargedAt.Work | `<supercharged origin>/auth/titan/desk/callback` | `urn:titan-central:app:supercharged` | `urn:titan-central:product:supercharged` | `supercharged.env` |
 | SkilledAt.Work | SkilledAt.Work | `<skilled origin>/auth/titan/academy/callback` | `urn:titan-central:app:lms` | `urn:titan-central:product:lms` | `lms.env` |
@@ -39,12 +39,12 @@ Every product file holds the same names, so any stack can read them:
 | `TITAN_OIDC_RESOURCE` | Send as `resource` when signing in, so the access token is a JWT for this app's audience. |
 | `TITAN_OIDC_SCOPES` | `openid profile email` |
 | `TITAN_SERVICE_TOKEN_URL`, `TITAN_SERVICE_CLIENT_ID`, `TITAN_SERVICE_CLIENT_SECRET`, `TITAN_SERVICE_RESOURCE` | Machine-to-machine token for server-to-server calls to Central. Logto takes `resource`, not `audience`. |
-| `TITAN_CENTRAL_ORIGIN` | `https://central.titanzero.io` |
+| `TITAN_CENTRAL_ORIGIN` | `https://titanzero.pro` |
 
 ## The access check every app calls
 
 ```http
-GET https://central.titanzero.io/v1/access/check?organisation_id=<company UUID>&application=desk&action=session:open
+GET https://titanzero.pro/v1/access/check?organisation_id=<company UUID>&application=desk&action=session:open
 Authorization: Bearer <the user's access token for urn:titan-central:app:supercharged>
 ```
 
@@ -80,7 +80,7 @@ Repository: [Titan-Zero-Trades-Front-Desk](https://github.com/Masterleeaus/Titan
 2. On the WordPress server, add to `wp-config.php` (never into the database or a post):
 
    ```php
-   define( 'TZFD_AI_PAIRING_ENDPOINT', 'https://central.titanzero.io/api/tzfd/pair' );
+   define( 'TZFD_AI_PAIRING_ENDPOINT', 'https://titanzero.pro/api/tzfd/pair' );
    define( 'TZFD_CENTRAL_SITE_SECRET', 'the 64 hex secret from the operator' );
    ```
 3. The site owner creates a pairing code in SuperchargedAt.Work, then enters it on the plugin's **AI Services** page and taps **Connect**.

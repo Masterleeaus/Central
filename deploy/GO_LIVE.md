@@ -11,10 +11,10 @@ for example the Logto console. Every block is meant to be pasted as a whole.
 ## What you need first
 
 - Logto running at your auth domain (the repo assumes `https://auth.titanzero.io`), pinned to
-  [v1.45.0](logto-upstream.pin.json), with its own PostgreSQL database.
+  [v1.45.0](logto-upstream.pin.json), with its own PostgreSQL database (owner decision 2026-12-13: Logto keeps its own database; all the apps share one other database). Logto needs PostgreSQL 14 or newer. The host's PostgreSQL 13 is too old, so keep Logto's database on the PostgreSQL 17 container or upgrade the host first.
 - A PostgreSQL database and restricted role for Central, separate from Logto's. Role rules are in
   [database/README.md](../database/README.md).
-- DNS and TLS for Central (`central.titanzero.io` in the examples) and for each app's own domain.
+- DNS and TLS for Central (`titanzero.pro` in the examples) and for each app's own domain.
 - Node.js 22 on the Central server, and this repository checked out at a release path. The blocks use
   `/opt/titan-central/current`. Change `APP=` if yours differs.
 
@@ -162,7 +162,7 @@ To turn the page off again, change the line to `TITAN_CENTRAL_BROWSER_ENABLED=0`
 
 ## Step 8 [admin]: first real sign-in
 
-1. Open `https://central.titanzero.io/auth/central/start` (or your Central address) and sign in with a test account.
+1. Open `https://titanzero.pro/auth/central/start` (or your Central address) and sign in with a test account.
 2. Open one app and use its "Sign in with Central" button. It should not ask for a password again.
 3. Sign out in one app and confirm the others ask you to sign in again.
 

@@ -13,7 +13,7 @@ Values: `yes`, `partial`, `no`. Tested is `yes` only with a recorded command or 
 | App | Implemented | Connected | Tested | Blocked by | Evidence |
 |---|---|---|---|---|---|
 | Central | partial | no | partial | Live Logto (R-07), supported PostgreSQL (R-09), owner keys | Unit tests exist in `apps/control-api` and `packages/config-engine`. No staged run recorded. |
-| Scheduled | partial | no | no | Product id decision (R-27), Logto application (R-03) | Conformance tests in `tests/conformance/scheduled`. Not run against a shared database. |
+| Scheduled | partial | no | no | Logto application (R-03) | Conformance tests in `tests/conformance/scheduled`. Not run against a shared database. |
 | Sorted | no | no | no | Identity and tenancy decision (#160 item 13), Logto application (R-02), link signing (R-25) | no code in this repo |
 | Skilled | no | no | no | Logto application (R-02), link key `skilled-key-2026` (R-23), link signing (R-25) | no code in this repo |
 | Supercharged | no | no | no | Logto application (R-02), Assistant and Agent handlers (Supercharged #489) | no code in this repo |
@@ -28,9 +28,9 @@ marked TO DECIDE; no host name is invented here.
 |---|---|---|---|---|---|
 | Supercharged | superchargedat.work | app.superchargedat.work | supercharged (desk) | Backend authority: communications, AI and agent execution | yes |
 | Sorted | sortedat.work | app.sortedat.work | sorted (field) | Backend authority: jobs, quotes and invoices | yes |
-| Skilled | skilledat.work | TO DECIDE (lms.titanzero.io is not confirmed) | lms (academy) | Backend authority: courses and verified competencies | yes |
+| Skilled | skilledat.work | app.skilledat.work | lms (academy) | Backend authority: courses and verified competencies | yes |
 | Synced | TO DECIDE | TO DECIDE | none | Experience surface. The repo names it only as a Synced mode inside Supercharged (Supercharged #48, in `docs/CORE_SEVEN_ISSUE_ARCHITECTURE_AUDIT_2026-11-15.md`). Owner to confirm. | no |
-| Scheduled | scheduledat.work | TO DECIDE (scheduled.titanzero.io is not confirmed) | scheduled (none) | Backend authority: bookings and calendar | yes |
+| Scheduled | scheduledat.work | app.scheduledat.work | scheduled (none) | Backend authority: bookings and calendar | yes |
 | Solo | TO DECIDE | TO DECIDE | none | TO DECIDE. No repository document says what backs it. | no |
 
 How the brands differ from the other two groups:

@@ -1,9 +1,9 @@
 {
-  "centralOrigin": "https://central.titanzero.io",
+  "centralOrigin": "https://titanzero.pro",
   "products": {
-    "sorted": { "origin": "https://field.titanzero.io" },
-    "supercharged": { "origin": "https://desk.titanzero.io" },
-    "lms": { "origin": "https://academy.titanzero.io" },
-    "scheduled": { "origin": "https://scheduled.titanzero.io" }
+    "sorted": { "origin": "https://app.sortedat.work" },
+    "supercharged": { "origin": "https://app.superchargedat.work" },
+    "lms": { "origin": "https://app.skilledat.work" },
+    "scheduled": { "origin": "https://app.scheduledat.work" }
   }
 }

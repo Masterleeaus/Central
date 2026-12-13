@@ -15,7 +15,7 @@ HOSTNAME_PREFIXES = ('invalid_provisioned_hostnames', 'duplicate_provisioned_hos
 
 class HostnameFormat(unittest.TestCase):
     def test_product_hostnames_are_accepted(self):
-        for h in ('desk.titanzero.io', 'central.titanzero.io', 'scheduled.titanzero.io'):
+        for h in ('desk.titanzero.io', 'titanzero.pro', 'app.scheduledat.work'):
             self.assertTrue(validate_hostname(h), h)
 
     def test_ip_addresses_are_rejected(self):
@@ -50,7 +50,8 @@ class HostnameSet(unittest.TestCase):
 class AssessUsesHostnameSet(unittest.TestCase):
     def test_placeholder_host_fails_the_gate(self):
         config = copy.deepcopy(EXAMPLE)
-        config['provisioned_hostnames'] = [h if not h.startswith('desk.') else 'desk.example.com'
+        desk_host = config['app_origins']['desk'].split('://', 1)[1]
+        config['provisioned_hostnames'] = [h if h != desk_host else 'desk.example.com'
                                            for h in config['provisioned_hostnames']]
         config['app_origins']['desk'] = 'https://desk.example.com'
         result = assess(config)
@@ -64,7 +65,7 @@ class AssessUsesHostnameSet(unittest.TestCase):
         self.assertIn('hostname_parent_shares_cookies:titanzero.io', result['issues'])
 
     def test_example_config_reports_only_the_unprovisioned_scheduled_host(self):
-        # scheduled.titanzero.io has an app origin but no DNS record yet (owner-only, issue #106).
+        # app.scheduledat.work has an app origin but no DNS record yet (owner-only, issue #106).
         # It stays out of provisioned_hostnames until the record exists, so the gate reports it.
         issues = assess(copy.deepcopy(EXAMPLE))['issues']
         self.assertEqual([i for i in issues if i.startswith(HOSTNAME_PREFIXES)],

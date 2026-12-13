@@ -11,8 +11,8 @@ import { originsForLegacyIds, buildProductRegistry } from '../../../packages/con
 
 const SORTED = 'https://sorted.titanzero.io';
 const SUPER = 'https://supercharged.titanzero.io';
-const LMS = 'https://lms.titanzero.io';
-const SCHEDULED = 'https://scheduled.titanzero.io';
+const LMS = 'https://app.skilledat.work';
+const SCHEDULED = 'https://app.scheduledat.work';
 const ORG_ID = '00000000-0000-4000-8000-000000000001';
 const FULL = {
   TITAN_FIELD_ORIGIN: SORTED,

@@ -8,7 +8,7 @@ import {SKILLED_DECISION_PATH} from '../src/service-decision-handler.mjs';
 
 const SORTED='https://sorted.titanzero.io';
 const SUPER='https://supercharged.titanzero.io';
-const LMS='https://lms.titanzero.io';
+const LMS='https://app.skilledat.work';
 const env={
   TITAN_CENTRAL_DATABASE_URL:'postgresql://unit-test.example/central',
   TITAN_OIDC_ISSUER:'https://issuer.example',
