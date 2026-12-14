@@ -1,0 +1,283 @@
+{
+  "_comment": "Single route inventory for the Central host proxy (issue #74). Every route that apps/control-api mounts is listed once: public routes are proxied with a rate limit, private routes are denied with 404. validate_templates.py checks both proxy templates against this file; deploy/tests/test_route_inventory.py checks this file against the code. Add a new route here first, then to nginx/locations.conf and apache/titan-central-vhost.conf.",
+  "zones": {
+    "titan_access": "20r/s",
+    "titan_oidc_callback": "2r/s",
+    "titan_oidc_start": "4r/s",
+    "titan_company_select": "3r/s",
+    "titan_browser": "5r/s",
+    "titan_onboarding": "2r/s",
+    "titan_webhook": "5r/s",
+    "titan_tzfd": "20r/m"
+  },
+  "public": [
+    {
+      "name": "access check",
+      "probes": [
+        "/v1/access/check"
+      ],
+      "zone": "titan_access",
+      "source": "apps/control-api/src/app.mjs",
+      "literal": "'/v1/access/check'"
+    },
+    {
+      "name": "Skilled access decision (service to service)",
+      "probes": [
+        "/v1/integrations/academy/decision"
+      ],
+      "zone": "titan_access",
+      "max_body": 4096,
+      "source": "apps/control-api/src/service-decision-handler.mjs",
+      "literal": "'/v1/integrations/academy/decision'"
+    },
+    {
+      "name": "Central sign-in start",
+      "probes": [
+        "/auth/central/start"
+      ],
+      "zone": "titan_oidc_callback",
+      "source": "apps/control-api/src/central-browser-router.mjs",
+      "literal": "'/auth/central/'",
+      "note": "company hand-back is a query on this route (company-handback.mjs)"
+    },
+    {
+      "name": "Central sign-in callback",
+      "probes": [
+        "/auth/central/callback"
+      ],
+      "zone": "titan_oidc_callback",
+      "source": "apps/control-api/src/central-sign-in-service.mjs",
+      "literal": "'/auth/central/callback'"
+    },
+    {
+      "name": "Central company choice",
+      "probes": [
+        "/auth/central/select"
+      ],
+      "zone": "titan_company_select",
+      "max_body": 4096,
+      "source": "apps/control-api/src/central-selection-http.mjs",
+      "literal": "'/auth/central/select'"
+    },
+    {
+      "name": "Central sign-out",
+      "probes": [
+        "/auth/central/logout"
+      ],
+      "zone": "titan_company_select",
+      "max_body": 4096,
+      "source": "apps/control-api/src/central-logout.mjs",
+      "literal": "'/auth/central/logout'"
+    },
+    {
+      "name": "Central products page",
+      "probes": [
+        "/central"
+      ],
+      "zone": "titan_browser",
+      "source": "apps/control-api/src/central-launcher.mjs",
+      "literal": "path !== '/central'"
+    },
+    {
+      "name": "Central company switch",
+      "probes": [
+        "/central/switch-company"
+      ],
+      "zone": "titan_browser",
+      "max_body": 4096,
+      "source": "apps/control-api/src/central-company-switch.mjs",
+      "literal": "'/central/switch-company'"
+    },
+    {
+      "name": "Central company admin",
+      "probes": [
+        "/central/admin",
+        "/central/admin/companies",
+        "/central/admin/companies/00000000-0000-4000-8000-000000000000"
+      ],
+      "zone": "titan_browser",
+      "max_body": 4096,
+      "source": "apps/control-api/src/central-admin.mjs",
+      "literal": "'/central/admin/companies'"
+    },
+    {
+      "name": "global sign-out",
+      "probes": [
+        "/auth/titan/global-logout"
+      ],
+      "zone": "titan_company_select",
+      "max_body": 4096,
+      "source": "apps/control-api/src/oidc-global-logout.mjs",
+      "literal": "'/auth/titan/global-logout'"
+    },
+    {
+      "name": "global sign-out landing",
+      "probes": [
+        "/auth/titan/signed-out"
+      ],
+      "zone": "titan_oidc_callback",
+      "source": "tools/logto-provision/plan.mjs",
+      "literal": "'/auth/titan/signed-out'",
+      "note": "the path of TITAN_GLOBAL_LOGOUT_POST_URI; change both if the operator registers another landing"
+    },
+    {
+      "name": "PayPal webhook",
+      "probes": [
+        "/billing/paypal/webhook"
+      ],
+      "zone": "titan_webhook",
+      "max_body": 65536,
+      "source": "apps/control-api/src/paypal-billing-mount.mjs",
+      "literal": "'/billing/paypal/webhook'"
+    },
+    {
+      "name": "Front Desk pairing",
+      "probes": [
+        "/api/tzfd/pair"
+      ],
+      "zone": "titan_tzfd",
+      "max_body": 4096,
+      "source": "apps/control-api/src/front-desk-pairing.mjs",
+      "literal": "'/api/tzfd/pair'"
+    },
+    {
+      "name": "Front Desk entitlements",
+      "probes": [
+        "/api/tzfd/entitlements"
+      ],
+      "zone": "titan_tzfd",
+      "max_body": 4096,
+      "source": "apps/control-api/src/front-desk-pairing.mjs",
+      "literal": "'/api/tzfd/entitlements'"
+    },
+    {
+      "name": "Front Desk checkout",
+      "probes": [
+        "/api/tzfd/checkout"
+      ],
+      "zone": "titan_tzfd",
+      "max_body": 4096,
+      "source": "apps/control-api/src/front-desk-pairing.mjs",
+      "literal": "'/api/tzfd/checkout'"
+    },
+    {
+      "name": "customer onboarding",
+      "probes": [
+        "/v1/onboarding",
+        "/v1/onboarding/provision",
+        "/v1/onboarding/00000000-0000-4000-8000-000000000000",
+        "/v1/onboarding/00000000-0000-4000-8000-000000000000/owner-proof"
+      ],
+      "zone": "titan_onboarding",
+      "max_body": 32768,
+      "source": "apps/control-api/src/onboarding-http.mjs",
+      "literal": "'/v1/onboarding'"
+    }
+  ],
+  "legacy_proxied": [
+    {
+      "name": "product sign-in paths (legacy)",
+      "probes": [
+        "/auth/titan/field/start",
+        "/auth/titan/desk/start",
+        "/auth/titan/academy/start"
+      ],
+      "zone": "titan_oidc_start",
+      "note": "Kept from the first template. control-api has never mounted these on the Central host (each product serves them on its own host), so Central answers 404. Not extended to other products."
+    },
+    {
+      "name": "product sign-in callbacks (legacy)",
+      "probes": [
+        "/auth/titan/field/callback",
+        "/auth/titan/desk/callback",
+        "/auth/titan/academy/callback"
+      ],
+      "zone": "titan_oidc_callback",
+      "note": "As above."
+    }
+  ],
+  "private": [
+    {
+      "name": "operator API",
+      "prefix": "/v1/admin/",
+      "probes": [
+        "/v1/admin",
+        "/v1/admin/",
+        "/v1/admin/provision",
+        "/v1/admin/oidc/plans",
+        "/v1/admin/tenant/provision",
+        "/v1/admin/flags/change"
+      ],
+      "source": "apps/control-api/src/app.mjs",
+      "literal": "pathname.startsWith('/v1/admin/')"
+    },
+    {
+      "name": "metrics",
+      "prefix": "/metrics",
+      "probes": [
+        "/metrics",
+        "/metrics/",
+        "/metrics/x"
+      ],
+      "source": "apps/control-api/src/server.mjs",
+      "literal": "pathnameOf(req)==='/metrics'"
+    },
+    {
+      "name": "internal surfaces",
+      "prefix": "/internal/",
+      "probes": [
+        "/internal/",
+        "/internal/x",
+        "/internal/v1/config/flags"
+      ],
+      "source": "apps/control-api/src/app.mjs",
+      "literal": "pathname.startsWith('/internal/v1/config/')"
+    },
+    {
+      "name": "support console",
+      "prefix": "/v1/support/",
+      "probes": [
+        "/v1/support/",
+        "/v1/support/grants",
+        "/v1/support/organisations",
+        "/v1/support/organisations/x"
+      ],
+      "source": "apps/control-api/src/app.mjs",
+      "literal": "pathname.startsWith('/v1/support/')"
+    },
+    {
+      "name": "flag evaluation",
+      "prefix": "/v1/config/",
+      "probes": [
+        "/v1/config/",
+        "/v1/config/evaluate"
+      ],
+      "source": "apps/control-api/src/app.mjs",
+      "literal": "pathname.startsWith('/v1/config/')"
+    },
+    {
+      "name": "launcher session exchange",
+      "prefix": "/v1/launcher/",
+      "probes": [
+        "/v1/launcher/",
+        "/v1/launcher/session"
+      ],
+      "source": "apps/control-api/src/launcher-session-exchange.mjs",
+      "literal": "'/v1/launcher/session'"
+    },
+    {
+      "name": "health probe (host only, use 127.0.0.1)",
+      "prefix": "/healthz",
+      "probes": [
+        "/healthz",
+        "/healthz/x"
+      ],
+      "source": "apps/control-api/src/app.mjs",
+      "literal": "pathname==='/healthz'"
+    }
+  ],
+  "not_routes": {
+    "/auth/titan/": "prefix of the product sign-in library (oidc-http-adapter.mjs, product-selection-http.mjs); each product mounts /auth/titan/<app id>/start, /callback, /select and /logout on its own host, never on the Central host",
+    "/auth/central/": "concurrency guard prefix in central-browser-router.mjs; the routes under it are listed one by one"
+  }
+}

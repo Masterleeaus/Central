@@ -1,5 +1,7 @@
-/** Minimal PayPal REST client for renewals (issue #35): an OAuth2 client-credentials token and one read,
- * GET /v1/billing/subscriptions/{id}. Used only after a webhook delivery has passed the signature check.
+/** Minimal PayPal REST client (issue #35): an OAuth2 client-credentials token, one read,
+ * GET /v1/billing/subscriptions/{id} (renewals, used only after a webhook delivery has passed the signature check), and
+ * one write, POST /v1/billing/subscriptions (Front Desk checkout, issue #157: creates a subscription waiting for the
+ * payer's approval and returns its approve link; nothing is granted until the verified webhook arrives).
  *
  * - apiBase is exactly https://api-m.paypal.com or https://api-m.sandbox.paypal.com.
  * - A subscription id must match ^I-[A-Za-z0-9]{1,64}$ before any URL is built.
@@ -17,6 +19,30 @@ export const PAYPAL_CLIENT_SECRET = /^[A-Za-z0-9._~+/=-]{8,512}$/;
 const ACCESS_TOKEN = /^[A-Za-z0-9._~+/=-]{1,4096}$/;
 export function isAllowedPayPalApiBase(value) {
     return typeof value === 'string' && PAYPAL_API_BASES.includes(value);
+}
+/** PayPal's web host for the approve link of each API base. */
+const APPROVE_HOSTS = Object.freeze({
+    'https://api-m.paypal.com': 'www.paypal.com',
+    'https://api-m.sandbox.paypal.com': 'www.sandbox.paypal.com',
+});
+const PLAN_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const CUSTOM_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const REQUEST_ID = /^[A-Za-z0-9_-]{1,108}$/;
+const MAX_URL_LENGTH = 2048;
+function isPlainHttpsUrl(value) {
+    if (typeof value !== 'string' || value.length > MAX_URL_LENGTH)
+        return false;
+    try {
+        const u = new URL(value);
+        return u.protocol === 'https:' && u.username === '' && u.password === '' && u.hostname !== '' && u.hash === '';
+    }
+    catch {
+        return false;
+    }
+}
+/** PayPal refused the request itself (4xx other than 401), for example an inactive or unknown plan. Not an outage. */
+export class PayPalRequestRefusedError extends Error {
+    constructor() { super('PayPal refused the request'); this.name = 'PayPalRequestRefusedError'; }
 }
 /** PayPal answered that the subscription does not exist. */
 export class PayPalSubscriptionNotFoundError extends Error {
@@ -131,6 +157,62 @@ export class PayPalApiClient {
             if (!body)
                 throw new ProviderUnavailableError('paypal_api_failed');
             return body;
+        }
+        throw new ProviderUnavailableError('paypal_api_failed');
+    }
+    /** Creates a subscription that waits for the payer's approval, and returns its id and approve link. The approve link
+     * must be an https address on PayPal's web host for this API base (www.paypal.com or www.sandbox.paypal.com).
+     * Throws TypeError for bad input (no request is made), PayPalRequestRefusedError for a 4xx answer, and
+     * ProviderUnavailableError for any other failure. */
+    async createSubscription(request) {
+        const r = request ?? {};
+        if (typeof r.planId !== 'string' || !PLAN_ID.test(r.planId))
+            throw new TypeError('not a PayPal plan id');
+        if (typeof r.customId !== 'string' || !CUSTOM_ID.test(r.customId))
+            throw new TypeError('custom id must be a lower-case organisation UUID');
+        if (!isPlainHttpsUrl(r.returnUrl) || !isPlainHttpsUrl(r.cancelUrl))
+            throw new TypeError('return and cancel addresses must be https');
+        if (typeof r.requestId !== 'string' || !REQUEST_ID.test(r.requestId))
+            throw new TypeError('invalid request id');
+        const body = JSON.stringify({
+            plan_id: r.planId,
+            custom_id: r.customId,
+            application_context: {
+                user_action: 'SUBSCRIBE_NOW', shipping_preference: 'NO_SHIPPING', return_url: r.returnUrl, cancel_url: r.cancelUrl,
+            },
+        });
+        const url = `${this.apiBase}/v1/billing/subscriptions`;
+        for (let attempt = 0; attempt < 2; attempt++) {
+            const token = await this.accessToken();
+            const response = await this.call(url, {
+                method: 'POST',
+                headers: {
+                    authorization: `Bearer ${token}`, accept: 'application/json', 'content-type': 'application/json',
+                    'paypal-request-id': r.requestId, prefer: 'return=representation',
+                },
+                body,
+            });
+            if (response.status === 401 && attempt === 0) {
+                this.dropToken(token);
+                continue;
+            }
+            if (response.status >= 400 && response.status < 500 && response.status !== 401 && response.status !== 429)
+                throw new PayPalRequestRefusedError();
+            if (!response.ok)
+                throw new ProviderUnavailableError('paypal_api_failed');
+            const created = jsonObject(await readCapped(response, this.maxBodyBytes));
+            const id = created?.['id'];
+            if (typeof id !== 'string' || !PAYPAL_SUBSCRIPTION_ID.test(id))
+                throw new ProviderUnavailableError('paypal_api_failed');
+            const links = created?.['links'];
+            const approve = Array.isArray(links)
+                ? links.find((l) => l !== null && typeof l === 'object' && l['rel'] === 'approve')
+                : undefined;
+            const href = approve ? approve['href'] : undefined;
+            if (!isPlainHttpsUrl(href) || new URL(href).hostname !== APPROVE_HOSTS[this.apiBase] || new URL(href).port !== '') {
+                throw new ProviderUnavailableError('paypal_api_failed');
+            }
+            return { id, approveUrl: href };
         }
         throw new ProviderUnavailableError('paypal_api_failed');
     }

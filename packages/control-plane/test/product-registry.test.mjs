@@ -248,9 +248,9 @@ test('every product is a grant application: legacy ids for the legacy three, can
     assert.equal(app.callbackPath, oidcCallbackPath(appId));
     assert.equal(oidcLogoutPath(appId), `/auth/titan/${appId}/logout`);
     if (def.legacyId !== null) continue;
-    // Canonical applications grant session:open plus exactly the domain capabilities the registry declares.
+    // Canonical applications grant session:open and session:continue plus exactly the domain capabilities the registry declares.
     const declared = def.capabilities.filter((c) => !REQUIRED_CAPABILITIES.includes(c));
-    assert.deepEqual([...app.defaultActions.owner].sort(), ['session:open', ...declared].sort(), def.id);
+    assert.deepEqual([...app.defaultActions.owner].sort(), ['session:open', 'session:continue', ...declared].sort(), def.id);
     assert.deepEqual([...app.defaultActions.learner], [], def.id);
   }
   assert.equal(getGrantApplication('sorted'), undefined, 'a canonical id of a legacy product is not an application id');

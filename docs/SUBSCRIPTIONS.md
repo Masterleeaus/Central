@@ -173,16 +173,22 @@ every key.
 
 | Product (application id) | Keys | Granted by |
 | --- | --- | --- |
-| Sorted (`field`) | `session:open`, `clients:read`, `jobs:read`, `visits:read`, `team:read` | `sorted_*` |
-| Supercharged (`desk`) | `session:open`, `communications:read`, `agents:read` | `supercharged_*` |
-| LMS, repository Skilled (`academy`) | `session:open`, `courses:read`, `learners:read`, `certificates:read` | `skilled_course` |
-| Scheduled, Synced, Solo | none yet. No application id, so no entitlement row | none |
+| Sorted (`field`) | `session:open`, `session:continue`, `clients:read`, `jobs:read`, `visits:read`, `team:read` | `sorted_*` |
+| Supercharged (`desk`) | `session:open`, `session:continue`, `communications:read`, `agents:read` | `supercharged_*` |
+| LMS, repository Skilled (`academy`) | `session:open`, `session:continue`, `courses:read`, `learners:read`, `certificates:read` | `skilled_course` |
+| Scheduled (`scheduled`) | `session:open`, `session:continue`, `bookings:read` | `scheduled_*` |
+| Synced (`synced`) | `session:open`, `session:continue` | `synced_*` |
+| Solo (`solo`) | `session:open`, `session:continue` | `solo_*` |
+
+`session:continue` is checked on every protected request by `apps/control-api/src/session-security.mjs`. Every plan
+that grants `session:open` also grants it, and every role that may open a session may continue it (2026-12-13).
+Scheduled, Synced and Solo plans write their entitlement rows only for the apps listed in
+`TITAN_BILLING_CANONICAL_GRANTS` (PRs #200 and #201).
 
 Default deny: a product with no active or trialing entitlement, an expired one, or one whose plan does not grant the
 key is refused (`entitlement_missing`, `entitlement_expired` or `feature_denied`).
 
-**TO DECIDE**: the entitlement keys and application ids for Scheduled (`bookings:read` is its declared capability),
-Synced and Solo. Price ids map to catalogue ids in the adapter, never the other way round.
+Price ids map to catalogue ids in the adapter, never the other way round.
 
 ## Smart Task limits
 
@@ -222,8 +228,8 @@ back to `free` and never stops the plugin itself.
 
 **Prices:** the owner's decision of 2026-12-13 (Light, Standard and Heavy for each, "Plans and prices" above) replaces the
 single prices of 2026-11-18 (Assistant A$29, Agent Team A$99; the same amounts are now the Standard levels). Central keeps the prices
-as display data only. Billing provider: PayPal (owner decision, 2026-12-13). Checkout and the dashboard upgrade button are
-in the plugin and the website repos.
+as display data only. Billing provider: PayPal (owner decision, 2026-12-13). Central starts a Front Desk checkout
+(`POST /api/tzfd/checkout`, below); the button that calls it is in the plugin repository.
 
 **Wired** (off unless `TITAN_FRONT_DESK_BILLING_ENABLED=1`, which needs `TITAN_BILLING_PROVIDER=paypal`):
 
@@ -241,7 +247,8 @@ in the plugin and the website repos.
   as `read_check`). Even without that step the route reports `free` once `plan_level_until` has passed.
 - Database: migration 0044 adds the role `titan_front_desk_billing` (UPDATE of `plan_level` and `plan_level_until`
   only, the scoped organisation's live sites only, no secret hashes). The pairing role still cannot change the level.
-- Response contract `tzfd-entitlements/1` is unchanged.
+- The plugin reads the level with `tzfd-entitlements/2` (signed, expires within 300 s and never after the paid end) or,
+  until it moves to `/2`, the unchanged `tzfd-entitlements/1` ([FRONT_DESK_PAIRING.md](integration/FRONT_DESK_PAIRING.md)).
 
 **Binding (default, reversible):** one Front Desk subscription covers every site paired to the organisation in its
 PayPal `custom_id`, including sites paired later. Chosen for the build on 2026-12-13, not an owner decision. Changing to
@@ -250,11 +257,64 @@ one subscription per site needs checkout to name the site and a site column on t
 **Left:**
 
 1. Owner question: one subscription per site, or one per organisation for all its sites (built as the latter).
-2. The usage level (Light, Standard, Heavy) is not in `tzfd-entitlements/1`, which returns `plan_level` only. Telling the
+2. The usage level (Light, Standard, Heavy) is not in `tzfd-entitlements/1` or `/2`, which return `plan_level` only. Telling the
    plugin or the hosted AI service the usage level needs a contract change agreed with the Front Desk repository.
 3. A subscription that changes from a Front Desk plan to a non-Front-Desk plan keeps its last Front Desk grant until
    that grant's end. PayPal plan changes within one subscription are not expected.
 4. Not yet run against PayPal sandbox or staging.
+
+## Front Desk checkout (issue #157)
+
+`POST /api/tzfd/checkout`, contract `tzfd-checkout/1` (`front-desk-pairing.mjs`, mounted by `front-desk-pairing-mount.mjs`).
+Off unless `TITAN_FRONT_DESK_CHECKOUT_ENABLED=1`. With it on, startup also needs `TITAN_FRONT_DESK_PAIRING_ENABLED=1`,
+`TITAN_BILLING_PROVIDER=paypal` with every PayPal setting, `TITAN_FRONT_DESK_BILLING_ENABLED=1` (without it a paid plan
+would never reach the site), at least one `frontdesk_*` plan in `TITAN_PAYPAL_PLAN_MAP` with each mapped from exactly one
+PayPal plan, and a valid `TITAN_FRONT_DESK_SITE_URLS_FILE`. Startup names every missing item.
+
+Request: the same headers as the entitlements read (`Authorization: Bearer <site secret>`, `X-TZFD-Contract:
+tzfd-checkout/1`, `X-TZFD-Site`, `X-TZFD-Timestamp`, `X-TZFD-Nonce`) and `Content-Type: application/json`, with exactly
+`{"contract":"tzfd-checkout/1","site":"<site id>","nonce":"<the header nonce>","plan":"frontdesk_assistant_standard"}`.
+
+What Central does:
+
+1. Checks the site is paired (`active`) and the secret matches, then records the nonce, so a replay never reaches PayPal.
+2. Maps the plan through `TITAN_PAYPAL_PLAN_MAP`. A plan that is not a mapped `frontdesk_*` plan is refused.
+3. Refuses the level the site already has, and a lower level while a higher one is running (no second subscription,
+   no double charge). Moving from Assistant to Agent Team is allowed; cancelling the Assistant subscription in PayPal is
+   then the customer's step (the higher level wins meanwhile).
+4. Calls PayPal `POST /v1/billing/subscriptions` with `custom_id` = the site's company id, `PayPal-Request-Id` derived
+   from the site and nonce, and return and cancel addresses on the site's own registered WordPress address:
+   `<address>/wp-admin/admin.php?page=tzsem-ai-services&tzsem_checkout=return` (or `=cancel`).
+5. Returns only the approve link, signed like the entitlements reply:
+   `{"contract":"tzfd-checkout/1","site":...,"nonce":...,"issued_at":...,"expires_at":...,"approve_url":"https://www.paypal.com/..."}`.
+
+The return to the site proves nothing. `plan_level` changes only when the verified PayPal webhook for that subscription
+arrives (`BILLING.SUBSCRIPTION.ACTIVATED`), through the Front Desk plan level writer above. Logs carry the outcome and the
+plan id, never the approve link, PayPal ids, the secret or the nonce.
+
+| Status | Meaning |
+| --- | --- |
+| 200 | Signed reply with `approve_url` (`https://www.paypal.com/...`, or `www.sandbox.paypal.com` with the sandbox API). |
+| 400 | Bad headers, body or fields; `plan_not_available` for a plan that is not mapped. |
+| 401 | Missing or wrong secret, site revoked or not paired yet. |
+| 405, 413, 415, 429 | Wrong method, body over 4096 bytes, not JSON, rate limit. |
+| 409 | `replayed` nonce, `plan_already_active`, `higher_plan_active` (both with the current `plan_level`). |
+| 502 | `checkout_refused`: PayPal refused the request (for example an inactive plan). |
+| 503 | `payment_provider` (PayPal unreachable or a bad answer, `retry-after: 60`), `site_url_not_registered`. |
+
+Site addresses: `node tools/front-desk-sites/cli.mjs set-site-url --site <id> --company <UUID> --site-url https://...`
+(or `--site-url` on `provision`) writes `TITAN_FRONT_DESK_SITE_URLS_FILE`. They are kept in a file rather than a
+database column so this needs no migration; a column on `front_desk_sites` is the later home if the owner wants it.
+
+Tests: `apps/control-api/test/front-desk-entitlements-checkout.test.mjs` (plan not in the map, replayed nonce, revoked
+or unpaired site, PayPal outage 503 and refusal 502, already on the plan, lower while higher, upgrade allowed, no
+address, nothing granted by the checkout itself), `front-desk-checkout-mount.test.mjs` (startup checks, end to end with a
+fake PayPal), `packages/control-plane/test/paypal-create-subscription.test.mjs` (request body, input checks before any
+call, 401 retry, approve link host).
+
+Left: the plugin's button and return screen (Front Desk repository); a PayPal sandbox run; renewal, cancel and plan
+change from inside the plugin (PayPal's own subscription pages for now); one subscription per site instead of per
+company (owner question above).
 
 ## Webhook verification
 
@@ -340,7 +400,8 @@ Settings (startup stops with a message naming any that are missing or invalid):
 PayPal dashboard (developer.paypal.com, the live or sandbox app):
 
 1. Create the subscription plans, and put each plan id into `TITAN_PAYPAL_PLAN_MAP`.
-2. Make checkout set the subscription's `custom_id` to the organisation id.
+2. Checkout sets the subscription's `custom_id` to the organisation id. For Front Desk, Central's checkout route does
+   this ("Front Desk checkout" above); other apps still need their own checkout.
 3. Add a webhook pointing at `https://titanzero.pro/billing/paypal/webhook` for `BILLING.SUBSCRIPTION.ACTIVATED`,
    `BILLING.SUBSCRIPTION.UPDATED`, `BILLING.SUBSCRIPTION.RE-ACTIVATED`, `BILLING.SUBSCRIPTION.SUSPENDED`,
    `BILLING.SUBSCRIPTION.CANCELLED`, `BILLING.SUBSCRIPTION.EXPIRED`, `BILLING.SUBSCRIPTION.PAYMENT.FAILED` and
@@ -446,8 +507,8 @@ The TypeScript ledger has not been run against a real database; it has only the 
 2. Cancellation: access to the paid period end, or revoke at once. The code does the former when `accessEndsAt` is given.
 3. Reactivation: `cancelled` to `active` is allowed (before access ends). Confirm.
 4. Trial length, conversion, and whether a trial can be refunded.
-5. Plans and prices: decided 2026-12-13 ("Plans and prices"). Still open: the entitlement keys and application ids for
-   Scheduled, Synced and Solo beyond `session:open` (and `bookings:read`); how Skilled's per-course price is sold; add-ons (none decided). Unlimited AI fair use is
+5. Plans and prices: decided 2026-12-13 ("Plans and prices"). Still open: any further keys for Scheduled, Synced and
+   Solo once those products check more than the keys above; how Skilled's per-course price is sold; add-ons (none decided). Unlimited AI fair use is
    counted per app (owner decision 2026-12-13); what happens at the line (refuse, as built, or warn) is open.
 6. More than one subscription in one organisation covering the same application. The model has one entitlement row per
    organisation and application, so the last applied subscription wins for that application. Decide whether this is allowed.

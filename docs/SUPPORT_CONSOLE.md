@@ -65,9 +65,17 @@ Those attempts are written to the structured log only (`support_lookup_unmatched
   `unavailable` with reason `not_integrated`, `not_configured`, `product_unreachable`, `timeout` or `invalid_response`.
   Product responses are reduced to a status, a checked-at time and, when the status is not `ok`, a reason code from the
   probe list. No other product field is kept.
-- `products[].provisioning` and `sources.productProvisioning`: always `unavailable` (`not_integrated`) in this round.
-- `degraded`: true whenever any product section is not live. Central data is still returned in full.
-- There is no cache of Central or product status in this round, so no field is labelled cached.
+- `products[].provisioning` and `sources.productProvisioning`: Central's recorded onboarding status (issue #41),
+  marked `freshness: "cached"` and `source: "central"`, so it is never mistaken for a live product answer. It is read
+  through `OnboardingService.progressForOrganisationId` as `titan_trusted_reader` (migration 0017 already grants the read;
+  migration 0046 adds no grant). Per product, `state` is `no_onboarding`, `not_selected`, `pending`, `provisioned` or
+  `failed`, with `failureCode` (`not_authorised`, `conflict`, `account_link_review`, `provisioning_unavailable`),
+  `attempts`, `accountLinkRequired`, `rolledBack` and `onboardingState`. Owner subject, company name, digests,
+  idempotency key and grant ids are never returned. If the record cannot be read (error, 1500 ms timeout, or a row for
+  another organisation), provisioning is `unavailable` with reason `onboarding_unavailable`, `timeout` or
+  `invalid_record`, and the rest of the view is unchanged.
+- `degraded`: true whenever product health is not live or provisioning is unavailable. Cached provisioning does not
+  degrade the view. Central data is still returned in full.
 
 Product outages never block the grant, authority or audit checks, which run before the product calls.
 
@@ -106,8 +114,10 @@ Verified against PostgreSQL 16 (see the issue #39 report).
 
 ## Not in this round
 
-- Provisioning progress from the products (depends on #29 and the product APIs).
+- Provisioning progress reported live by the products themselves (depends on #29 and the product APIs). The view shows
+  Central's own recorded onboarding status instead, marked cached.
 - Product-side health and version endpoints. The probe paths are DRAFT until each product repository serves them; until
   then a probed product shows `down` (`http_status` or `network_error`).
-- Any write path beyond audit records, and any exceptional-action permission (the issue asks for a separate
-  permission and confirmation; none is designed here).
+- Any write path beyond audit records, and any exceptional-action permission. Owner review, decided 2026-12-13:
+  support staff can only look. Changes happen on the company admin page (`/central/admin`) or by the operator
+  (`/v1/admin/`, `/v1/onboarding/.../rollback`), so no separate support write permission is built.

@@ -292,11 +292,6 @@
       "summary": "The canonical Scheduled product id and source are not yet confirmed."
     },
     {
-      "id": "adr-003-superseded",
-      "owner": "owner review",
-      "summary": "ADR-003 is internally mixed: its first clause targets one shared database, while docs/UPSTREAM.md and deploy/env.example cite ADR-003 for separate databases. ADR-009 requires one physical database. deploy/env.example still says separate titan_central database. A reviewed superseding decision is needed; this contract does not edit ADR-003."
-    },
-    {
       "id": "scheduled-entitlement-check",
       "owner": "reconcile PR #46 and PR #49, then run database/migrations/0013 against native PostgreSQL",
       "summary": "database/migrations/0001 rejects scheduled in the entitlement, company-link and user-link CHECK constraints. Forward migration 0013 adds it, but it is not yet tested against native PostgreSQL."
@@ -315,6 +310,13 @@
       "id": "native-postgres-acceptance",
       "owner": "run in CI or staging against native PostgreSQL",
       "summary": "On 2026-12-11 the canonical chain (13 migrations) and the legacy chain (34 files, 0029 retired) applied on a scratch native PostgreSQL 16 cluster after the CI role prerequisite was created, with a clean re-run applying nothing. No five-product clean-install or cross-product journey suite has been run; those suites live in product repositories or are still to be written."
+    }
+  ],
+  "resolved_blockers": [
+    {
+      "id": "adr-003-superseded",
+      "resolved_on": "2026-12-13",
+      "resolution": "ADR-010 (TITAN_ARCHITECTURE_DECISIONS.md) records the owner decision of 13 December 2026: Logto has its own database; Central and every app share one database with separate roles. ADR-003 is marked superseded, and docs/UPSTREAM.md, deploy/env.example and deploy/GO_LIVE.md no longer describe a separate titan_central database."
     }
   ]
 }

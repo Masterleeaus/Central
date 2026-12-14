@@ -1,7 +1,13 @@
 /** Front Desk pairing route and per-site entitlement endpoint (issue #189, contract central-pairing/1).
  * POST /api/tzfd/pair binds a provisioned site to a company with a single-use pairing code. It never returns a secret.
- * The operator provisions the per-site secret first (provisionSiteSecret). GET /api/tzfd/entitlements returns the plan
- * level of one site, authenticated with that secret. A successful pairing returns the eight signed fields
+ * The operator provisions the per-site secret first (provisionSiteSecret, run by tools/front-desk-sites/cli.mjs).
+ * GET /api/tzfd/entitlements returns the plan level of one site, authenticated with that secret: contract
+ * tzfd-entitlements/2 (signed, with issued_at and expires_at, issue #156) or, for a plugin that still asks for it,
+ * tzfd-entitlements/1 (unsigned, unchanged). The plugin picks the contract with X-TZFD-Contract.
+ * POST /api/tzfd/checkout (contract tzfd-checkout/1, issue #157) is handled only when a checkout is configured
+ * (TITAN_FRONT_DESK_CHECKOUT_ENABLED=1, front-desk-pairing-mount.mjs). It returns a PayPal approve link and grants
+ * nothing: plan_level changes only from the verified PayPal webhook.
+ * A successful pairing returns the eight signed fields
  * (central-pairing/1) with X-TZFD-Timestamp, X-TZFD-Nonce and X-TZFD-Signature (front-desk-signature.mjs).
  * Signing needs config: operations (a non-empty list) and secretForSite(siteId). Without both, pairing is refused
  * before any code is consumed (fail closed).
@@ -10,13 +16,21 @@
 import {createHash,randomBytes,timingSafeEqual} from 'node:crypto';
 import {createRateLimiter} from './rate-limit.mjs';
 import {isCompanyUuid,isSiteId,planSiteBinding} from './front-desk-company-mapping.mjs';
-import {MAX_LIFETIME_SECONDS,signFrontDeskPairingResponse} from './front-desk-signature.mjs';
-import {effectiveSitePlanLevel} from './front-desk-plan-levels.mjs';
+import {MAX_LIFETIME_SECONDS,signFrontDeskPairingResponse,signFrontDeskEntitlementsResponse,signFrontDeskCheckoutResponse,
+ ENTITLEMENTS_CONTRACT_V1,ENTITLEMENTS_CONTRACT_V2,ENTITLEMENTS_LIFETIME_SECONDS,CHECKOUT_CONTRACT} from './front-desk-signature.mjs';
+import {effectiveSitePlanLevel,FRONT_DESK_LEVEL_ORDER} from './front-desk-plan-levels.mjs';
 
 export const PAIR_PATH='/api/tzfd/pair';
 export const ENTITLEMENTS_PATH='/api/tzfd/entitlements';
+export const CHECKOUT_PATH='/api/tzfd/checkout';
 const PAIR_CONTRACT='central-pairing/1';
-const ENTITLEMENTS_CONTRACT='tzfd-entitlements/1';
+const ENTITLEMENT_CONTRACTS=[ENTITLEMENTS_CONTRACT_V1,ENTITLEMENTS_CONTRACT_V2];
+/** WordPress screen the payer comes back to: the plugin's AI Services page (TZSEM_AI_Services_Page::SLUG). */
+export const CHECKOUT_RETURN_PATH='/wp-admin/admin.php?page=tzsem-ai-services';
+const CHECKOUT_PLAN_RE=/^frontdesk_[a-z0-9_]{1,54}$/;
+/** The PayPal webhook reads custom_id with this pattern (paypal-billing-adapter.ts), so checkout refuses any other id. */
+const WEBHOOK_ORGANISATION_RE=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+const CHECKOUT_REPLY_LIFETIME_SECONDS=300;
 /** Plan levels the entitlement endpoint returns (migration 0031). Paid levels come from the Front Desk plans in the
  * plan catalogue (frontDeskPlanLevelForSnapshot), written by the billing route when TITAN_FRONT_DESK_BILLING_ENABLED=1
  * (front-desk-plan-levels.mjs, docs/SUBSCRIPTIONS.md). */
@@ -76,9 +90,10 @@ async function readBody(req,limit){
  * treated as untrusted input. A site id made only of dots (".", "..") is refused: it is a path-like value, not a site. */
 const isStrictSiteHeader=value=>isSiteId(value)&&!/^\.+$/.test(value);
 
-/** Freshness and header checks shared by both routes. Returns an error reason or null. */
-function checkSignedHeaders(req,contract,now){
- if(header(req,'x-tzfd-contract')!==contract)return 'unsupported_contract';
+/** Freshness and header checks shared by the routes. contracts: the accepted X-TZFD-Contract values. Returns an error
+ * reason or null. */
+function checkSignedHeaders(req,contracts,now){
+ if(!contracts.includes(header(req,'x-tzfd-contract')))return 'unsupported_contract';
  if(!isStrictSiteHeader(header(req,'x-tzfd-site')))return 'invalid_site';
  const timestamp=header(req,'x-tzfd-timestamp');
  if(!TIMESTAMP_RE.test(timestamp??'')||Math.abs(Number(timestamp)*1000-now)>FRESHNESS_MS)return 'stale_request';
@@ -96,8 +111,14 @@ function checkSignedHeaders(req,contract,now){
  *  recordNonce(key, expiresAtMs) -> boolean  (true only the first time the key is seen)
  * planLevels (optional, TITAN_FRONT_DESK_BILLING_ENABLED=1): refresh({organisationId, siteId, nowMs}) -> level. The
  * entitlement read recomputes the company's level from its Front Desk subscriptions, so a lapsed subscription with no
- * billing event returns the site to 'free'. Without it, or if it fails, a stored level past plan_level_until reads 'free'. */
-export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now(),logger=()=>{},signing:signingConfig,planLevels,
+ * billing event returns the site to 'free'. Without it, or if it fails, a stored level past plan_level_until reads 'free'.
+ * checkout (optional, TITAN_FRONT_DESK_CHECKOUT_ENABLED=1; without it POST /api/tzfd/checkout is not handled):
+ *  paypalPlanFor(planId) -> PayPal plan id | null   (the one PayPal plan mapped to this frontdesk_* plan)
+ *  levelOfPlan(planId) -> 'assistant' | 'agent_team' | null
+ *  siteUrlFor(siteId) -> 'https://...' (the site's registered WordPress address, no trailing slash) | null
+ *  createSubscription({planId, customId, returnUrl, cancelUrl, requestId}) -> {approveUrl}
+ *     throws on failure; an error named PayPalRequestRefusedError is a refusal, anything else an outage. */
+export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now(),logger=()=>{},signing:signingConfig,planLevels,checkout,
  ipLimit={limit:20,windowMs:60_000},siteLimit={limit:60,windowMs:60_000}}={}){
  if(!store||typeof store.findPairingCode!=='function'||typeof store.completePairing!=='function'||
     typeof store.findSite!=='function'||typeof store.recordNonce!=='function')throw new TypeError('front desk store required');
@@ -105,12 +126,14 @@ export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now
  if(!endpoint||endpoint.protocol!=='https:'||endpoint.username||endpoint.password||endpoint.search||endpoint.hash)
   throw new TypeError('https feature endpoint required');
  const signing=signingFrom(signingConfig);
+ if(checkout!==undefined&&!['paypalPlanFor','levelOfPlan','siteUrlFor','createSubscription'].every(k=>typeof checkout?.[k]==='function'))
+  throw new TypeError('front desk checkout needs paypalPlanFor, levelOfPlan, siteUrlFor and createSubscription');
  const ipRate=createRateLimiter({...ipLimit,clock});
  const siteRate=createRateLimiter({...siteLimit,clock});
 
  async function pair(req,res,now){
   const site=header(req,'x-tzfd-site');
-  const reason=checkSignedHeaders(req,PAIR_CONTRACT,now);
+  const reason=checkSignedHeaders(req,[PAIR_CONTRACT],now);
   if(reason){respond(res,400,{error:'invalid_request',reason});return;}
   if(!/^application\/json\b/.test(header(req,'content-type')??'')){respond(res,415,{error:'invalid_request',reason:'content_type'});return;}
   let body;
@@ -175,47 +198,153 @@ export function createFrontDeskHandler({store,featureEndpoint,clock=()=>Date.now
   sendSigned(res,signed);
  }
 
- async function entitlements(req,res,now){
-  const site=header(req,'x-tzfd-site');
-  const reason=checkSignedHeaders(req,ENTITLEMENTS_CONTRACT,now);
-  if(reason){respond(res,400,{error:'invalid_request',reason});return;}
-  if(!ipRate.take(req.socket?.remoteAddress??'unknown').allowed){
-   respond(res,429,{error:'rate_limited'},{'retry-after':'60'});return;
-  }
+ /** Bearer check shared by entitlements and checkout. Returns {row, secret} for an active site whose stored hash matches,
+  * or null after answering 401. */
+ async function authenticate(req,res,site){
   const match=BEARER_RE.exec(header(req,'authorization')??'');
   const row=await store.findSite(site);
-  const unauthenticated=()=>respond(res,401,{error:'unauthenticated'});
-  if(!match||!row||row.status!=='active'||typeof row.secretSha256!=='string'){unauthenticated();return;}
-  const given=sha256Buffer(match[1]);
-  if(!timingSafeEqual(given,Buffer.from(row.secretSha256,'hex'))){unauthenticated();return;}
-  // The per-site limit counts only authenticated requests for this site.
-  if(!siteRate.take(site).allowed){respond(res,429,{error:'rate_limited'},{'retry-after':'60'});return;}
-  if(!(await store.recordNonce(`${site}|${header(req,'x-tzfd-nonce')}`,now+FRESHNESS_MS))){
-   respond(res,409,{error:'replayed'});return;
+  if(!match||!row||row.status!=='active'||typeof row.secretSha256!=='string'||!/^[0-9a-f]{64}$/.test(row.secretSha256)){
+   respond(res,401,{error:'unauthenticated'});return null;
   }
-  if(!PLAN_LEVELS.includes(row.planLevel)){respond(res,503,{error:'entitlement_unavailable'});return;}
+  if(!timingSafeEqual(sha256Buffer(match[1]),Buffer.from(row.secretSha256,'hex'))){respond(res,401,{error:'unauthenticated'});return null;}
+  return {row,secret:match[1]};
+ }
+
+ /** The site's level now: the stored level (free once plan_level_until has passed), recomputed from the company's
+  * Front Desk subscriptions when planLevels is configured. Returns {level, row} with the row read after any refresh. */
+ async function currentLevel(row,site,now,{reread=false}={}){
   let level=effectiveSitePlanLevel(row,now);
+  let current=row;
   if(planLevels){
    try{
     const refreshed=await planLevels.refresh({organisationId:row.organisationId,siteId:site,nowMs:now});
-    if(PLAN_LEVELS.includes(refreshed))level=refreshed;
+    if(PLAN_LEVELS.includes(refreshed)){
+     level=refreshed;
+     // The refresh may have moved plan_level_until, so read it again when the caller needs the end.
+     if(reread){const again=await store.findSite(site);if(again&&again.status==='active'&&again.organisationId===row.organisationId)current=again;}
+    }
    }catch{
     try{logger('front_desk_plan_level',{outcome:'refresh_failed'});}catch{/* logging never alters a request */}
    }
   }
-  respond(res,200,{contract:ENTITLEMENTS_CONTRACT,site,plan_level:level},
-   {'x-tzfd-timestamp':String(Math.floor(now/1000))});
+  return {level,row:current};
+ }
+
+ async function entitlements(req,res,now){
+  const site=header(req,'x-tzfd-site');
+  const reason=checkSignedHeaders(req,ENTITLEMENT_CONTRACTS,now);
+  if(reason){respond(res,400,{error:'invalid_request',reason});return;}
+  const contract=header(req,'x-tzfd-contract');
+  if(!ipRate.take(req.socket?.remoteAddress??'unknown').allowed){
+   respond(res,429,{error:'rate_limited'},{'retry-after':'60'});return;
+  }
+  const auth=await authenticate(req,res,site);
+  if(!auth)return;
+  const {row}=auth;
+  // The per-site limit counts only authenticated requests for this site.
+  if(!siteRate.take(site).allowed){respond(res,429,{error:'rate_limited'},{'retry-after':'60'});return;}
+  const nonce=header(req,'x-tzfd-nonce');
+  if(!(await store.recordNonce(`${site}|${nonce}`,now+FRESHNESS_MS))){
+   respond(res,409,{error:'replayed'});return;
+  }
+  if(!PLAN_LEVELS.includes(row.planLevel)){respond(res,503,{error:'entitlement_unavailable'});return;}
+  const v2=contract===ENTITLEMENTS_CONTRACT_V2;
+  const {level:found,row:latest}=await currentLevel(row,site,now,{reread:v2});
+  if(!v2){
+   // tzfd-entitlements/1, unchanged for plugins that still ask for it: unsigned, no expiry.
+   respond(res,200,{contract:ENTITLEMENTS_CONTRACT_V1,site,plan_level:found},
+    {'x-tzfd-timestamp':String(Math.floor(now/1000))});
+   return;
+  }
+  const issuedAt=Math.floor(now/1000);
+  let level=found;
+  let expiresAt=issuedAt+ENTITLEMENTS_LIFETIME_SECONDS;
+  // A paid level is never reported past its end: the reply expires at plan_level_until if that comes first.
+  const until=latest.planLevel===level?latest.planLevelUntil:null;
+  if(level!=='free'&&Number.isFinite(until)){
+   const end=Math.floor(until/1000);
+   if(end<=issuedAt)level='free';
+   else expiresAt=Math.min(expiresAt,end);
+  }
+  let reply;
+  try{
+   reply=signFrontDeskEntitlementsResponse({secret:auth.secret,fields:{contract:ENTITLEMENTS_CONTRACT_V2,site,plan_level:level,
+    nonce,issued_at:issuedAt,expires_at:expiresAt}});
+  }catch{respond(res,503,{error:'entitlement_unavailable'});return;}
+  sendSigned(res,reply);
+ }
+
+ async function startCheckout(req,res,now){
+  const site=header(req,'x-tzfd-site');
+  const reason=checkSignedHeaders(req,[CHECKOUT_CONTRACT],now);
+  if(reason){respond(res,400,{error:'invalid_request',reason});return;}
+  if(!/^application\/json\b/.test(header(req,'content-type')??'')){respond(res,415,{error:'invalid_request',reason:'content_type'});return;}
+  const auth=await authenticate(req,res,site);
+  if(!auth)return;
+  const {row}=auth;
+  if(!siteRate.take(site).allowed){respond(res,429,{error:'rate_limited'},{'retry-after':'60'});return;}
+  let body;
+  try{body=JSON.parse(await readBody(req,MAX_BODY_BYTES));}
+  catch(error){
+   if(error?.code==='body_too_large'){respond(res,413,{error:'invalid_request',reason:'body_too_large'});return;}
+   respond(res,400,{error:'invalid_request',reason:'malformed_body'});return;
+  }
+  const nonce=header(req,'x-tzfd-nonce');
+  const keys=body&&typeof body==='object'&&!Array.isArray(body)?Object.keys(body).sort():[];
+  if(keys.join(',')!=='contract,nonce,plan,site'||body.contract!==CHECKOUT_CONTRACT||body.site!==site||body.nonce!==nonce||
+     typeof body.plan!=='string'||!CHECKOUT_PLAN_RE.test(body.plan)){
+   respond(res,400,{error:'invalid_request',reason:'fields'});return;
+  }
+  const log=(outcome,extra={})=>{try{logger('front_desk_checkout',{outcome,plan:body.plan,...extra});}catch{/* never alters a request */}};
+  const wanted=checkout.levelOfPlan(body.plan);
+  const paypalPlan=checkout.paypalPlanFor(body.plan);
+  if(!['assistant','agent_team'].includes(wanted)||typeof paypalPlan!=='string'){
+   log('refused',{reason:'plan_not_available'});respond(res,400,{error:'plan_not_available'});return;
+  }
+  // Recorded before anything else is done, so a replayed request never reaches PayPal.
+  if(!(await store.recordNonce(`${site}|${nonce}`,now+FRESHNESS_MS))){respond(res,409,{error:'replayed'});return;}
+  const {level:current}=await currentLevel(row,site,now);
+  const rank=l=>FRONT_DESK_LEVEL_ORDER.indexOf(l);
+  if(rank(wanted)===rank(current)){log('refused',{reason:'plan_already_active'});respond(res,409,{error:'plan_already_active',plan_level:current});return;}
+  if(rank(wanted)<rank(current)){log('refused',{reason:'higher_plan_active'});respond(res,409,{error:'higher_plan_active',plan_level:current});return;}
+  if(!WEBHOOK_ORGANISATION_RE.test(row.organisationId)){log('refused',{reason:'organisation_id'});respond(res,503,{error:'unavailable',reason:'organisation_id'});return;}
+  let siteUrl;
+  try{siteUrl=await checkout.siteUrlFor(site);}catch{siteUrl=null;}
+  if(typeof siteUrl!=='string'||!/^https:\/\//.test(siteUrl)){
+   log('refused',{reason:'site_url_not_registered'});respond(res,503,{error:'unavailable',reason:'site_url_not_registered'});return;
+  }
+  const back=`${siteUrl}${CHECKOUT_RETURN_PATH}`;
+  let created;
+  try{
+   created=await checkout.createSubscription({planId:paypalPlan,customId:row.organisationId,
+    returnUrl:`${back}&tzsem_checkout=return`,cancelUrl:`${back}&tzsem_checkout=cancel`,requestId:sha256(`tzfd-checkout|${site}|${nonce}`)});
+  }catch(error){
+   if(error?.name==='PayPalRequestRefusedError'){log('refused',{reason:'provider_refused'});respond(res,502,{error:'checkout_refused'});return;}
+   log('unavailable');respond(res,503,{error:'unavailable',reason:'payment_provider'},{'retry-after':'60'});return;
+  }
+  const issuedAt=Math.floor(now/1000);
+  let reply;
+  try{
+   reply=signFrontDeskCheckoutResponse({secret:auth.secret,fields:{contract:CHECKOUT_CONTRACT,site,nonce,issued_at:issuedAt,
+    expires_at:issuedAt+CHECKOUT_REPLY_LIFETIME_SECONDS,approve_url:created?.approveUrl}});
+  }catch{log('unavailable',{reason:'approve_link'});respond(res,503,{error:'unavailable',reason:'payment_provider'},{'retry-after':'60'});return;}
+  // The approve link and PayPal's ids are never logged. A return to the site proves nothing: the level changes only
+  // when the verified PayPal webhook arrives.
+  log('started');
+  sendSigned(res,reply);
  }
 
  return async(req,res)=>{
   const path=req.url?.split('?')[0];
-  if(path!==PAIR_PATH&&path!==ENTITLEMENTS_PATH)return false;
+  if(path!==PAIR_PATH&&path!==ENTITLEMENTS_PATH&&!(checkout&&path===CHECKOUT_PATH))return false;
   const now=clock();
   if(!ipRate.take(req.socket?.remoteAddress??'unknown').allowed){respond(res,429,{error:'rate_limited'},{'retry-after':'60'});return true;}
-  const wanted=path===PAIR_PATH?'POST':'GET';
+  const wanted=path===ENTITLEMENTS_PATH?'GET':'POST';
   if(req.method!==wanted){respond(res,405,{error:'method_not_allowed'},{allow:wanted});return true;}
   try{
-   if(path===PAIR_PATH)await pair(req,res,now);else await entitlements(req,res,now);
+   if(path===PAIR_PATH)await pair(req,res,now);
+   else if(path===ENTITLEMENTS_PATH)await entitlements(req,res,now);
+   else await startCheckout(req,res,now);
   }catch{
    if(!res.headersSent)respond(res,503,{error:'unavailable'});
    try{logger('front_desk_route',{path,outcome:'unavailable'});}catch{/* audit failure does not expose secrets */}

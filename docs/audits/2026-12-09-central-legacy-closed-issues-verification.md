@@ -91,6 +91,23 @@
 - #167 lists 27 legacy issues, but its body does not contain the full list in a form I could parse. I could not reconstruct the exact 27 from the body alone, so I did not claim a full count.
 - #168's Central count was 27 at the first audit and 11 in the later snapshot. The current count is 11 by the query above.
 
+## Closure gate smoke cases (#167)
+
+Summary (2026-12-13): **27 of 27 legacy issues dispositioned; #4 re-closed with evidence; #11 open on its own.**
+
+The issue-close gate (`.github/workflows/issue-task-completion-gate.yml`, job `reopen-incomplete`) has three real
+runs on record. Each was triggered by an issue being closed with unchecked tasks, and each reopened that issue
+automatically (the reopen event is by `github-actions[bot]`, seconds after the close). The job's step "Reopen issues
+with missing or incomplete task lists" ends as failure on purpose after it reopens, so a run's conclusion is
+`failure`. Checked read-only with `gh api repos/Masterleeaus/Central/actions/runs/<id>` and the issue events on
+2026-12-13.
+
+| Run | Issue | Date | Result |
+|---|---|---|---|
+| [43808942587](https://github.com/Masterleeaus/Central/actions/runs/43808942587) | #146 | 2026-11-16 | reopened automatically (closed again later by the owner) |
+| [44194591581](https://github.com/Masterleeaus/Central/actions/runs/44194591581) | #101 | 2026-11-17 | reopened automatically (still open) |
+| [44263241690](https://github.com/Masterleeaus/Central/actions/runs/44263241690) | #151 | 2026-11-18 | reopened automatically (closed again on 2026-12-13) |
+
 ## Claims I could not verify
 
 - Any production or staging deployment of Logto, the proxy rules, or the database migrations.

@@ -1,6 +1,6 @@
 {
   "_about": "Maps each product's entitlement keys to a Central subscription entitlement (issue #104). A key is the action a product checks. A Central entitlement is an application id plus a feature name stored in titan.entitlements.features. Status: mapped = used in code and mapped; pending = owner decision needed, not invented here. Checked by test/product-entitlement-map.test.mjs. Decided in code 2026-12-10.",
-  "planStatus": "Real plans, owner decision 2026-12-13 (docs/SUBSCRIPTIONS.md, src/plan-catalogue.ts). Each mapped key lists the catalogue plans that grant it under plans. Scheduled, Synced and Solo use their canonical id as application id (integration before go-live, 2026-12-13): session:open plus the keys the product registry declares (Scheduled: bookings:read). Front Desk plans grant no entitlement (pending, below).",
+  "planStatus": "Real plans, owner decision 2026-12-13 (docs/SUBSCRIPTIONS.md, src/plan-catalogue.ts). Each mapped key lists the catalogue plans that grant it under plans. Scheduled, Synced and Solo use their canonical id as application id (integration before go-live, 2026-12-13): session:open and session:continue plus the keys the product registry declares (Scheduled: bookings:read). Front Desk plans grant no entitlement (pending, below). session:continue (checked by apps/control-api/src/session-security.mjs on every protected request) is granted by every plan that grants session:open and held by every role that may open a session (issue #104, 2026-12-13).",
   "products": {
     "sorted": {
       "displayName": "Sorted",
@@ -67,9 +67,16 @@
           ]
         },
         "session:continue": {
-          "centralEntitlement": null,
-          "status": "pending",
-          "ownerDecision": "Used in code (apps/control-api/src/session-security.mjs checks it on every session). Not in the registry and not granted by any catalogue plan, so Central would deny it as feature_denied. Owner decision: add it to the registry and plans, or change the check."
+          "centralEntitlement": {
+            "applicationId": "field",
+            "feature": "session:continue"
+          },
+          "status": "mapped",
+          "plans": [
+            "sorted_byo_keys",
+            "sorted_standard_ai",
+            "sorted_unlimited_ai"
+          ]
         }
       }
     },
@@ -114,9 +121,16 @@
           ]
         },
         "session:continue": {
-          "centralEntitlement": null,
-          "status": "pending",
-          "ownerDecision": "Used in code (apps/control-api/src/session-security.mjs checks it on every session). Not in the registry and not granted by any catalogue plan, so Central would deny it as feature_denied. Owner decision: add it to the registry and plans, or change the check."
+          "centralEntitlement": {
+            "applicationId": "desk",
+            "feature": "session:continue"
+          },
+          "status": "mapped",
+          "plans": [
+            "supercharged_byo_keys",
+            "supercharged_standard_ai",
+            "supercharged_unlimited_ai"
+          ]
         }
       }
     },
@@ -165,9 +179,14 @@
           ]
         },
         "session:continue": {
-          "centralEntitlement": null,
-          "status": "pending",
-          "ownerDecision": "Used in code (apps/control-api/src/session-security.mjs checks it on every session). Not in the registry and not granted by any catalogue plan, so Central would deny it as feature_denied. Owner decision: add it to the registry and plans, or change the check."
+          "centralEntitlement": {
+            "applicationId": "academy",
+            "feature": "session:continue"
+          },
+          "status": "mapped",
+          "plans": [
+            "skilled_course"
+          ]
         }
       }
     },
@@ -200,9 +219,16 @@
           ]
         },
         "session:continue": {
-          "centralEntitlement": null,
-          "status": "pending",
-          "ownerDecision": "Used in code (apps/control-api/src/session-security.mjs checks it on every session). Not in the registry and not granted by any catalogue plan, so Central would deny it as feature_denied. Owner decision: add it to the registry and plans, or change the check."
+          "centralEntitlement": {
+            "applicationId": "scheduled",
+            "feature": "session:continue"
+          },
+          "status": "mapped",
+          "plans": [
+            "scheduled_byo_keys",
+            "scheduled_standard_ai",
+            "scheduled_unlimited_ai"
+          ]
         }
       }
     },
@@ -223,9 +249,16 @@
           ]
         },
         "session:continue": {
-          "centralEntitlement": null,
-          "status": "pending",
-          "ownerDecision": "Used in code (apps/control-api/src/session-security.mjs checks it on every session). Not in the registry and not granted by any catalogue plan, so Central would deny it as feature_denied. Owner decision: add it to the registry and plans, or change the check."
+          "centralEntitlement": {
+            "applicationId": "synced",
+            "feature": "session:continue"
+          },
+          "status": "mapped",
+          "plans": [
+            "synced_byo_keys",
+            "synced_standard_ai",
+            "synced_unlimited_ai"
+          ]
         }
       }
     },
@@ -246,9 +279,16 @@
           ]
         },
         "session:continue": {
-          "centralEntitlement": null,
-          "status": "pending",
-          "ownerDecision": "Used in code (apps/control-api/src/session-security.mjs checks it on every session). Not in the registry and not granted by any catalogue plan, so Central would deny it as feature_denied. Owner decision: add it to the registry and plans, or change the check."
+          "centralEntitlement": {
+            "applicationId": "solo",
+            "feature": "session:continue"
+          },
+          "status": "mapped",
+          "plans": [
+            "solo_byo_keys",
+            "solo_standard_ai",
+            "solo_unlimited_ai"
+          ]
         }
       }
     },

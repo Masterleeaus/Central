@@ -91,6 +91,16 @@ export class PostgresOnboardingStore {
             return r.rows[0] && onboarding(r.rows[0]);
         });
     }
+    async findByOrganisation(organisationId) {
+        if (!UUID_TEXT.test(organisationId))
+            throw new Error('organisation id must be a UUID');
+        return this.inRole('titan_trusted_reader', undefined, async (c) => {
+            const r = await c.query(`SELECT ${COLUMNS} FROM titan.onboardings WHERE organisation_id=$1`, [organisationId]);
+            if (r.rows.length > 1)
+                throw new Error('ambiguous onboarding');
+            return r.rows[0] && onboarding(r.rows[0]);
+        });
+    }
     async insert(row, ctx) {
         try {
             await this.inRole('titan_trusted_writer', ctx, (c) => c.query("INSERT INTO titan.onboardings (id, idempotency_key, organisation_id, logto_organisation_id, owner_logto_subject, organisation_name, products, request_digest, state) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,'pending')", [row.id, row.idempotencyKey, row.organisationId, row.logtoOrganisationId, row.ownerLogtoSubject, row.organisationName, [...row.products], row.requestDigest]));

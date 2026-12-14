@@ -2,8 +2,8 @@ import type { ProvisioningCommand, ProvisioningContext } from './provisioning.js
 import type { TrustedActor } from './trusted-provisioning.js';
 export declare const ONBOARDING_STATES: readonly ["pending", "verified", "provisioned", "failed"];
 export type OnboardingState = (typeof ONBOARDING_STATES)[number];
-/** Products an onboarding can select. 'scheduled' is accepted only when the service enables Scheduled. */
-export declare const ONBOARDING_APPLICATIONS: readonly ["desk", "field", "academy", "scheduled"];
+/** Products an onboarding can select. 'scheduled', 'synced' and 'solo' are accepted only when the service enables them. */
+export declare const ONBOARDING_APPLICATIONS: readonly ["desk", "field", "academy", "scheduled", "synced", "solo"];
 export type OnboardingApplication = (typeof ONBOARDING_APPLICATIONS)[number];
 export type CoreFailureCode = 'core_provisioning_failed' | 'product_provisioning_failed';
 /** Structured per-product failure. Free text is never stored. `retryable` is true for every code except not_authorised. */
@@ -85,6 +85,8 @@ export interface OwnerProofVerifier {
 export interface OnboardingStore {
     findByKey(idempotencyKey: string): Promise<OnboardingRow | undefined>;
     findById(id: string): Promise<OnboardingRow | undefined>;
+    /** The onboarding of one organisation (organisation_id is unique). Optional: only the support console reads by it. */
+    findByOrganisation?(organisationId: string): Promise<OnboardingRow | undefined>;
     insert(row: OnboardingRow, ctx: WriteContext): Promise<void>;
     transition(input: TransitionChange & {
         id: string;
@@ -121,7 +123,7 @@ export declare class OnboardingUniqueViolation extends Error {
 export declare class OnboardingStaleRevision extends Error {
     constructor();
 }
-export type OnboardingErrorCode = 'invalid_request' | 'unauthenticated' | 'idempotency_conflict' | 'owner_proof_rejected' | 'invalid_state' | 'not_found' | 'rolled_back' | 'stale_revision' | 'duplicate';
+export type OnboardingErrorCode = 'invalid_request' | 'unauthenticated' | 'idempotency_conflict' | 'owner_proof_rejected' | 'invalid_state' | 'not_found' | 'rolled_back' | 'stale_revision' | 'duplicate' | 'retry_limit';
 export declare class OnboardingError extends Error {
     readonly code: OnboardingErrorCode;
     constructor(code: OnboardingErrorCode, message: string);
@@ -132,6 +134,26 @@ export interface OnboardingDeps {
     ownerProof: OwnerProofVerifier;
     /** Accept 'scheduled' as a product. Default false. */
     scheduledEnabled?: boolean;
+    /** Accept 'synced' as a product. Default false. Needs migration 0046. */
+    syncedEnabled?: boolean;
+    /** Accept 'solo' as a product. Default false. Needs migration 0046. */
+    soloEnabled?: boolean;
+    /** Attempts per product before a failed onboarding stops resuming. Default 5 (DEFAULT_MAX_PRODUCT_ATTEMPTS). */
+    maxProductAttempts?: number;
+    /** Called when an onboarding is stuck in failed: once when a product reaches the cap, and on each refused retry.
+     * Carries ids, product names, attempt counts and failure codes only. A throwing callback is ignored. */
+    onStuck?: (report: OnboardingStuckReport) => void;
+}
+export declare const DEFAULT_MAX_PRODUCT_ATTEMPTS = 5;
+export interface OnboardingStuckReport {
+    onboardingId: string;
+    organisationId: string;
+    maxProductAttempts: number;
+    products: {
+        application: OnboardingApplication;
+        attempts: number;
+        failureCode: ProductFailureCode | null;
+    }[];
 }
 export interface OnboardingView extends OnboardingRow {
     productResults: ProductRow[];
@@ -141,7 +163,11 @@ export declare function derivedUuid(...parts: string[]): string;
 export declare class OnboardingService {
     private readonly deps;
     private readonly allowed;
+    private readonly maxAttempts;
     constructor(deps: OnboardingDeps);
+    /** Products of a failed onboarding that reached the retry cap without succeeding. */
+    private exhausted;
+    private reportStuck;
     /** Starts an onboarding. Calling it again with the same key and request returns the same record and writes nothing. */
     start(owner: OwnerPrincipal, input: unknown): Promise<OnboardingRow>;
     /** Records the owner's identity proof. Required before any provisioning. A second proof does not change the record. */
@@ -156,6 +182,9 @@ export declare class OnboardingService {
     progressForOwner(owner: OwnerPrincipal, onboardingId: string): Promise<OnboardingView>;
     /** Progress for a tenant. A record of another organisation gets the same error as a missing record. */
     progressForOrganisation(organisationId: string, onboardingId: string): Promise<OnboardingView>;
+    /** The onboarding of an organisation with its per-product results, or undefined when it has none. Read-only; used by
+     * the support console (issue #39), which shows it as Central's recorded status. Never returns another organisation's record. */
+    progressForOrganisationId(organisationId: string): Promise<OnboardingView | undefined>;
     private requireById;
     private requireByKey;
     private requireOwned;

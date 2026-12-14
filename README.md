@@ -37,7 +37,7 @@ The **Scheduling & Enquiries Manager** Free WordPress plugin is an additional, l
 | Path | Responsibility |
 | --- | --- |
 | `apps/control-api/` | Node.js 22 ESM API: token/access verification, account linking, revocation and company/entitlement services |
-| `apps/launcher/` | Central browser login, company selection and product launcher |
+| `apps/launcher/` | **Superseded, not deployed.** Earlier separate launcher app, kept for reference. The live sign-in, company choice and launcher are in `apps/control-api` at `https://titanzero.pro/central` (`deploy/GO_LIVE.md` step 7). |
 | `packages/control-plane/` | TypeScript authorization, registry, events and policy contracts; source in `src/`, generated `dist/` |
 | `packages/config-engine/` | Feature flags / configuration evaluation, **not** an authorization substitute |
 | `migrations/` | Existing ordered Central SQL migration history; future shared schema changes require one coordinated ledger |

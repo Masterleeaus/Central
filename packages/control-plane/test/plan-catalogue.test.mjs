@@ -53,11 +53,11 @@ test('only Front Desk plans grant nothing and say why; every app plan grants its
   }
 });
 
-test('Scheduled, Synced and Solo plans grant session:open plus the keys their registry entry declares', () => {
+test('Scheduled, Synced and Solo plans grant session:open and session:continue plus the keys their registry entry declares', () => {
   for (const suffix of ['byo_keys', 'standard_ai', 'unlimited_ai']) {
-    assert.deepEqual([...resolveGrants(PLAN_CATALOGUE, `scheduled_${suffix}`, [])], [['scheduled', ['bookings:read', 'session:open']]]);
-    assert.deepEqual([...resolveGrants(PLAN_CATALOGUE, `synced_${suffix}`, [])], [['synced', ['session:open']]]);
-    assert.deepEqual([...resolveGrants(PLAN_CATALOGUE, `solo_${suffix}`, [])], [['solo', ['session:open']]]);
+    assert.deepEqual([...resolveGrants(PLAN_CATALOGUE, `scheduled_${suffix}`, [])], [['scheduled', ['bookings:read', 'session:continue', 'session:open']]]);
+    assert.deepEqual([...resolveGrants(PLAN_CATALOGUE, `synced_${suffix}`, [])], [['synced', ['session:continue', 'session:open']]]);
+    assert.deepEqual([...resolveGrants(PLAN_CATALOGUE, `solo_${suffix}`, [])], [['solo', ['session:continue', 'session:open']]]);
   }
   // A key the registry does not declare for the application is still refused.
   assert.throws(() => validateCatalogue({ plans: { x: { products: { synced: ['bookings:read'] } } }, addOns: {} }), /not declared for product "synced"/);

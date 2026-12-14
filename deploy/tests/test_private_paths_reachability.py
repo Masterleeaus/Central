@@ -12,12 +12,12 @@ from pathlib import Path
 
 DEPLOY = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(DEPLOY / 'proxy'))
-from validate_templates import (APACHE_VHOST, NGINX_LOCATIONS, nginx_locations, nginx_match,  # noqa: E402
-                                apache_directives)
+from validate_templates import (APACHE_VHOST, NGINX_LOCATIONS, PRIVATE_PROBES, nginx_locations,  # noqa: E402
+                                nginx_match, apache_directives)
 
-# Paths served by the Central process that must never be public. Includes sub-paths and the bare admin prefix.
-PRIVATE_PATHS = ['/v1/admin', '/v1/admin/', '/v1/admin/provision', '/v1/admin/oidc/plans',
-                 '/metrics', '/metrics/', '/metrics/x', '/internal/', '/internal/x']
+# Paths served by the Central process that must never be public (deploy/proxy/routes.json, "private").
+# Includes sub-paths and the bare admin prefix.
+PRIVATE_PATHS = list(PRIVATE_PROBES)
 
 LOCS = NGINX_LOCATIONS.read_text()
 VHOST = APACHE_VHOST.read_text()

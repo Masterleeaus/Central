@@ -27,7 +27,8 @@ Menu names differ between DirectAdmin versions. Check yours before changing anyt
 
 1. Replace the placeholders:
    - `__CENTRAL_PORT__` with the value of `TITAN_CENTRAL_PORT` (the app listens on `127.0.0.1` only).
-   - Apache only: `__ACCESS_CONCURRENT_LIMIT__` and `__CALLBACK_CONCURRENT_LIMIT__` with operator-chosen integers.
+   - Apache only: `__ACCESS_CONCURRENT_LIMIT__`, `__CALLBACK_CONCURRENT_LIMIT__`, `__BROWSER_CONCURRENT_LIMIT__` and
+     `__TZFD_CONCURRENT_LIMIT__` with operator-chosen integers (keep the Front Desk one small, for example 2).
    - nginx only: `zones.conf` goes in http{} context; `locations.conf` goes in the Central server{} block.
 2. Run the validator on the templates as they are in the repository (placeholders included):
 
@@ -56,22 +57,45 @@ Menu names differ between DirectAdmin versions. Check yours before changing anyt
   traffic together. The proxy's per-IP limit is the only per-client limit. Do not change `clientIp` to read a header
   without a separate trust review. This is recorded in the app test `test/proxy-client-ip.test.mjs`.
 
-## 3a. Private paths (issue #74)
+## 3a. Route inventory: public and private routes (issue #74)
 
-These paths are served by the same Node process as the public routes, so the proxy is the only barrier:
+Every route the Central process serves is listed once in [`routes.json`](routes.json). The proxy is an allow-list
+built from it; nothing else reaches the app.
 
-- `/v1/admin/` (operator API)
+Public (proxied, rate-limited per address, body capped where the app caps it):
+
+| Route | nginx zone | Body cap |
+|---|---|---|
+| `/v1/access/check` | `titan_access` (20/s) | |
+| `/v1/integrations/academy/decision` (Skilled, server to server) | `titan_access` | 4 KiB |
+| `/auth/central/start`, `/auth/central/callback` (company hand-back is a query on start) | `titan_oidc_callback` (2/s) | |
+| `/auth/central/select`, `/auth/central/logout`, `/auth/titan/global-logout` | `titan_company_select` (3/s) | 4 KiB |
+| `/auth/titan/signed-out` (the path of `TITAN_GLOBAL_LOGOUT_POST_URI`) | `titan_oidc_callback` | |
+| `/central`, `/central/switch-company`, `/central/admin`, `/central/admin/companies[/<id>]` | `titan_browser` (5/s) | 4 KiB |
+| `/v1/onboarding`, `/v1/onboarding/...` | `titan_onboarding` (2/s) | 32 KiB |
+| `/billing/paypal/webhook` | `titan_webhook` (5/s) | 64 KiB |
+| `/api/tzfd/pair`, `/api/tzfd/entitlements` (Front Desk sites, issues #152, #189) | `titan_tzfd` (20/min) | 4 KiB |
+
+Most of these answer 404 from the app until their feature flag is on, which is expected. The three
+`/auth/titan/(field|desk|academy)/(start|callback)` locations are kept from the first template; Central never serves
+them (each product serves its own `/auth/titan/<app id>/...` on its own host), so they are not added for other products.
+
+Private (denied with 404, never proxied), because they share the Node process with the public routes:
+
+- `/v1/admin/` (operator API), `/v1/support/` (support console), `/v1/config/` (flag evaluation),
+  `/v1/launcher/` (launcher session exchange)
 - `/metrics` (Prometheus text; `apps/control-api/src/metrics.mjs`)
-- `/internal/` (any future internal surface)
+- `/internal/` (server-to-server config read)
+- `/healthz` (check it on the host: `curl http://127.0.0.1:<port>/healthz`)
 
-The templates deny each one with a 404 and never proxy it: nginx `location ^~ /metrics`, `location ^~ /internal/`
-and `location ^~ /v1/admin/` with `return 404`; Apache `RedirectMatch 404` for each. Only the explicit public
-routes are proxied, not a catch-all. Two checks enforce this:
+Checks that enforce this:
 
-- `python3 -I deploy/proxy/validate_templates.py` fails if a proxy location or `ProxyPass` matches any private path,
-  or if a deny is missing for one (offline, structural only).
-- `deploy/tests/test_private_route_inventory.py` checks that the application still serves each private route and that
-  both templates deny it. If the app adds a private prefix, add it there and to the templates.
+- `python3 -I deploy/proxy/validate_templates.py` reads `routes.json` and fails if a public route is not proxied, has
+  no limit, uses another zone or a larger body cap; if a private route is proxied or not denied; or if a template
+  proxies a path that is not in the inventory (offline, structural only, both nginx and Apache).
+- `deploy/tests/test_route_inventory.py` reads the route literals from `apps/control-api/src` and fails if one is not
+  in `routes.json`. `deploy/tests/test_private_route_inventory.py` checks that the app still serves each private route
+  and that both templates deny it. A new route goes into `routes.json` first, then into both templates.
 - `deploy/proxy/live_check.py` (read-only, run from OUTSIDE the host after the templates are applied) confirms the
   live responses, see section 4a. It sends unauthenticated GETs only and prints no response bodies.
 
@@ -86,7 +110,7 @@ Routing and admin denial:
 
     curl -sS -o /dev/null -w '%{http_code}\n' https://__CENTRAL_HOST__/v1/admin/provision   # expect 404
     curl -sS -o /dev/null -w '%{http_code}\n' https://__CENTRAL_HOST__/v1/access/check      # expect 401 (no token), not 404
-    curl -sS -o /dev/null -w '%{http_code}\n' https://__CENTRAL_HOST__/healthz               # expect 200 if exposed
+    curl -sS -o /dev/null -w '%{http_code}\n' https://__CENTRAL_HOST__/healthz               # expect 404 (host only)
 
 Forwarding header overwrite (the app's response should not depend on the client header):
 
@@ -102,8 +126,8 @@ Run from an external machine (not the host), after applying the templates:
 
     python3 -I deploy/proxy/live_check.py --host __CENTRAL_HOST__ --port __CENTRAL_PORT__ --public-ip __CENTRAL_HOST_PUBLIC_IP__
 
-Expected: every check PASS (six public checks, plus the node-port check when `--port` and `--public-ip` are given). `/v1/admin/provision`, `/v1/admin/`, `/metrics`, `/metrics/x` and `/internal/` return 404.
-`/v1/access/check` returns 401. The node port is unreachable from outside. The script exits 0 only when every check
+Expected: every check PASS (one per private probe in `routes.json` plus the access check, and the node-port check
+when `--port` and `--public-ip` are given). Every private probe returns 404. `/v1/access/check` returns 401. The node port is unreachable from outside. The script exits 0 only when every check
 passes. Any FAIL line names the URL and the actual status. Do not paste response bodies into tickets. The script
 never prints them.
 
@@ -115,8 +139,16 @@ Expect a mix of 401 and 429 on `/v1/access/check`, and a `Retry-After` header on
 If every response is 401 with no 429 under a burst, the proxy limit is not active. If the status is 503 instead of 429,
 the Apache mod_qos status is not the one required: switch to nginx.
 
-Callback burst: repeat the same loop against `/auth/titan/field/callback?state=x&code=y` and expect 429 after the
-callback limit (the first requests return 400 `invalid_callback`, which is expected).
+Callback burst: repeat the same loop against `/auth/central/callback?state=x&code=y` and expect 429 after the
+callback limit (the first requests are refused with a 4xx, which is expected).
+
+Front Desk burst (nginx): the zone allows about 20 a minute per address with a burst of 10, so
+
+    for i in $(seq 1 15); do curl -sS -o /dev/null -w '%{http_code}\n' https://__CENTRAL_HOST__/api/tzfd/entitlements; done | sort | uniq -c
+
+should show 429 for the last few. The app answers the first ones itself (401 without a signature, or 404 while
+pairing is off). A body over 4 KiB to `/api/tzfd/pair` gets 413 from the proxy. Under Apache only the concurrency cap
+applies; the per-minute rate needs the nginx template.
 
 ## 5. Not covered here
 

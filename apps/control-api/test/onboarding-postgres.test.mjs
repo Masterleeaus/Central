@@ -135,3 +135,24 @@ test('tenant isolation: another organisation cannot read the onboarding progress
   // The owner of the record reads it; a different principal gets the same answer as for a missing record.
   await assert.rejects(service.progressForOwner({ logtoSubject: OWNER, verified: true }, id), (e) => e.code === 'not_found');
 });
+
+test('support read: the onboarding is found by its organisation, Synced and Solo included (migration 0046)', { skip }, async () => {
+  const service = new OnboardingService({
+    store,
+    provisioner: { apply: async () => { throw new Error('not used'); } },
+    ownerProof: { verify: async () => undefined },
+  });
+  const req = request('by-org', { products: ['solo', 'synced'] });
+  const id = derivedUuid('onboarding', req.idempotencyKey);
+  const organisationId = randomUUID();
+  await store.insert({
+    id, idempotencyKey: req.idempotencyKey, organisationId,
+    logtoOrganisationId: req.logtoOrganisationId, ownerLogtoSubject: OWNER, organisationName: req.organisationName,
+    products: ['solo', 'synced'], requestDigest: sha('by-org'), state: 'pending', revision: 1,
+  }, { actorSubject: OWNER, requestId: randomUUID() });
+  assert.equal((await store.findByOrganisation(organisationId)).id, id);
+  assert.equal(await store.findByOrganisation(randomUUID()), undefined);
+  const view = await service.progressForOrganisationId(organisationId);
+  assert.deepEqual([...view.products], ['solo', 'synced']);
+  assert.deepEqual(view.productResults, []);
+});

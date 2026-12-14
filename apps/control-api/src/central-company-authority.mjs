@@ -3,7 +3,11 @@
  * SECURITY DEFINER function; the login role cannot SELECT global memberships.
  * Subsequent selected-company checks run through the normal RLS read snapshot.
  */
-import {withCentralReadSnapshot} from '../../../packages/control-plane/dist/index.js';
+import {withCentralReadSnapshot,allGrantApplications} from '../../../packages/control-plane/dist/index.js';
+
+/** Every product in the registry (field, desk, academy, scheduled, synced, solo), so the recheck accepts the same
+ * entitlements as titan.central_eligible_companies (migration 0021), which accepts any application (issue #41). */
+const GRANT_APPLICATION_IDS=Object.freeze(allGrantApplications().map(app=>app.id));
 
 const UUID=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
 const SUBJECT=/^[^\s\x00-\x1f\x7f]{1,256}$/u;
@@ -75,7 +79,7 @@ export function createCentralCompanyAuthority({pool,issuer,getCompanyName}={}){
       const all=await repo.memberships(identity.id,companyId);
       const active=all.filter(row=>row.status==='active');
       if(active.length!==1||!isLive(active[0].expiresAt))return false;
-      for(const app of ['field','desk','academy']){
+      for(const app of GRANT_APPLICATION_IDS){
         const grants=await repo.entitlements(companyId,app);
         if(grants.some(row=>(row.status==='active'||row.status==='trialing')&&isLive(row.expiresAt)))return true;
       }

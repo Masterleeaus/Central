@@ -4,7 +4,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
-import { OnboardingService, OnboardingError, OnboardingUniqueViolation, OnboardingStaleRevision, canTransition, ONBOARDING_STATES, derivedUuid } from '../dist/onboarding.js';
+import { OnboardingService, OnboardingError, OnboardingUniqueViolation, OnboardingStaleRevision, canTransition, ONBOARDING_STATES, ONBOARDING_APPLICATIONS, DEFAULT_MAX_PRODUCT_ATTEMPTS, derivedUuid } from '../dist/onboarding.js';
 import { TrustedProvisioningService } from '../dist/trusted-provisioning.js';
 import { LinkReviewRequired } from '../dist/provisioning.js';
 
@@ -21,6 +21,7 @@ class FakeStore {
   constructor(world) { this.w = world; }
   async findByKey(key) { return clone([...this.w.onboardings.values()].find((r) => r.idempotencyKey === key)); }
   async findById(id) { return clone(this.w.onboardings.get(id)); }
+  async findByOrganisation(organisationId) { return clone([...this.w.onboardings.values()].find((r) => r.organisationId === organisationId)); }
   async insert(row) {
     for (const r of this.w.onboardings.values()) {
       if (r.idempotencyKey === row.idempotencyKey || r.organisationId === row.organisationId || r.logtoOrganisationId === row.logtoOrganisationId) throw new OnboardingUniqueViolation();
@@ -163,8 +164,11 @@ function harness(options = {}) {
   const ownerProof = {
     verify: async ({ evidence, logtoSubject }) => { proofCalls.push(logtoSubject); return evidence === 'fresh-login' ? sha(`proof:${logtoSubject}`) : undefined; },
   };
-  const service = new OnboardingService({ store, provisioner: trusted, ownerProof, scheduledEnabled: options.scheduledEnabled });
-  return { world, store, central, trusted, service, proofCalls };
+  const stuck = [];
+  const service = new OnboardingService({ store, provisioner: trusted, ownerProof, scheduledEnabled: options.scheduledEnabled,
+    syncedEnabled: options.syncedEnabled, soloEnabled: options.soloEnabled, maxProductAttempts: options.maxProductAttempts,
+    onStuck: (report) => { stuck.push(report); if (options.throwingOnStuck) throw new Error('logger down'); } });
+  return { world, store, central, trusted, service, proofCalls, stuck };
 }
 
 const request = (over = {}) => ({
@@ -451,4 +455,108 @@ test('existing request digests are unchanged by adding Scheduled', async () => {
   const a = await off.service.start(OWNER, withField());
   const b = await on.service.start(OWNER, withField());
   assert.equal(a.requestDigest, b.requestDigest);
+});
+
+// Synced and Solo (issue #41): optional products, gated like Scheduled.
+test('Synced and Solo are refused unless the service enables each one', async () => {
+  assert.deepEqual([...ONBOARDING_APPLICATIONS], ['desk', 'field', 'academy', 'scheduled', 'synced', 'solo']);
+  const off = harness({ scheduledEnabled: true });
+  await expectCode(off.service.start(OWNER, request({ products: ['desk', 'synced'] })), 'invalid_request');
+  await expectCode(off.service.start(OWNER, request({ products: ['solo'] })), 'invalid_request');
+  const syncedOnly = harness({ syncedEnabled: true });
+  await expectCode(syncedOnly.service.start(OWNER, request({ products: ['synced', 'solo'] })), 'invalid_request');
+  await expectCode(syncedOnly.service.start(OWNER, request({ products: ['synced', 'scheduled'] })), 'invalid_request');
+  assert.equal((await syncedOnly.service.start(OWNER, request({ products: ['synced'] }))).state, 'pending');
+  const soloOnly = harness({ soloEnabled: true });
+  await expectCode(soloOnly.service.start(OWNER, request({ products: ['synced'] })), 'invalid_request');
+  assert.equal((await soloOnly.service.start(OWNER, request({ products: ['solo'] }))).state, 'pending');
+  assert.equal(off.world.onboardings.size, 0);
+});
+
+test('with every product enabled, all six are provisioned once and a retry writes nothing', async () => {
+  const { service, world, central } = harness({ scheduledEnabled: true, syncedEnabled: true, soloEnabled: true });
+  const all = request({ products: ['solo', 'synced', 'scheduled', 'academy', 'field', 'desk'] });
+  await expectCode(service.start(OWNER, request({ products: [...all.products, 'desk'] })), 'invalid_request');
+  const row = await service.start(OWNER, all);
+  assert.deepEqual(row.products, ['academy', 'desk', 'field', 'scheduled', 'solo', 'synced']);
+  await service.proveOwner(OWNER, row.id, 'fresh-login');
+  assert.equal((await service.provision(OPERATOR, all)).state, 'provisioned');
+  for (const app of ['synced', 'solo']) {
+    assert.equal([...world.entitlements.values()].filter((e) => e.organisationId === row.organisationId && e.applicationId === app).length, 1, app);
+  }
+  const before = central.calls.length;
+  await service.provision(OPERATOR, all);
+  assert.equal(central.calls.length, before);
+});
+
+test('existing request digests are unchanged by adding Synced and Solo', async () => {
+  const a = await harness().service.start(OWNER, withField());
+  const b = await harness({ scheduledEnabled: true, syncedEnabled: true, soloEnabled: true }).service.start(OWNER, withField());
+  assert.equal(a.requestDigest, b.requestDigest);
+});
+
+// Retry cap (issue #41).
+test('a product that keeps failing stops resuming at the retry cap and is reported as stuck', async () => {
+  const failures = [{ kind: 'entitlement', app: 'field', times: 99, error: () => new Error('connection reset by peer') }];
+  const { service, central, stuck, world } = harness({ failures, maxProductAttempts: 2 });
+  const row = await service.start(OWNER, request());
+  await service.proveOwner(OWNER, row.id, 'fresh-login');
+  assert.equal((await service.provision(OPERATOR, request())).state, 'failed');
+  assert.equal(stuck.length, 0, 'one attempt is below the cap');
+  assert.equal((await service.provision(OPERATOR, request())).state, 'failed');
+  assert.equal(stuck.length, 1, 'reported once when the cap is reached');
+  assert.deepEqual(stuck[0], { onboardingId: row.id, organisationId: row.organisationId, maxProductAttempts: 2,
+    products: [{ application: 'field', attempts: 2, failureCode: 'provisioning_unavailable' }] });
+  const calls = central.calls.length;
+  await expectCode(service.provision(OPERATOR, request()), 'retry_limit');
+  assert.equal(central.calls.length, calls, 'no provisioning call after the cap');
+  assert.equal(stuck.length, 2, 'each refused retry is reported');
+  assert.equal(world.onboardings.get(row.id).state, 'failed', 'the onboarding stays failed');
+  // Rollback is still the way out.
+  const rolled = await service.rollback(OPERATOR, row.id);
+  assert.ok(rolled.rolledBackAt);
+  await expectCode(service.provision(OPERATOR, request()), 'rolled_back');
+});
+
+test('below the cap a failed onboarding resumes as before, and the default cap is 5', async () => {
+  assert.equal(DEFAULT_MAX_PRODUCT_ATTEMPTS, 5);
+  const failures = [{ kind: 'entitlement', app: 'field', times: 4, error: () => new Error('timeout') }];
+  const { service, stuck } = harness({ failures });
+  const row = await service.start(OWNER, request());
+  await service.proveOwner(OWNER, row.id, 'fresh-login');
+  for (let i = 0; i < 4; i += 1) assert.equal((await service.provision(OPERATOR, request())).state, 'failed');
+  assert.equal((await service.provision(OPERATOR, request())).state, 'provisioned');
+  assert.equal(stuck.length, 0);
+});
+
+test('a throwing stuck reporter does not change the outcome, and an invalid cap is refused', async () => {
+  const failures = [{ kind: 'entitlement', app: 'desk', times: 9, error: () => new Error('timeout') }];
+  const { service } = harness({ failures, maxProductAttempts: 1, throwingOnStuck: true });
+  const row = await service.start(OWNER, request());
+  await service.proveOwner(OWNER, row.id, 'fresh-login');
+  assert.equal((await service.provision(OPERATOR, request())).state, 'failed');
+  await expectCode(service.provision(OPERATOR, request()), 'retry_limit');
+  for (const bad of [0, -1, 1.5, 101, Number.NaN]) assert.throws(() => harness({ maxProductAttempts: bad }), /maxProductAttempts/);
+});
+
+// Support console read (issue #39).
+test('progressForOrganisationId returns the organisation\'s own onboarding with its results, and nothing for another', async () => {
+  const failures = [{ kind: 'entitlement', app: 'field', times: 1, error: () => new Error('timeout') }];
+  const { service, world } = harness({ failures });
+  const row = await service.start(OWNER, request());
+  await service.proveOwner(OWNER, row.id, 'fresh-login');
+  await service.provision(OPERATOR, request());
+  const view = await service.progressForOrganisationId(row.organisationId);
+  assert.equal(view.id, row.id);
+  assert.equal(view.state, 'failed');
+  assert.deepEqual(view.productResults.map((p) => [p.application, p.outcome]), [['desk', 'succeeded'], ['field', 'failed']]);
+  assert.equal(await service.progressForOrganisationId(derivedUuid('organisation', 'someone-else')), undefined);
+  // A store that answered with another organisation's record is refused, not shown.
+  const leaky = new OnboardingService({ store: { ...harness().store, findByOrganisation: async () => clone(world.onboardings.get(row.id)), findById: async (id) => clone(world.onboardings.get(id)), products: async () => [] },
+    provisioner: { apply: async () => 'created' }, ownerProof: { verify: async () => undefined } });
+  await expectCode(leaky.progressForOrganisationId(derivedUuid('organisation', 'other')), 'not_found');
+  // A store without the lookup cannot be used for it.
+  const { findByOrganisation: _omit, ...rest } = Object.fromEntries(Object.getOwnPropertyNames(FakeStore.prototype).filter((n) => n !== 'constructor').map((n) => [n, FakeStore.prototype[n].bind(new FakeStore(world))]));
+  const noLookup = new OnboardingService({ store: rest, provisioner: { apply: async () => 'created' }, ownerProof: { verify: async () => undefined } });
+  await assert.rejects(noLookup.progressForOrganisationId(row.organisationId), /cannot look up by organisation/);
 });

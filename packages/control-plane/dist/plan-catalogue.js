@@ -7,7 +7,8 @@
  * description data for display and reference only. Central never charges from it; the amount charged is the PayPal
  * plan's own price. PayPal plan ids map to these plan ids through TITAN_PAYPAL_PLAN_MAP, never the other way round.
  *
- * Grants: Sorted (field), Supercharged (desk) and Skilled (academy) grant session:open plus every key mapped in
+ * Grants: every app plan grants session:open and session:continue (issue #104: session-security.mjs checks
+ * session:continue on every protected request). Sorted (field), Supercharged (desk) and Skilled (academy) also grant every key mapped in
  * product-entitlement-map.json. Scheduled, Synced and Solo grant session:open plus the keys their registry entry
  * declares (Scheduled: bookings:read), under their canonical ids (integration before go-live, 2026-12-13). The billing
  * lifecycle writes those three only when TITAN_BILLING_CANONICAL_GRANTS names them (off by default, migration 0045).
@@ -248,12 +249,12 @@ export function frontDeskPlanLevel(catalogue, planId) {
 }
 // ---------------------------------------------------------------------------------------------------------------
 // Declared catalogue: owner decision 2026-12-13. All prices A$ per month, GST included, except Skilled (per course).
-const SORTED_KEYS = ['session:open', 'clients:read', 'jobs:read', 'visits:read', 'team:read'];
-const SUPERCHARGED_KEYS = ['session:open', 'communications:read', 'agents:read'];
-const SKILLED_KEYS = ['session:open', 'courses:read', 'learners:read', 'certificates:read'];
-const SCHEDULED_KEYS = ['session:open', 'bookings:read'];
-const SYNCED_KEYS = ['session:open'];
-const SOLO_KEYS = ['session:open'];
+const SORTED_KEYS = ['session:open', 'session:continue', 'clients:read', 'jobs:read', 'visits:read', 'team:read'];
+const SUPERCHARGED_KEYS = ['session:open', 'session:continue', 'communications:read', 'agents:read'];
+const SKILLED_KEYS = ['session:open', 'session:continue', 'courses:read', 'learners:read', 'certificates:read'];
+const SCHEDULED_KEYS = ['session:open', 'session:continue', 'bookings:read'];
+const SYNCED_KEYS = ['session:open', 'session:continue'];
+const SOLO_KEYS = ['session:open', 'session:continue'];
 const OWN_KEYS = { kind: 'own_keys' };
 const STANDARD_AI = { kind: 'daily_limit', perDay: STANDARD_AI_SMART_TASKS_PER_DAY, scope: 'per_app' };
 const UNLIMITED_AI = { kind: 'monthly_fair_use', perMonth: UNLIMITED_AI_FAIR_USE_SMART_TASKS_PER_MONTH, scope: UNLIMITED_AI_FAIR_USE_SCOPE };
