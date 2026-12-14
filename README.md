@@ -1,3 +1,9 @@
+## Definitive Titan Zero product direction — 14 December 2026
+
+> REPOSITORY STATUS — RETIREMENT / DONOR. Central is not a customer-facing product and will not remain a separate identity/control-plane service. Logto is being removed. Supercharged will own native platform authentication, accounts, companies, memberships, permissions, subscriptions, entitlements, audit and service authorization. External provider connections use Supercharged's per-company OAuth/credential vault connector system. Identify and transfer any still-required migration, audit, entitlement or operational capability into Supercharged before retiring Central code or infrastructure. Do not create new Central/Logto dependencies. Master roadmap: https://github.com/Masterleeaus/Supercharged/issues/615. This direction supersedes older Central-as-identity-provider, OIDC and Logto architecture statements below.
+
+---
+
 # Titan Central — shared identity, company authority and integration control plane
 
 **Repository:** `Masterleeaus/Central` · **Documentation review:** 18 November 2026
