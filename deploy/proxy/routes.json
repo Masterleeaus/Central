@@ -172,6 +172,32 @@
       "max_body": 32768,
       "source": "apps/control-api/src/onboarding-http.mjs",
       "literal": "'/v1/onboarding'"
+    },
+    {
+      "name": "privacy ledger (product and operator service tokens)",
+      "probes": [
+        "/v1/privacy/consents",
+        "/v1/privacy/data-requests",
+        "/v1/privacy/ingestion"
+      ],
+      "zone": "titan_access",
+      "max_body": 8192,
+      "source": "apps/control-api/src/privacy-ledger-http.mjs",
+      "literal": "'/v1/privacy/consents'"
+    },
+    {
+      "name": "Smart Tasks (product service tokens)",
+      "probes": [
+        "/v1/smart-tasks",
+        "/v1/smart-tasks/task_1",
+        "/v1/smart-tasks/task_1/approve",
+        "/v1/smart-tasks/task_1/result",
+        "/v1/smart-tasks/task_1/escalate"
+      ],
+      "zone": "titan_access",
+      "max_body": 8192,
+      "source": "apps/control-api/src/smart-task-http.mjs",
+      "literal": "'/v1/smart-tasks'"
     }
   ],
   "legacy_proxied": [
