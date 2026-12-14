@@ -87,3 +87,8 @@ Read [TITAN_ARCHITECTURE_DECISIONS.md](TITAN_ARCHITECTURE_DECISIONS.md), [deploy
 - **[Complete README directory](docs/README_DIRECTORY.md)** — direct links to every README-style file in this repository, including component, test, vendor and historical documentation.
 - **[Documentation index](docs/README.md)** — curated entry point to the main technical guides and developer workflows.
 - **[Seven-repository platform map](https://github.com/Masterleeaus/Central/blob/main/docs/PLATFORM_MAP.md)** — cross-product architecture, ownership and integration boundaries.
+
+
+## Repository retirement policy — 14 December 2026
+
+This repository is a **retired donor/source repository**, not an active product or delivery backlog. Supercharged is the sole application and its issue tracker is the sole implementation roadmap. The old repository's task checklists, acceptance checkboxes, "all tasks must be checked" rules, and issue-closure gates are **not applicable**. Do not reopen or keep issues open because legacy checklist items are unchecked. Issues here are closed as superseded/not planned; any still-needed requirement must be tracked in Supercharged. Do not implement new features or run repository-level completion audits here. Preserve this repository as historical source until the Supercharged migration is complete.
